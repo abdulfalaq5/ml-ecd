@@ -587,6 +587,26 @@ def complete_survey(df: pd.DataFrame, notes: list) -> pd.DataFrame:
     return df
 
 
+def _index_is_ft(pt: ParsedTable, raw: pd.DataFrame, dcol: str, mapping: dict) -> bool:
+    """Indeks DEPTH berlabel metrik padahal ft? Export Navita rig MINA-2223 (Rec 03/04, 28–29 Nov) menulis DEPTH '.m'
+    dengan nilai ft: DEPTH 30,0 = TVD 30,0 ft. Dibandingkan dengan kolom MD (MDPPFG) atau TVD berlabel ft pada 50 baris
+    terdangkal (dekat permukaan sumur hampir vertikal, TVD ≈ MD): rasio ≈ 1 → ft; ≈ 3,28 → memang meter."""
+    idx = _to_num(raw[dcol])
+    for canon in ("md", "tvd"):
+        col = mapping.get(canon)
+        if col is None or col == dcol:
+            continue
+        if _unit_factor(canon, _unit_of(pt, raw, col)) != 1.0:
+            continue          # kolom pembanding juga metrik: tidak bisa memutuskan
+        v = _to_num(raw[col])
+        m = v.notna() & idx.notna() & (idx > 0) & (v > 0)
+        if m.sum() < 3:
+            continue
+        r = (v[m] / idx[m]).loc[idx[m].nsmallest(50).index].median()
+        return bool(0.97 <= r <= 1.03)
+    return False
+
+
 def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
     mn = mnemonics()
     schema = {1: mn["rig"], 2: mn["rig"], 3: mn["ppfg"], 4: mn["mud"], 7: mn["survey"]}.get(pt.record, mn["rig"])
@@ -607,7 +627,13 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
             pt.notes.append(("warn", "Waktu tidak terbaca", f"{bad:.0%} baris tanpa waktu valid (dibuang). Cek format kolom waktu."))
     else:
         dcol = raw.columns[0]
-        df["md"] = _to_num(raw[dcol]) * _unit_factor("md", _unit_of(pt, raw, dcol))
+        dunit = _unit_of(pt, raw, dcol)
+        fac = _unit_factor("md", dunit)
+        if fac != 1.0 and _index_is_ft(pt, raw, dcol, mapping):
+            pt.notes.append(("warn", "Satuan DEPTH salah label", f"header menulis DEPTH dalam '{dunit}', tetapi nilainya sama "
+                             "dengan kolom MD/TVD berlabel ft → dibaca sebagai ft (tidak dikonversi)"))
+            fac = 1.0
+        df["md"] = _to_num(raw[dcol]) * fac
 
     for canon, col in mapping.items():
         if canon == "md" and pt.basis == "depth":
@@ -643,6 +669,12 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
                                  "annular pressure berisi ppg → ditukar balik"))
         if "ecd" in df:
             df.loc[df["ecd"] <= 0, "ecd"] = np.nan  # ECD = 0 berarti tidak ada sensor
+            # MINA-2223 Rec 02 (27–28 Nov): 19/374 baris ECD 160–4.443 saat SPP rendah (decode MWD tanpa sirkulasi)
+            junk = df["ecd"] > 25
+            if junk.any():
+                df.loc[junk, "ecd"] = np.nan
+                pt.notes.append(("warn", "ECD di luar rentang", f"{int(junk.sum())} baris ECD > 25 ppg dibuang "
+                                 "(umumnya decode MWD saat pompa mati / SPP rendah)"))
         if "anp" in df:
             df.loc[df["anp"] <= 0, "anp"] = np.nan
         key = "ts" if pt.basis == "time" else "md"

@@ -130,3 +130,33 @@ def test_unit_factor_table():
     assert _unit_factor("torque", "lbf.ft") == 1e-3 and _unit_factor("torque", "ft-lbf") == 1e-3
     assert _unit_factor("torque", "kft.lb") == 1.0 and _unit_factor("torque", "klbf.ft") == 1.0
     assert _unit_factor("wob", "lbf.ft") == 1.0
+
+
+def _rec04_las(depth_unit: str, rows: list[tuple[float, float, float]]) -> bytes:
+    head = f"""~VERSION INFORMATION
+ VERS.   2.0 :CWLS
+ WRAP.   NO  :One line
+~WELL INFORMATION
+ NULL .   -999.25 :NULL VALUE
+ WELL .   TEST-1  :WELL
+~CURVE INFORMATION
+DEPTH     .{depth_unit}   :depth
+WID       .----  :Well Identifier
+MDPPFG    .ft    :MD PPFG
+TVD       .ft    :TVD PPFG
+MUDWEIGHT .ppg   :Mud Weight (ppg)
+~A
+"""
+    return (head + "\n".join(f" {d} -999.25 -999.25 {tv} {mw}" for d, tv, mw in rows) + "\n").encode()
+
+
+def test_depth_index_labelled_m_but_ft():
+    """Navita MINA-2223 (29 Nov): DEPTH '.m' padahal ft (DEPTH 30 = TVD 30 ft) → jangan dikali 3,28."""
+    from app.ingest.parser import canonicalize, parse_bytes
+    rows = [(30.0 + i, 30.0 + i, 8.8) for i in range(10)]
+    pt = canonicalize(parse_bytes("export_las_record_04.las", _rec04_las("m", rows)), "Asia/Jakarta")
+    assert pt.data["md"].iloc[0] == 30.0 and any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
+    # memang meter: TVD ft = 3,28 × DEPTH m → tetap dikonversi
+    rows_m = [(10.0 + i, round((10.0 + i) * 3.28084, 2), 8.8) for i in range(10)]
+    pt = canonicalize(parse_bytes("export_las_record_04.las", _rec04_las("m", rows_m)), "Asia/Jakarta")
+    assert abs(pt.data["md"].iloc[0] - 32.8084) < 0.01 and not any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
