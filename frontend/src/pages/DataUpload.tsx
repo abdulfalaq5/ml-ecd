@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { dateOnly, ft, n, wib , toLocalInput } from "../lib/fmt";
 import { Err, Kpi, WellSelect } from "../components/ui";
+import { WellboreCard } from "../components/Wellbore";
 import { t } from "../lib/i18n";
 
 const SEG: Record<string, [string, string]> = {
@@ -22,6 +23,8 @@ export default function DataUpload() {
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("shadow");
   const [edit, setEdit] = useState<any | null>(null);
+  const [secProposal, setSecProposal] = useState<any[] | null>(null);
+  const wellEdit = (rathole?: any) => setEdit({ name: well!.name, field: well!.field, section: well!.section, shoe_md: well!.shoe_md, role: well!.role, status: well!.status, notes: well!.notes, rathole: rathole ?? (well!.rathole ? { ...well!.rathole } : null) });
   const inp = useRef<HTMLInputElement>(null);
 
   const upload = async (fl: FileList | null) => {
@@ -54,7 +57,7 @@ export default function DataUpload() {
           <div className="row">
             <b>{well.name}</b><span className="chip">{t("peran:")}{" "}{well.role}</span><span className="chip" title={t("Dihitung otomatis dari survey Rec 07 (maks inklinasi < 10° Vertical, ≥ 80° Horizontal, drop ≥ 15° S, selain itu J). Sumur yang masih dibor dinilai dari survey sejauh ini.")}>{t("tipe:")}{" "}{well.well_type ?? t("belum ada survey")}</span><span className="chip">{t("section")}{" "}{well.section || "—"}</span><span className="chip">{t("shoe")}{" "}{ft(well.shoe_md)}{" "}{t("ft")}</span>{well.rathole && <span className="chip" style={{ color: "#8A4B00" }}>{t("rathole")}{" "}{ft(well.rathole.top_md)}–{ft(well.rathole.base_md)}{" "}{t("ft")}</span>}
             {well.aliases?.length > 0 && <span className="muted small">{t("alias WID:")}{" "}{well.aliases.join(", ")}</span>}
-            <span className="sp" />{can("well_edit") && <button onClick={() => setEdit({ name: well.name, field: well.field, section: well.section, shoe_md: well.shoe_md, role: well.role, status: well.status, notes: well.notes, rathole: well.rathole ? { ...well.rathole } : null })}>{t("Edit sumur")}</button>}
+            <span className="sp" />{can("well_edit") && <button onClick={() => wellEdit()}>{t("Edit sumur")}</button>}
           </div>
           {edit && (
             <div className="row" style={{ marginTop: 10 }}>
@@ -73,7 +76,8 @@ export default function DataUpload() {
               <button className="pri" onClick={saveWell}>{t("Simpan")}</button><button onClick={() => setEdit(null)}>{t("Batal")}</button>
             </div>
           )}
-          <SectionsCard wellId={wellId!} canEdit={can("well_edit")} onSaved={reloadWells} />
+          <WellboreCard key={`${wellId}:${JSON.stringify([well.rathole, well.sections])}`} wellId={wellId!} canEdit={can("well_edit")} onSections={(rows) => setSecProposal(rows)} onRathole={(r) => { wellEdit(r); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+          <SectionsCard key={`s${wellId}`} wellId={wellId!} canEdit={can("well_edit")} onSaved={() => { setSecProposal(null); reloadWells(); }} proposal={secProposal} onCancel={() => setSecProposal(null)} />
           <MudWeightCard wellId={wellId!} canEdit={can("mw_edit")} onSaved={() => q.reload()} />
           <p className="note">{t("Peran:")}{" "}<b>{t("train")}</b>{" "}{t("ikut training (LOWO) ·")}{" "}<b>{t("blind")}</b>{" "}{t("sumur uji tetap, tidak pernah ikut training ·")}{" "}<b>{t("case")}</b>{" "}{t("studi kasus (mis. PDSI 53.2) ·")}{" "}<b>{t("shadow")}</b>{" "}{t("sumur berjalan, alert UNAVAILABLE bila data > 10 mnt.")}</p>
         </div>
@@ -162,9 +166,11 @@ const toSec = (r: any): Sec => Object.fromEntries(SEC_KEYS.map((k) => [k, r[k] =
 const HOLES = ["26", "17.5", "12.25", "8.5", "6.125"];
 
 /** Data section depth-based (seperti MW Rec 04): dipakai Ramalan ECD (hidraulika, cutting) dan nanti estimasi bending. */
-function SectionsCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: boolean; onSaved: () => void }) {
+function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId: number; canEdit: boolean; onSaved: () => void; proposal?: any[] | null; onCancel?: () => void }) {
   const q = useFetch<any>(() => api.get(`/wells/${wellId}/sections`), [wellId]);
   const [rows, setRows] = useState<Sec[] | null>(null);
+  const [fromWbg, setFromWbg] = useState(false);
+  useEffect(() => { if (proposal) { setRows(proposal.map(toSec)); setFromWbg(true); } }, [proposal]);
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
   const cur: Sec[] = rows ?? (q.data?.sections || []).map(toSec);
@@ -173,7 +179,7 @@ function SectionsCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: b
   const save = async () => {
     setErr(null);
     const body = cur.filter((r) => r.from_md !== "" || r.hole_size !== "").map((r) => Object.fromEntries(SEC_KEYS.map((k) => [k, k === "since" ? (r[k] ? r[k] + ":00+07:00" : null) : TEXT_KEYS.includes(k) ? r[k] || null : r[k] === "" ? null : Number(r[k])])));
-    try { await api.put(`/wells/${wellId}/sections`, { sections: body }); setRows(null); setOk(true); q.reload(); onSaved(); setTimeout(() => setOk(false), 2500); }
+    try { await api.put(`/wells/${wellId}/sections`, { sections: body }); setRows(null); setFromWbg(false); setOk(true); q.reload(); onSaved(); setTimeout(() => setOk(false), 2500); }
     catch (e: any) { setErr(e.message); }
   };
   const presets: any[] = q.data?.presets || [];
@@ -188,6 +194,7 @@ function SectionsCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: b
         {canEdit && !editing && <button onClick={() => setRows(cur.length ? cur : [toSec({ from_md: 0 })])}>{cur.length ? t("Ubah section") : t("+ Isi section")}</button>}
       </div>
       <Err e={err || q.err} />
+      {editing && fromWbg && <div className="small" style={{ marginTop: 6, color: "#174C8E" }}>{t("Diisi dari wellbore geometry (belum tersimpan): periksa, lalu Simpan section.")}</div>}
       {cur.length === 0 && !editing ? <div className="small muted" style={{ marginTop: 6 }}>{t("Belum ada data section. Tanpa ini, Ramalan ECD memakai ukuran lubang 8-1/2\" dan respons flow sementara.")}</div> : (
         <div style={{ overflowX: "auto", marginTop: 6 }}>
           <table className="plan">
@@ -223,7 +230,7 @@ function SectionsCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: b
         <div className="row" style={{ marginTop: 8 }}>
           <button onClick={() => setRows([...cur, toSec({})])}>{t("+ Baris")}</button>
           <span className="sp" />
-          <button className="pri" onClick={save}>{t("Simpan section")}</button><button onClick={() => { setRows(null); setErr(null); }}>{t("Batal")}</button>
+          <button className="pri" onClick={save}>{t("Simpan section")}</button><button onClick={() => { setRows(null); setErr(null); setFromWbg(false); onCancel?.(); }}>{t("Batal")}</button>
         </div>
       )}
     </div>

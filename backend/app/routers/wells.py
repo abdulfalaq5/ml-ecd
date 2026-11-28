@@ -11,6 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from ..core import sections as sec
+from ..core import wellbore as wbg
 from ..core.analysis import compute, f
 from ..db import get_db
 from ..ingest.service import get_or_create_well, ingest_bytes
@@ -59,6 +60,88 @@ def put_sections(wid: int, body: SectionsIn, db: Session = Depends(get_db), u: U
         f"{r['from_md']:g} ft {r['hole_size']:g}\" pv={r['pv']} yp={r['yp']}" for r in rows))
     db.commit()
     return {"sections": rows}
+
+
+class GeometryIn(BaseModel):
+    geometry: dict | None = None
+
+
+def _td_md(db: Session, wid: int) -> float | None:
+    """Hole depth terdalam saat bit di dasar dan pompa hidup (abaikan glitch hole depth, mis. BEKA-253 357.428 ft)."""
+    v = db.scalar(text("SELECT max(hole_depth) FROM ts_data WHERE well_id=:w AND record=1 AND flow_in > 50 "
+                       "AND hole_depth < 40000 AND hole_depth - bit_depth BETWEEN 0 AND 50"), {"w": wid})
+    return float(v) if v is not None else None
+
+
+def _since_est(db: Session, wid: int, rh: dict) -> str | None:
+    df = pd.DataFrame(db.execute(text(
+        "SELECT time_bucket('5 minutes', ts) t, max(hole_depth) hole_depth, avg(bit_depth) bit_depth FROM ts_data "
+        "WHERE well_id=:w AND record=1 GROUP BY 1 ORDER BY 1"), {"w": wid}).fetchall(), columns=["t", "hole_depth", "bit_depth"])
+    if df.empty:
+        return None
+    t = wbg.estimate_since(df.set_index("t").astype(float), rh["top_md"], rh["base_md"])
+    return t.isoformat() if t is not None else None
+
+
+def geometry_out(db: Session, w: Well, geom: dict | None = None, warnings: list[str] | None = None) -> dict:
+    """Geometri tersimpan (atau diturunkan dari data section bila belum ada), rathole otomatis, dan usulan section."""
+    td = _td_md(db, w.id)
+    derived = geom is None and not w.geometry
+    g = geom if geom is not None else (w.geometry or wbg.from_sections(w.sections, td))
+    if g is not None and warnings is None:
+        try:
+            g, warnings = wbg.clean(g)
+        except ValueError as e:      # geometri turunan dari section yang tidak konsisten: tampilkan tanpa skema
+            g, warnings = None, [str(e)]
+    rh = wbg.case_rathole(g)
+    prop = None
+    if rh:
+        cur = w.rathole or {}
+        same = cur and abs(cur.get("top_md", -1) - rh["top_md"]) < 1 and abs(cur.get("base_md", -1) - rh["base_md"]) < 1
+        prop = {"top_md": rh["top_md"], "base_md": rh["base_md"], "length_ft": rh["length_ft"], "applied": bool(same),
+                "since": cur.get("since") if same else None, "since_est": None if same else _since_est(db, w.id, rh),
+                "note": f"{rh['casing']} shoe {rh['top_md']:g} ft di lubang {rh['hole']} (TD {rh['base_md']:g} ft), dari wellbore geometry"}
+    return {"geometry": g, "derived": derived, "td_md": td, "warnings": warnings or [], "ratholes": wbg.ratholes(g),
+            "rathole_min_ft": wbg.RATHOLE_MIN_FT, "case_rathole": prop,
+            "sections_proposal": wbg.to_sections(g, w.sections) if g and not derived else None}
+
+
+@router.get("/wells/{wid}/geometry")
+def get_geometry(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return geometry_out(db, db.get(Well, wid) or _404())
+
+
+@router.put("/wells/{wid}/geometry")
+def put_geometry(wid: int, body: GeometryIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    w = db.get(Well, wid) or _404()
+    try:
+        g, warn = wbg.clean(body.geometry)
+    except ValueError as e:
+        raise HTTPException(400, f"Wellbore geometry: {e}")
+    w.geometry = g
+    audit(db, u.username, "well_geometry", f"{w.name}: " + ("dihapus" if g is None else "; ".join(
+        [f"{h['name']} {h['start_md']:g}–{h['end_md']:g}" for h in g["holes"]] +
+        [f"{c['name']} shoe {c['shoe_md']:g}" for c in g["casings"]])))
+    db.commit()
+    return geometry_out(db, w, g, warn) if g else geometry_out(db, w)
+
+
+@router.post("/wells/{wid}/geometry/parse")
+async def parse_geometry(wid: int, file: UploadFile = File(...), db: Session = Depends(get_db),
+                         _: User = Depends(require("well_edit"))):
+    """Baca Excel WBG untuk ditinjau di layar (belum disimpan)."""
+    w = db.get(Well, wid) or _404()
+    try:
+        g, warn = wbg.clean(wbg.parse_xlsx(await file.read()))
+    except ValueError as e:
+        raise HTTPException(400, f"Wellbore geometry: {e}")
+    nm = (g or {}).get("meta", {}).get("well name")
+    if nm and nm.replace(" ", "").replace("-", "").upper() != w.name.replace(" ", "").replace("-", "").upper():
+        warn.append(f"Nama sumur di file ({nm}) berbeda dengan sumur terpilih ({w.name})")
+    out = geometry_out(db, w, g, warn)
+    out["derived"] = False
+    out["sections_proposal"] = None    # usulan section dihitung setelah disimpan
+    return out
 
 
 @router.get("/wells")
