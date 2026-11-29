@@ -15,9 +15,10 @@ from ..core.analysis import compute, f
 from ..models import Event, IngestFile, MLModel, Well
 
 log = logging.getLogger("report")
+APP_NAME = "Paningal Sense"
 KINDS = {"daily": "Laporan Harian ECD", "event": "Laporan Event / Studi Kasus",
          "model": "Laporan Evaluasi Model", "qc": "Laporan QC Data",
-         "rathole": "Studi Kasus Rathole (H1–H3)"}
+         "rathole": "Studi Kasus Rathole (H1–H3)", "blackout": "Uji Metrik ECD ⓥ — Simulasi PWD Blackout"}
 
 
 # Aturan state (app/core/features.derive_state), ditulis untuk pembaca laporan. Ambang dari konfigurasi sistem.
@@ -78,11 +79,37 @@ def state_table(db: Session, well: Well, t0, t1) -> list[dict]:
     return rows
 
 
-def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None, t1: datetime | None) -> tuple[dict, pd.DataFrame | None]:
+def blackout_summary(db: Session, well: Well, t0: datetime | None, t1: datetime | None, params: dict) -> tuple[dict, pd.DataFrame | None]:
+    """Laporan uji metrik ECD ⓥ: mode 'window' (satu jendela blackout) atau 'sweep' (uji massal)."""
+    from ..core import blackout as bk
+    p = params or {}
+    tol = float(p.get("tol") or 0.2)
+    if p.get("mode") == "sweep":
+        r = bk.sweep(db, well, t0, t1, float(p.get("length_h") or 6), float(p.get("step_h") or 2), tol)
+        frame = None
+    else:
+        if not t0 or not t1:
+            raise ValueError("Isi awal & akhir blackout")
+        r = bk.simulate(db, well, t0, t1, int(p.get("pre_min") or 60), int(p.get("post_min") or 60), tol)
+        frame = r.pop("frame", None)
+        r.pop("series", None)
+    out = {**r, "mode": p.get("mode") or "window", "params": p,
+           "metrics_table": [{"metode": bk.METHODS[k], **v} for k, v in (r.get("metrics") or r.get("overall") or {}).items()]}
+    if p.get("event"):
+        out["event"] = p["event"]
+    return out, frame
+
+
+def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None, t1: datetime | None,
+                  params: dict | None = None) -> tuple[dict, pd.DataFrame | None]:
     s: dict = {"kind": kind, "title": KINDS.get(kind, kind), "well": well.name if well else None,
                "period": [t0.isoformat() if t0 else None, t1.isoformat() if t1 else None]}
     frame = None
-    if kind in ("daily", "event") and well:
+    if kind == "blackout" and well:
+        b, frame = blackout_summary(db, well, t0, t1, params or {})
+        s.update({k: v for k, v in b.items() if k not in ("well", "t0", "t1")})
+        s["period"] = [b.get("t0"), b.get("t1")]
+    elif kind in ("daily", "event") and well:
         r = compute(db, well, t0, t1, points=3000)
         if not r.get("empty"):
             df = r["df_full"]  # resolusi hitung penuh: menit per level/state dihitung akurat
@@ -159,7 +186,7 @@ def ai_narrative(summary: dict) -> tuple[str | None, str | None]:
     except ImportError:
         return None, "library anthropic tidak terpasang"
 
-    slim = {k: v for k, v in summary.items() if k not in ("files", "narrative_source", "narrative_note")}
+    slim = {k: v for k, v in summary.items() if k not in ("files", "windows", "narrative_source", "narrative_note")}
     client = anthropic.Anthropic(api_key=s.anthropic_api_key.strip())
     try:
         resp = client.messages.create(
@@ -282,9 +309,56 @@ def template_narrative(s: dict) -> str:
         for c in (s.get("caveats") or [])[:3]:
             lines.append("Catatan: " + c)
         lines.append("Perlu diverifikasi engineer: kecocokan indikasi dengan laporan harian (DDR) dan kondisi lubang aktual.")
+    elif kind == "blackout":
+        lines += blackout_narrative(s)
     else:
         return ""
     return "\n".join(lines)
+
+
+def blackout_narrative(s: dict) -> list[str]:
+    from ..core.blackout import METHODS
+    well, tol = s.get("well") or "—", s.get("tol") or 0.2
+    per = s.get("period") or [None, None]
+    m = s.get("metrics") or s.get("overall") or {}
+    bo, raw, mw = m.get("bo") or {}, m.get("raw") or {}, m.get("mw") or {}
+    mod = s.get("model") or {}
+    out = []
+    if s.get("mode") == "sweep":
+        out.append(f"Uji massal PWD blackout sumur {well}, periode {_wib(per[0])} – {_wib(per[1])} WIB: blackout {_n(s.get('length_h'), 1)} jam "
+                   f"dimulai tiap {_n(s.get('step_h'), 1)} jam, {s.get('n_windows', 0)} dari {s.get('n_starts', 0)} jendela bisa dinilai "
+                   f"(ada ECD terukur valid). Model {mod.get('name', '—')} ({mod.get('status', '—')}), sumur ini berperan {mod.get('well_role', '—')}.")
+    else:
+        ev = s.get("event")
+        out.append(f"Simulasi PWD blackout sumur {well}: ECD terukur disembunyikan {_wib(per[0])} – {_wib(per[1])} WIB ({_n(s.get('hours'), 1)} jam"
+                   + (f", sekitar event {ev.get('category')} {_wib(ev.get('onset'))}" if ev else "") + f"). Model {mod.get('name', '—')} ({mod.get('status', '—')}), "
+                   f"sumur ini berperan {mod.get('well_role', '—')}. Data asli tidak diubah.")
+    if bo.get("n"):
+        out.append(f"{METHODS['bo']}: MAE {_n(bo.get('mae'), 3)} ppg, bias {_n(bo.get('bias'), 3)}, P90 |error| {_n(bo.get('p90'), 3)}, "
+                   f"maks {_n(bo.get('max_abs'), 2)} ppg; {_n(bo.get('within_tol_pct'), 1)}% titik dalam ±{tol:g} ppg (n={bo.get('n')}). "
+                   f"Pembanding: model mentah MAE {_n(raw.get('mae'), 3)}, ECD = MW MAE {_n(mw.get('mae'), 3)} ppg.")
+        if s.get("mode") == "sweep":
+            hz = s.get("horizon_min")
+            out.append(f"Batas andal (P90 |error| ≤ {tol:g} ppg berturut-turut dari awal blackout): "
+                       + (f"{hz} menit." if hz else "tidak tercapai sejak bin pertama."))
+            el = s.get("by_elapsed") or []
+            if el:
+                out.append("Per lama blackout: " + "; ".join(f"{r['bin']} MAE {_n(r.get('mae'), 3)} / P90 {_n(r.get('p90'), 3)}" for r in el) + ".")
+        else:
+            pk = s.get("peak") or {}
+            if pk:
+                out.append(f"Puncak ECD terukur {_n(pk.get('measured'))} ppg ({_wib(pk.get('measured_t'))}); ECD ⓥ pada saat itu {_n(pk.get('virtual_at_measured_peak'))} ppg.")
+            mg = s.get("margin")
+            if mg:
+                out.append(f"Margin atas minimum: terukur {_n(mg.get('min_up_measured'))} vs ECD ⓥ {_n(mg.get('min_up_virtual'))} ppg; kesesuaian level alert margin "
+                           f"{_n(mg.get('level_agree_pct'), 1)}% (alert terlewat {mg.get('alert_missed')} titik, alert palsu {mg.get('alert_false')} titik).")
+            out.append(f"Deteksi anomali di jendela: {len(s.get('detections_with_pwd') or [])} dengan PWD vs {len(s.get('detections_blackout') or [])} tanpa PWD.")
+    else:
+        out.append("Tidak ada ECD terukur valid di jendela untuk dinilai.")
+    for c in (s.get("caveats") or [])[:3]:
+        out.append("Catatan: " + c)
+    out.append("Perlu diverifikasi engineer: jendela yang dinilai mewakili operasi yang relevan (bor/sirkulasi), dan error besar dicek terhadap kondisi lubang.")
+    return out
 
 
 def narrate(summary: dict, use_ai: bool = True) -> tuple[str, str, str | None]:
@@ -303,17 +377,28 @@ def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         flat = {k: (json.dumps(v, ensure_ascii=False, default=str) if isinstance(v, (dict, list)) else v)
                 for k, v in summary.items()}
-        pd.DataFrame(list(flat.items()), columns=["item", "nilai"]).to_excel(xw, "Ringkasan", index=False)
+        rows = [("aplikasi", APP_NAME)] + list(flat.items())
+        pd.DataFrame(rows, columns=["item", "nilai"]).to_excel(xw, "Ringkasan", index=False)
+        xw.book.properties.creator = xw.book.properties.title = APP_NAME
         if summary.get("detections"):
             pd.DataFrame(summary["detections"]).to_excel(xw, "Deteksi", index=False)
         if summary.get("events"):
             pd.DataFrame(summary["events"]).to_excel(xw, "Event", index=False)
-        for key, sheet in (("state_table", "Jam per state operasi"), ("phase1_daily", "Fase 1 harian (ECD terukur)"), ("phase2_daily", "Fase 2 harian (rathole)"),
+        for key, sheet in (("metrics_table", "Metrik per metode"), ("by_elapsed", "Per lama blackout"), ("by_state", "Per state operasi"),
+                           ("windows", "Jendela uji massal"), ("detections_with_pwd", "Deteksi dengan PWD"), ("detections_blackout", "Deteksi tanpa PWD"),
+                           ("state_table", "Jam per state operasi"), ("phase1_daily", "Fase 1 harian (ECD terukur)"), ("phase2_daily", "Fase 2 harian (rathole)"),
                            ("zone_table", "Indikasi per zona"), ("caveats", "Catatan")):
             if summary.get(key):
                 v = summary[key]
                 (pd.DataFrame(v) if isinstance(v[0], dict) else pd.DataFrame({"catatan": v})).to_excel(xw, sheet[:31], index=False)
-        if frame is not None and len(frame):
+        if frame is not None and len(frame) and "ecd_measured" in frame:
+            cols = [c for c in ["in_blackout", "state", "bit_depth", "hole_depth", "flow_in", "spp", "mw", "ecd_measured", "ecd_pred",
+                                "ecd_lo", "ecd_hi", "ecd_live", "ecd_model", "cal_offset", "error", "fg_bit", "lower_bit"] if c in frame]
+            out = frame[cols].rename(columns={"ecd_measured": "ecd_terukur", "ecd_pred": "ecd_v_blackout", "ecd_live": "ecd_v_normal",
+                                              "ecd_model": "ecd_v_mentah", "error": "error_ecd_v_minus_terukur"}).copy()
+            out.index = out.index.tz_convert(get_settings().display_tz).tz_localize(None)
+            out.to_excel(xw, "Data", index_label="waktu (WIB)")
+        elif frame is not None and len(frame):
             cols = [c for c in ["state", "bit_depth", "hole_depth", "flow_in", "spp", "rpm", "torque", "hookload",
                                 "mw", "ecd", "ecd_pred", "ecd_lo", "ecd_hi", "fg_bit", "lower_bit",
                                 "margin_up_bit", "margin_low", "level", "reason"] if c in frame]

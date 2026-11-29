@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import * as echarts from "echarts";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useApp } from "../lib/ctx";
 import { LEVEL_COLOR, RATHOLE, ZONE_LABEL } from "../lib/fmt";
 import { RigIcon } from "./DrillingScene";
@@ -8,7 +8,7 @@ import { lang, setLang, t } from "../lib/i18n";
 
 const CORE = [["1", t("Live Monitor"), "/monitor"], ["2", t("Profil Depth"), "/profil"], ["3", t("Riwayat Event"), "/event"],
   ["4", t("Data & Upload"), "/data"], ["5", t("Formasi & FG"), "/formasi"], ["6", t("Model ML"), "/model"], ["7", t("Ramalan ECD"), "/ramalan"], ["8", t("Trip Performance"), "/trip"]];
-const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["K", t("Studi Kasus Rathole"), "/rathole"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
+const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["K", t("Studi Kasus Rathole"), "/rathole"], ["B", t("Simulasi PWD Blackout"), "/blackout"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
 
 export function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useApp();
@@ -76,9 +76,46 @@ export function Kpi({ l, v, s, color }: { l: ReactNode; v: ReactNode; s?: ReactN
 
 export function Err({ e }: { e?: string | null }) { return e ? <div className="err">{e}</div> : null; }
 
-export function EChart({ option, height = 300, onReady, notMerge = true }: { option: any; height?: number | string; onReady?: (c: echarts.ECharts) => void; notMerge?: boolean }) {
+/** Nama halaman dari menu (untuk caption & nama file PNG). */
+function pageLabel(path: string) {
+  const hit = [...CORE, ...SUP].find(([, , to]) => to === path);
+  return hit ? hit[1] : "grafik";
+}
+
+/** Simpan grafik sebagai PNG (latar putih, resolusi 2×) dengan caption: app · sumur · halaman · waktu unduh (WIB). */
+function downloadPng(c: echarts.ECharts, well: string | undefined, page: string) {
+  const src = c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#FFFFFF", excludeComponents: ["toolbox", "dataZoom"] });
+  const img = new Image();
+  img.onload = () => {
+    const pad = 16, capH = 44;
+    const cv = document.createElement("canvas");
+    cv.width = img.width + pad * 2; cv.height = img.height + capH + pad;
+    const g = cv.getContext("2d")!;
+    g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, cv.width, cv.height);
+    const now = new Date();
+    const when = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
+    g.fillStyle = "#1B2430"; g.font = "bold 22px system-ui, sans-serif"; g.textBaseline = "middle";
+    const head = `Paningal Sense${well ? " · " + well : ""} · ${page}`;
+    g.fillText(head, pad, capH / 2 + 4);
+    g.fillStyle = "#5B6775"; g.font = "18px system-ui, sans-serif";
+    const tw = g.measureText(`${when} WIB`).width;
+    g.fillText(`${when} WIB`, cv.width - pad - tw, capH / 2 + 4);
+    g.drawImage(img, pad, capH);
+    const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(now).replace(/[-:]/g, "").replace(" ", "-");   // 20261130-1405
+    const slug = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const a = document.createElement("a");
+    a.download = `paningal_${[well, page].filter(Boolean).map((x) => slug(x!)).join("_")}_${stamp}.png`;
+    a.href = cv.toDataURL("image/png");
+    a.click();
+  };
+  img.src = src;
+}
+
+export function EChart({ option, height = 300, onReady, notMerge = true, png }: { option: any; height?: number | string; onReady?: (c: echarts.ECharts) => void; notMerge?: boolean; png?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
+  const { well } = useApp();
+  const { pathname } = useLocation();
   useEffect(() => {
     if (!ref.current) return;
     inst.current = echarts.init(ref.current, undefined, { renderer: "canvas" });
@@ -89,7 +126,16 @@ export function EChart({ option, height = 300, onReady, notMerge = true }: { opt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { inst.current?.setOption(option, { notMerge }); }, [option, notMerge]);
-  return <div ref={ref} style={{ width: "100%", height }} />;
+  const showPng = png ?? !(typeof height === "number" && height < 120);   // sparkline kecil (Overview) tanpa tombol
+  return (
+    <div className="echart-wrap" style={{ position: "relative", width: "100%" }}>
+      {showPng && <button type="button" className="chart-dl" title={t("Unduh grafik sebagai PNG")}
+        onClick={() => inst.current && downloadPng(inst.current, well?.name, pageLabel(pathname))}>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+        PNG</button>}
+      <div ref={ref} style={{ width: "100%", height }} />
+    </div>
+  );
 }
 
 export const AX = {

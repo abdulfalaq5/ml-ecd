@@ -119,3 +119,9 @@ table.plan th { font-size: 12px; font-weight: 600; color: var(--muted); text-ali
 table.plan td { padding: 3px 6px; }
 table.plan input:disabled { background: var(--panel2); }
 table.plan button.danger { padding: 2px 9px; }
+
+/* tombol unduh PNG di pojok kanan atas tiap grafik */
+.chart-dl { position: absolute; top: 2px; right: 2px; z-index: 5; display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; font-size: 11px; line-height: 18px; border-radius: 6px; opacity: .55; background: #FFFFFF; }
+.echart-wrap:hover .chart-dl, .chart-dl:focus-visible { opacity: 1; }
+@media print { .chart-dl { display: none !important; } }

@@ -240,8 +240,23 @@ export const MENUS: MenuGuide[] = [
     ],
   },
   {
+    key: "blackout", title: "B · PWD Blackout Simulation", path: "/blackout",
+    purpose: "Tests how accurate ECD ⓥ is when PWD is down / not transmitting. Measured ECD is hidden in memory only during the blackout window (database data is not changed), ECD ⓥ is computed exactly as when PWD is really lost (calibration frozen at the last PWD value, then decaying ±6 h), and compared against the original measured ECD as the answer key. T&D-style metrics: MAE, RMSE, bias, P50/P90/P95, max |error|, % within tolerance, interval coverage, compared with the raw model and ECD = MW.",
+    when: "After an event (pack-off, loss) to judge whether ECD ⓥ alone would be enough if PWD were down; or before relying on ECD ⓥ in a section without PWD (how long ECD ⓥ stays trustworthy).",
+    controls: [
+      { name: "Single window · Manual time", desc: "Enter blackout start & end (WIB, max 48 h). Can be in the middle of the data or at the end (e.g. the last hour)." },
+      { name: "Single window · Around an event", desc: "Pick an event from Event History; the blackout starts N minutes before the event and runs M minutes after (default 30 / 120)." },
+      { name: "Chart", desc: "Grey area = blackout window. Grey dotted line = hidden measured ECD (answer key), orange = ECD ⓥ blackout + interval, teal dashed = normal ECD ⓥ (with PWD). Lower panels: per-point error with ±tolerance lines, and the decaying calibration offset." },
+      { name: "Metric, duration and state tables", desc: "Error grouped by time since PWD was lost (0–15 min, 15–30, 30–60, 1–2 h, …) and by operation." },
+      { name: "Margin alerts & detections", desc: "With an active PPFG: minimum margins and alert-level agreement measured vs ECD ⓥ (missed / false). Anomaly detections with vs without PWD." },
+      { name: "Bulk test", desc: "Blackouts are simulated repeatedly (starting every N h, each L h long) across the period; default is the last 7 days with measured ECD. Result: error vs time since PWD lost and the 'reliable horizon' (P90 |error| ≤ tolerance). Click Open in the window table to see its chart." },
+      { name: "Save as report", desc: "Saves the result to Reports (type ECD ⓥ Metric Test) with an automatic narrative and Excel download.", who: ROLES_NOTE.report },
+    ],
+    tips: ["Wells used in model training tend to score better; the most honest test is on a blind well.", "Windows without valid measured ECD (pumps off, PWD empty) cannot be scored."],
+  },
+  {
     key: "laporan", title: "R · Reports", path: "/laporan",
-    purpose: "Create and archive reports: Daily ECD, Event / Case Study, Model Evaluation, Data QC, Rathole Case Study.",
+    purpose: "Create and archive reports: Daily ECD, Event / Case Study, Model Evaluation, Data QC, Rathole Case Study, ECD ⓥ Metric Test (PWD Blackout Simulation).",
     when: "End of shift, after an event, model evaluation, or reporting to management.",
     controls: [
       { name: "Type / Well / From / To", desc: "Report parameters. Model reports need no well." },
@@ -421,6 +436,7 @@ export const TERMS: Term[] = [
   { term: "ECD below sensor (pack-off)", desc: "Red line on the ECD track shown only while the pack-off detector is active: reference ECD + 0.2 × SPP rise / (0.052 × bit TVD). Dashed line = upper bound if fully plugged. The 0.2 factor is provisional (from GW339 without losses).", keywords: "pack off packoff ecd potential plug spp spike blind spot" },
   { term: "Calibration to last PWD", desc: "When PWD drops out, ECD ⓥ is shifted by the last measured ECD − model difference, which then decays (≈ one third after 6 h). Reset when the hole size changes. The ECD card shows 'calibrated to PWD ±x (n h ago)'.", keywords: "calibration offset pwd lost calibrated" },
   { term: "Well role", desc: "shadow = active well being monitored (not used for training); train = used for training; blind = fixed test well; case = case study.", keywords: "role shadow train blind case" },
+  { term: "PWD blackout simulation / reliable horizon", desc: "Tests ECD ⓥ by hiding measured ECD in a time window (original data is not changed). The PWD calibration freezes at its last value and then decays, exactly as when PWD is down. Reliable horizon = longest blackout duration with P90 |error| ≤ tolerance (default ±0.2 ppg).", keywords: "pwd blackout simulation trimming cut data delete ecd virtual accuracy metric test mae p90 reliable horizon" },
   { term: "Wellbore geometry / automatic rathole", desc: "Hole + casing geometry per well. Rathole = the interval from a casing shoe to the TD of the hole it was set in. A short rathole (shoe track ±10–15 ft) is normal; ≥ 50 ft becomes a rathole study zone candidate. The ECD ⓥ model does not use the rathole as an input (feature: hole size at the bit); rathole risk (cuttings settling, pack-off) is monitored by anomaly detection and the Rathole Case Study.", keywords: "wellbore geometry wbg hole profile tubulars casing shoe rathole schematic" },
   { term: "Well type", desc: "Horizontal (max inclination ≥ 80°), J (build-hold), S (drop-off ≥ 15° from max), Vertical (< 10°), computed from the Rec 07 survey. A well still being drilled is judged on the survey so far.", keywords: "well type j s horizontal vertical room group survey inclination" },
   { term: "PPFG", desc: "Pore pressure & fracture gradient (Rec 03 or manual input per MD interval): PP, SFG, FG min/max. Only the approved version is used.", keywords: "pp sfg fg rec 03" },

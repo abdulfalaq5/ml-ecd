@@ -56,6 +56,7 @@ export default function Laporan() {
         </div>
         {sel ? (
           <div className="card" id="print">
+            <div className="muted small" style={{ marginBottom: 4 }}><b>Paningal Sense</b> · {t("ECD & Hole Condition · PHR Drilling")}</div>
             <div className="row"><h3 style={{ margin: 0 }}>{sel.title}</h3><span className="sp" />
               <button onClick={() => api.download(`/reports/${sel.id}/xlsx`, `laporan_${sel.kind}_${sel.id}.xlsx`)}>{t("Unduh Excel")}</button>
               <button onClick={() => window.print()}>{t("Cetak / PDF")}</button>
@@ -96,6 +97,7 @@ export default function Laporan() {
               {s.caveats?.length > 0 && <><h3 style={{ marginTop: 12 }}>{t("Catatan")}</h3><ul className="small">{s.caveats.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></>}
               <div className="small muted">{t("Detail harian fase 1 & 2 ada di file Excel dan di halaman Studi Kasus Rathole.")}</div>
             </>)}
+            {sel.kind === "blackout" && <BlackoutReport s={s} />}
             {sel.kind === "model" && s.model && (
               <div className="small"><b>{s.model.name}</b> ({s.model.status}{t(") · train")}{" "}{s.model.train_wells?.join(", ")}{" "}{t("· blind")}{" "}{s.model.blind_wells?.join(", ") || "—"}
                 <pre className="mono small" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(s.model.metrics?.experiments?.[s.model.metrics?.chosen]?.blind || s.model.metrics?.experiments?.[s.model.metrics?.chosen]?.lowo, null, 2)}</pre></div>
@@ -116,6 +118,46 @@ export default function Laporan() {
       </div>
     </>
   );
+}
+
+const BO_METHOD: Record<string, string> = {
+  bo: t("ECD ⓥ blackout (kalibrasi beku)"), raw: t("Model mentah (tanpa kalibrasi PWD)"),
+  mw: t("ECD = MW (tanpa model)"), live: t("ECD ⓥ normal (dengan PWD, acuan)"),
+};
+
+/** Laporan uji metrik ECD ⓥ (simulasi PWD blackout): satu jendela atau uji massal. */
+function BlackoutReport({ s }: { s: any }) {
+  const m = s.metrics || s.overall || {};
+  const bo = m.bo || {};
+  const tol = s.tol ?? 0.2;
+  const bin = (a: number, b?: number | null) => {
+    const f = (x: number) => (x < 60 ? t("{p0} mnt", { p0: x }) : t("{p0} jam", { p0: x / 60 }));
+    return b == null ? t("> {p0}", { p0: f(a) }) : `${a ? f(a) : "0"}–${f(b)}`;
+  };
+  const next: Record<number, number> = { 0: 15, 15: 30, 30: 60, 60: 120, 120: 240, 240: 360, 360: 720 };
+  return (<>
+    <div className="small" style={{ marginBottom: 8 }}>
+      {s.mode === "sweep" ? t("Uji massal: blackout {p0} jam, mulai tiap {p1} jam · {p2}/{p3} jendela dinilai", { p0: s.length_h, p1: s.step_h, p2: s.n_windows, p3: s.n_starts })
+        : t("Satu jendela blackout {p0} jam", { p0: n(s.hours, 1) })}
+      {s.event && <> · {t("event")} <b>{s.event.category}</b> {wib(s.event.onset, true)}</>}
+      {" "}· {t("model")} {s.model?.name} ({s.model?.status}, {t("sumur ini")}: {s.model?.well_role})
+    </div>
+    {bo.n > 0 && <div className="kpis">
+      {s.mode === "sweep" && <Kpi l={t("Batas andal ECD ⓥ tanpa PWD")} v={s.horizon_min ? bin(0, s.horizon_min).replace(/^0–/, "") : t("tidak tercapai")} s={t("P90 |error| ≤ {p0} ppg", { p0: tol })} color="#E8710A" />}
+      <Kpi l={t("MAE ECD ⓥ blackout")} v={n(bo.mae, 3)} s={t("model mentah {p0} · MW saja {p1}", { p0: n(m.raw?.mae, 3), p1: n(m.mw?.mae, 3) })} />
+      <Kpi l={t("Bias")} v={n(bo.bias, 3)} s={t("P90 {p0} · maks {p1}", { p0: n(bo.p90, 3), p1: n(bo.max_abs, 2) })} />
+      <Kpi l={t("Dalam ±{p0} ppg", { p0: tol })} v={`${n(bo.within_tol_pct, 1)}%`} s={t("n = {p0} titik", { p0: bo.n })} />
+    </div>}
+    <table><thead><tr><th>{t("Metode")}</th><th>n</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>P90</th><th>{t("Maks |error|")}</th><th>±{tol}</th></tr></thead>
+      <tbody>{["bo", "raw", "mw", "live"].filter((k) => m[k]?.n).map((k) => <tr key={k}><td>{BO_METHOD[k]}</td><td className="mono">{m[k].n}</td><td className="mono">{n(m[k].mae, 3)}</td><td className="mono">{n(m[k].rmse, 3)}</td><td className="mono">{n(m[k].bias, 3)}</td><td className="mono">{n(m[k].p90, 3)}</td><td className="mono">{n(m[k].max_abs, 2)}</td><td className="mono">{n(m[k].within_tol_pct, 1)}%</td></tr>)}</tbody></table>
+    {s.by_elapsed?.length > 0 && (<><h3 style={{ marginTop: 12 }}>{t("Per lama blackout")}</h3>
+      <table><thead><tr><th>{t("Sejak awal blackout")}</th><th>n</th><th>MAE</th><th>{t("Bias")}</th><th>P90</th><th>±{tol}</th><th>{t("MAE model mentah")}</th><th>{t("MAE MW saja")}</th></tr></thead>
+        <tbody>{s.by_elapsed.map((r: any) => <tr key={r.from_min}><td>{bin(r.from_min, r.to_min !== undefined ? r.to_min : next[r.from_min])}</td><td className="mono">{r.n}</td><td className="mono">{n(r.mae, 3)}</td><td className="mono">{n(r.bias, 3)}</td><td className="mono" style={{ color: r.p90 > tol ? "#B42318" : undefined }}>{n(r.p90, 3)}</td><td className="mono">{n(r.within_tol_pct, 1)}%</td><td className="mono">{n(r.mae_raw, 3)}</td><td className="mono">{n(r.mae_mw, 3)}</td></tr>)}</tbody></table></>)}
+    {s.margin && <div className="small" style={{ marginTop: 8 }}>{t("Margin atas minimum terukur / ECD ⓥ: {p0} / {p1} ppg · level alert sama {p2}% · terlewat {p3}, palsu {p4} titik", { p0: n(s.margin.min_up_measured), p1: n(s.margin.min_up_virtual), p2: n(s.margin.level_agree_pct, 1), p3: s.margin.alert_missed, p4: s.margin.alert_false })}</div>}
+    {s.mode !== "sweep" && <div className="small" style={{ marginTop: 4 }}>{t("Deteksi anomali di jendela: {p0} dengan PWD vs {p1} tanpa PWD", { p0: (s.detections_with_pwd || []).length, p1: (s.detections_blackout || []).length })}</div>}
+    {s.caveats?.length > 0 && <><h3 style={{ marginTop: 12 }}>{t("Catatan")}</h3><ul className="small">{s.caveats.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></>}
+    <div className="small muted">{t("Detail per state, per jendela, deteksi, dan data per waktu ada di file Excel dan di halaman Simulasi PWD Blackout.")}</div>
+  </>);
 }
 
 /** Sumber narasi laporan: AI / otomatis tanpa AI / ditulis manual. */

@@ -353,21 +353,29 @@ def _smooth_pumps_on(s: pd.Series, pumps: pd.Series) -> pd.Series:
     return out
 
 
-def calibration_offset(df: pd.DataFrame, model_pred: pd.Series) -> tuple[pd.Series, pd.Series]:
-    """Offset kausal = EWMA (ECD terukur − ECD ⓥ model) dari label valid terakhir, meluruh dengan umur, nol bila
-    hole size berbeda dengan saat label terakhir. Return (offset ppg, umur jam; NaN = belum pernah ada label)."""
-    off = pd.Series(0.0, index=df.index)
-    age = pd.Series(np.nan, index=df.index)
+def calibration_ewma(df: pd.DataFrame, model_pred: pd.Series) -> pd.Series | None:
+    """EWMA kausal (ECD terukur − ECD ⓥ model) pada label valid non-beku; indeks = waktu label. None = tanpa label.
+    Dipakai calibration_offset dan simulasi PWD blackout (core/blackout.py)."""
     if not isinstance(df.index, pd.DatetimeIndex) or "ecd" not in df or df["ecd"].notna().sum() == 0:
-        return off, age
+        return None
     lab = labeled(df.assign(_p=model_pred))
     if "ecd_stale" in lab:
         lab = lab[~lab["ecd_stale"].fillna(False).astype(bool)]
     r = (lab["ecd"] - lab["_p"]).dropna()
     if not len(r):
+        return None
+    return r.ewm(halflife=pd.Timedelta(CAL_HALFLIFE), times=r.index).mean()
+
+
+def calibration_offset(df: pd.DataFrame, model_pred: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """Offset kausal = EWMA (ECD terukur − ECD ⓥ model) dari label valid terakhir, meluruh dengan umur, nol bila
+    hole size berbeda dengan saat label terakhir. Return (offset ppg, umur jam; NaN = belum pernah ada label)."""
+    off = pd.Series(0.0, index=df.index)
+    age = pd.Series(np.nan, index=df.index)
+    ew = calibration_ewma(df, model_pred)
+    if ew is None:
         return off, age
-    ew = r.ewm(halflife=pd.Timedelta(CAL_HALFLIFE), times=r.index).mean()
-    tt = r.index.asi8
+    tt = ew.index.asi8
     k = np.searchsorted(tt, df.index.asi8, side="right") - 1
     ok = k >= 0
     a = np.full(len(df), np.nan)
@@ -376,7 +384,7 @@ def calibration_offset(df: pd.DataFrame, model_pred: pd.Series) -> tuple[pd.Seri
     o[ok] = ew.to_numpy()[k[ok]]
     if "hole_size" in df:
         hs = df["hole_size"].to_numpy(float)
-        pos = df.index.get_indexer(r.index)          # posisi label di df (label berasal dari df)
+        pos = df.index.get_indexer(ew.index)         # posisi label di df (label berasal dari df)
         same = np.zeros(len(df), bool)
         hl = hs[pos[k[ok]]]
         same[ok] = (hl == hs[ok]) | np.isnan(hl) | np.isnan(hs[ok])

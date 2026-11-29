@@ -244,8 +244,23 @@ export const MENUS: MenuGuide[] = [
     ],
   },
   {
+    key: "blackout", title: "B · Simulasi PWD Blackout", path: "/blackout",
+    purpose: "Menguji seberapa akurat ECD ⓥ bila PWD mati / tidak terkirim. ECD terukur disembunyikan hanya di memori pada jendela blackout (data di database tidak diubah), ECD ⓥ dihitung persis seperti saat PWD benar-benar hilang (kalibrasi beku pada nilai PWD terakhir lalu meluruh ±6 jam), lalu dibandingkan dengan ECD terukur asli sebagai kunci jawaban. Metrik ala laporan T&D: MAE, RMSE, bias, P50/P90/P95, maks |error|, % dalam toleransi, cakupan interval, dibanding model mentah dan ECD = MW.",
+    when: "Setelah kejadian (pack-off, loss) untuk menilai apakah ECD ⓥ saja cukup bila PWD mati; atau sebelum memakai ECD ⓥ di section tanpa PWD (berapa lama ECD ⓥ masih bisa dipercaya).",
+    controls: [
+      { name: "Satu jendela · Waktu manual", desc: "Isi awal & akhir blackout (WIB, maks 48 jam). Bisa di tengah data maupun di ujung (mis. 1 jam terakhir)." },
+      { name: "Satu jendela · Sekitar event", desc: "Pilih event dari Riwayat Event; blackout otomatis mulai N menit sebelum event sampai M menit sesudahnya (default 30 / 120)." },
+      { name: "Grafik", desc: "Area abu-abu = jendela blackout. Garis titik abu-abu = ECD terukur yang disembunyikan (kunci jawaban), oranye = ECD ⓥ blackout + interval, biru-hijau putus-putus = ECD ⓥ normal (dengan PWD). Panel bawah: error per titik dengan garis ±toleransi, dan offset kalibrasi yang meluruh." },
+      { name: "Tabel metrik, per lama blackout, per state", desc: "Error dikelompokkan per lama sejak PWD hilang (0–15 mnt, 15–30, 30–60, 1–2 jam, …) dan per operasi." },
+      { name: "Alert margin & deteksi", desc: "Bila PPFG aktif: margin minimum dan kesesuaian level alert terukur vs ECD ⓥ (terlewat / palsu). Daftar deteksi anomali dengan vs tanpa PWD." },
+      { name: "Uji massal", desc: "Blackout disimulasikan berulang (mulai tiap N jam, masing-masing L jam) sepanjang periode; default 7 hari terakhir yang punya ECD terukur. Hasil: error vs lama sejak PWD hilang dan 'batas andal' (P90 |error| ≤ toleransi). Klik Buka pada tabel jendela untuk melihat grafiknya." },
+      { name: "Simpan sebagai laporan", desc: "Menyimpan hasil ke menu Laporan (jenis Uji Metrik ECD ⓥ) dengan narasi otomatis dan unduhan Excel.", who: ROLES_NOTE.report },
+    ],
+    tips: ["Sumur yang ikut training model hasilnya cenderung lebih baik; uji paling jujur di sumur blind.", "Jendela tanpa ECD terukur valid (pompa mati, PWD kosong) tidak bisa dinilai."],
+  },
+  {
     key: "laporan", title: "R · Laporan", path: "/laporan",
-    purpose: "Membuat dan mengarsip laporan: Harian ECD, Event / Studi Kasus, Evaluasi Model, QC Data, Studi Kasus Rathole.",
+    purpose: "Membuat dan mengarsip laporan: Harian ECD, Event / Studi Kasus, Evaluasi Model, QC Data, Studi Kasus Rathole, Uji Metrik ECD ⓥ (Simulasi PWD Blackout).",
     when: "Akhir shift, setelah kejadian, evaluasi model, atau pelaporan ke manajemen.",
     controls: [
       { name: "Jenis / Sumur / Dari / Sampai", desc: "Parameter laporan. Laporan model tidak memerlukan sumur." },
@@ -422,6 +437,7 @@ export const TERMS: Term[] = [
   { term: "ECD di bawah sensor (pack-off)", desc: "Garis merah di track ECD yang muncul hanya saat detektor pack-off aktif: ECD acuan + 0,2 × kenaikan SPP / (0,052 × TVD bit). Garis putus-putus = batas atas bila sumbatan total. Faktor 0,2 sementara (dari GW339 tanpa loss).", keywords: "pack off packoff ecd potensial sumbatan spp spike blind spot" },
   { term: "Kalibrasi ke PWD terakhir", desc: "Saat PWD hilang, ECD ⓥ digeser mengikuti selisih terakhir ECD terukur − model, lalu meluruh (≈ sepertiga setelah 6 jam). Direset saat ganti hole size. Kartu ECD menampilkan 'terkalibrasi PWD ±x (n j lalu)'.", keywords: "kalibrasi offset pwd hilang terkalibrasi" },
   { term: "Peran sumur", desc: "shadow = sumur berjalan yang dipantau (tidak ikut training); train = dipakai training; blind = sumur uji tetap; case = studi kasus.", keywords: "peran role shadow train blind case" },
+  { term: "Simulasi PWD blackout / batas andal", desc: "Uji ECD ⓥ dengan menyembunyikan ECD terukur di suatu jendela waktu (data asli tidak diubah). Kalibrasi ke PWD membeku pada nilai terakhir lalu meluruh, persis seperti saat PWD mati. Batas andal = lama blackout terpanjang dengan P90 |error| ≤ toleransi (default ±0,2 ppg).", keywords: "pwd blackout simulasi trimming potong data hapus ecd virtual akurasi uji metrik mae p90 batas andal horizon" },
   { term: "Wellbore geometry / rathole otomatis", desc: "Geometri lubang + casing per sumur. Rathole = interval dari shoe casing ke TD lubang tempat casing di-set. Rathole pendek (shoe track ±10–15 ft) normal; ≥ 50 ft jadi kandidat zona studi rathole. Model ECD ⓥ tidak memakai rathole sebagai input (fitur: ukuran lubang di bit); risiko rathole (cutting mengendap, pack-off) dipantau lewat deteksi anomali dan Studi Kasus Rathole.", keywords: "wellbore geometry wbg hole profile tubulars casing shoe rathole skema schematic" },
   { term: "Tipe sumur", desc: "Horizontal (inklinasi maks ≥ 80°), J (build-hold), S (turun ≥ 15° dari maks), Vertical (< 10°), dihitung dari survey Rec 07. Sumur yang masih dibor dinilai dari survey sejauh ini.", keywords: "tipe sumur j s horizontal vertical room kelompok survey inklinasi" },
   { term: "PPFG", desc: "Pore pressure & fracture gradient (Rec 03 atau input manual per interval MD): PP, SFG, FG min/max. Hanya versi approved yang dipakai.", keywords: "pp sfg fg rec 03" },

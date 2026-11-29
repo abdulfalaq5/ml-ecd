@@ -37,6 +37,7 @@ class ReportIn(BaseModel):
     t1: str | None = None
     ai: bool = True  # dipakai hanya bila API key AI diisi; False = paksa tanpa AI
     title: str | None = None
+    params: dict | None = None   # blackout: {mode: window|sweep, pre_min, post_min, tol, length_h, step_h, event}
 
 
 def _well(db, wid):
@@ -53,10 +54,13 @@ def create(body: ReportIn, db: Session = Depends(get_db), u: User = Depends(requ
     if body.kind not in KINDS:
         raise HTTPException(400, "Jenis laporan tidak dikenal")
     w = _well(db, body.well_id)
-    if body.kind in ("daily", "event", "rathole") and not w:
+    if body.kind in ("daily", "event", "rathole", "blackout") and not w:
         raise HTTPException(400, "Pilih sumur")
     t0, t1 = _t(body.t0), _t(body.t1)
-    summary, _ = build_summary(db, body.kind, w, t0, t1)
+    try:
+        summary, _ = build_summary(db, body.kind, w, t0, t1, body.params)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     narrative, src, note = narrate(summary, body.ai)
     summary = {**summary, "narrative_source": src, "narrative_note": note}
     r = Report(kind=body.kind, well_id=w.id if w else None,
@@ -105,6 +109,11 @@ def xlsx(rid: int, db: Session = Depends(get_db), _: User = Depends(current_user
     frame = None
     if r.kind in ("daily", "event") and w:
         _, frame = build_summary(db, r.kind, w, r.period_start, r.period_end)
+    elif r.kind == "blackout" and w and (r.summary or {}).get("mode") != "sweep":
+        try:
+            _, frame = build_summary(db, r.kind, w, r.period_start, r.period_end, (r.summary or {}).get("params"))
+        except ValueError:
+            frame = None
     data = to_excel({**r.summary, "narrative": r.narrative}, frame)
     fn = f"laporan_{r.kind}_{r.id}.xlsx"
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
