@@ -531,6 +531,8 @@ export const EN: Record<string, string> = {
   "Uncertainty FG tidak tersedia di Rec 03. Saat pumps off, ECD dinamis disuppress; yang dibandingkan MW vs batas bawah.": "FG uncertainty is not available in Rec 03. With pumps off, dynamic ECD is suppressed; MW is compared with the lower bound.",
   "Unduh Excel": "Download Excel",
   "Unduh grafik sebagai PNG": "Download chart as PNG",
+  "½ berat string (min {p0}, maks {p1} klb)": "½ string weight (min {p0}, max {p1} klb)",
+  " = {p0}–{p1} klb": " = {p0}–{p1} klb",
   "Verifikasi:": "Verify:",
   "Versi": "Version",
   "Versi PPFG (Rec 03)": "PPFG versions (Rec 03)",

@@ -36,7 +36,9 @@ from ..config import get_settings
 
 DEFAULTS = {
     "off_bottom_ft": 100.0,     # bit minimal sejauh ini di atas dasar lubang
-    "slip_margin_klb": 15.0,    # ambang in-slip = berat block + x
+    "slip_margin_klb": 15.0,    # ambang in-slip = berat block + x (maks; string ringan memakai ½ berat string)
+    "slip_margin_min_klb": 3.0, # batas bawah margin (noise hookload in-slip ±2 klb)
+    "string_win_min": 15.0,     # jendela (menit, terpusat) untuk berat string tergantung = P90 hookload
     "stand_min_ft": 55.0,       # gerak bit satu stand (double ±60 ft, triple ±93 ft)
     "stand_max_ft": 105.0,
     "still_ft": 5.0,            # bit dianggap diam saat in-slip
@@ -103,7 +105,12 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     if off.sum() < 20:
         return pd.DataFrame(), {"step_s": step}
     block = float(np.nanpercentile(hk[off], 5))
-    thr = block + p["slip_margin_klb"]
+    # Margin adaptif: string dangkal (BHA + stand pertama) hanya ±3–10 klb di atas block, jadi ambang tetap
+    # block + 15 klb membuat stand < ±1.000 ft tidak terbaca (GW339 TIH 16 Nov). Berat string tergantung =
+    # P90 hookload di jendela terpusat; margin = ½ berat string, dibatasi [min, slip_margin]. String berat → tetap 15.
+    hi = hk.rolling(pd.Timedelta(minutes=p["string_win_min"]), center=True, min_periods=1).quantile(0.9)
+    margin = ((hi - block) / 2).clip(lower=p["slip_margin_min_klb"], upper=p["slip_margin_klb"])
+    thr = block + margin
     ins = hk < thr
     t = d.index.to_series()
     brk = (ins != ins.shift()) | (t.diff().dt.total_seconds() > p["gap_s"])
@@ -122,7 +129,8 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     seg["dur"] = (end - seg["a"]).dt.total_seconds()
     seg["dbit"] = seg["bit1"] - seg["bit0"]
     seg = seg.reset_index(drop=True)
-    return seg, {"step_s": step, "block_klb": round(block, 1), "threshold_klb": round(thr, 1)}
+    return seg, {"step_s": step, "block_klb": round(block, 1), "threshold_klb": round(float(thr[off].max()), 1),
+                 "threshold_min_klb": round(float(thr[off].min()), 1)}
 
 
 def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:

@@ -590,20 +590,22 @@ def complete_survey(df: pd.DataFrame, notes: list) -> pd.DataFrame:
 def _index_is_ft(pt: ParsedTable, raw: pd.DataFrame, dcol: str, mapping: dict) -> bool:
     """Indeks DEPTH berlabel metrik padahal ft? Export Navita rig MINA-2223 (Rec 03/04, 28–29 Nov) menulis DEPTH '.m'
     dengan nilai ft: DEPTH 30,0 = TVD 30,0 ft. Dibandingkan dengan kolom MD (MDPPFG) atau TVD berlabel ft pada 50 baris
-    terdangkal (dekat permukaan sumur hampir vertikal, TVD ≈ MD): rasio ≈ 1 → ft; ≈ 3,28 → memang meter."""
+    terdangkal (dekat permukaan sumur hampir vertikal, TVD ≈ MD): rasio ≈ 1 → ft; ≈ 3,28 → memang meter.
+    Rec 01 basis depth (MINA-2223, 30 Nov) tidak punya MD/TVD terisi: pembanding = hole depth (DMEA) lalu bit depth
+    (DBTM), yang pada log basis depth hampir sama dengan indeks. Indeks < 10 diabaikan (selisih 0,2 ft di 0,25 ft = rasio 1,8)."""
     idx = _to_num(raw[dcol])
-    for canon in ("md", "tvd"):
+    for canon in ("md", "tvd", "hole_depth", "bit_depth"):
         col = mapping.get(canon)
         if col is None or col == dcol:
             continue
         if _unit_factor(canon, _unit_of(pt, raw, col)) != 1.0:
             continue          # kolom pembanding juga metrik: tidak bisa memutuskan
         v = _to_num(raw[col])
-        m = v.notna() & idx.notna() & (idx > 0) & (v > 0)
+        m = v.notna() & idx.notna() & (idx >= 10) & (v > 0)
         if m.sum() < 3:
             continue
         r = (v[m] / idx[m]).loc[idx[m].nsmallest(50).index].median()
-        return bool(0.97 <= r <= 1.03)
+        return bool(0.95 <= r <= 1.05)
     return False
 
 

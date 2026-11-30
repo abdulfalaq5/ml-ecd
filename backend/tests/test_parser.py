@@ -160,3 +160,34 @@ def test_depth_index_labelled_m_but_ft():
     rows_m = [(10.0 + i, round((10.0 + i) * 3.28084, 2), 8.8) for i in range(10)]
     pt = canonicalize(parse_bytes("export_las_record_04.las", _rec04_las("m", rows_m)), "Asia/Jakarta")
     assert abs(pt.data["md"].iloc[0] - 32.8084) < 0.01 and not any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
+
+
+def test_rec01_depth_index_labelled_m_but_ft_vs_hole_depth():
+    """Navita MINA-2223 Rec 01 basis depth (30 Nov): DEPTH '.m' padahal ft, TVD kosong → pembanding DMEA/DBTM (ft).
+    DEPTH 900 tidak boleh jadi 2.953 ft."""
+    from app.ingest.parser import canonicalize, parse_bytes
+
+    def las(rows):
+        head = """~VERSION INFORMATION
+ VERS.   2.0 :CWLS
+ WRAP.   NO  :One line
+~WELL INFORMATION
+ NULL .   -999.25 :NULL VALUE
+ WELL .   TEST-1  :WELL
+~CURVE INFORMATION
+DEPTH .m     :depth
+DBTM  .ft    :Bit Depth (ftMD)
+DBTV  .ft    :Depth Bit (vt)
+DMEA  .ft    :Hole Depth (ftMD)
+SPP   .psi   :Standpipe Pressure (psi)
+~A
+"""
+        return (head + "\n".join(f" {d} {b} -999.25 {h} 500" for d, b, h in rows) + "\n").encode()
+
+    rows = [(d, d + 0.2, d + 0.2) for d in [0.0, 0.25, 0.5] + [10.0 + 0.25 * i for i in range(3600)]]
+    pt = canonicalize(parse_bytes("export_las_record_01_30-11-2026.LAS", las(rows)), "Asia/Jakarta")
+    assert pt.record == 1 and pt.basis == "depth"
+    assert abs(pt.data["md"].max() - 909.75) < 1e-6 and any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
+    rows_m = [(d, round(d * 3.28084, 2), round(d * 3.28084, 2)) for d in [10.0 + 0.25 * i for i in range(100)]]
+    pt = canonicalize(parse_bytes("export_las_record_01_30-11-2026.LAS", las(rows_m)), "Asia/Jakarta")
+    assert abs(pt.data["md"].min() - 32.8084) < 0.01

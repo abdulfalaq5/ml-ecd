@@ -96,3 +96,16 @@ def test_deviation_fills_missing_dls(monkeypatch):
     r = rt.deviation(1, db=None, _=None)
     assert r["dls_computed"] and r["survey"][-1]["dls"] == pytest.approx(3.0, abs=1e-6)
     assert r["survey"][-1]["tvd"] == pytest.approx(1000 + 1000 / (np.pi / 6) * 0.5, abs=0.1)
+
+
+def test_light_shallow_string_stands_detected():
+    """GW339 TIH 16 Nov: BHA + stand pertama hanya +4–10 klb di atas block (ambang tetap block+15 tidak tercapai).
+    Margin adaptif (½ berat string, min 3 klb) membaca stand dari permukaan; string berat tetap block + 15."""
+    d = synth_trip(n_stands=30, start_md=200.0, stand_ft=62.0)
+    md = d["bit_depth"]
+    d.loc[d["hookload"] > BLOCK + 5, "hookload"] = BLOCK + 4 + md * 0.01     # 200 ft → +6 klb, 2.060 ft → +24,6 klb
+    r = tp.analyze(d)
+    trp = r["trips"][0]
+    assert trp["stands"] == 30 and trp["md_from"] == 200
+    assert r["summary"]["TIH"]["in_med"] == pytest.approx(3.0, abs=0.1)
+    assert tp.analyze(synth_trip())["threshold_klb"] == pytest.approx(r["block_klb"] + 15, abs=3)
