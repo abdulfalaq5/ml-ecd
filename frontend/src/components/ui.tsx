@@ -3,7 +3,7 @@ import * as echarts from "echarts";
 import { NavLink, useLocation } from "react-router-dom";
 import { useApp } from "../lib/ctx";
 import { LEVEL_COLOR, RATHOLE, ZONE_LABEL } from "../lib/fmt";
-import { RigIcon } from "./DrillingScene";
+import { Logo } from "./Logo";
 import { lang, setLang, t } from "../lib/i18n";
 
 const CORE = [["1", t("Live Monitor"), "/monitor"], ["2", t("Profil Depth"), "/profil"], ["3", t("Riwayat Event"), "/event"],
@@ -21,8 +21,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="app">
       <nav className="nav" aria-label={t("Navigasi utama")}>
         <div className="brand">
-          <RigIcon size={30} />
-          <div><b>{t("Paningal Sense")}</b><small>{t("ECD & Hole Condition · PHR")}</small></div>
+          <Logo size={18} />
         </div>
         <span className="sec">{t("DASHBOARD INTI")}</span>
         {CORE.map(item)}

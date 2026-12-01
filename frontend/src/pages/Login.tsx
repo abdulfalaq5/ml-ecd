@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { useApp } from "../lib/ctx";
 import { Err } from "../components/ui";
-import { DrillingScene, RigIcon } from "../components/DrillingScene";
+import { DrillingScene } from "../components/DrillingScene";
+import { Logo } from "../components/Logo";
 import { t } from "../lib/i18n";
 
 export default function Login() {
@@ -31,8 +32,7 @@ export default function Login() {
       <div className="side">
         <form className="card" onSubmit={submit}>
           <div className="row" style={{ gap: 12 }}>
-            <RigIcon size={36} />
-            <div><b style={{ fontSize: 19 }}>{t("Paningal Sense")}</b><div className="muted small">{t("ECD & Hole Condition · PHR Drilling")}</div></div>
+            <Logo size={22} />
           </div>
           <div className="muted small" style={{ marginTop: -2 }}>{t("Masuk untuk melanjutkan")}</div>
           <label className="f">{t("Username")}<input value={u} onChange={(e) => setU(e.target.value)} autoFocus autoComplete="username" /></label>

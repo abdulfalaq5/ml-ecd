@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..anomaly.detectors import LABELS
 from ..db import get_db
 from ..models import Report, User, Well
 from ..reports.report import KINDS, build_summary, narrate, to_excel
@@ -27,7 +28,7 @@ def rout(r: Report, full: bool = False) -> dict:
 
 @router.get("")
 def list_reports(db: Session = Depends(get_db), _: User = Depends(current_user)):
-    return {"kinds": KINDS, "items": [rout(r) for r in db.scalars(select(Report).order_by(Report.id.desc()).limit(200))]}
+    return {"kinds": KINDS, "alert_types": [{"key": k, "label": v} for k, v in LABELS.items()], "items": [rout(r) for r in db.scalars(select(Report).order_by(Report.id.desc()).limit(200))]}
 
 
 class ReportIn(BaseModel):

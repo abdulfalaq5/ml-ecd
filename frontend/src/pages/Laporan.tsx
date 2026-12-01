@@ -4,19 +4,23 @@ import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, wib } from "../lib/fmt";
 import { Err, Kpi, Level } from "../components/ui";
 import { t } from "../lib/i18n";
+import { Logo } from "../components/Logo";
 
 export default function Laporan() {
   const { wells, wellId, can } = useApp();
   const list = useFetch<any>(() => api.get("/reports"), []);
   const sys = useFetch<any>(() => api.get("/settings/system/info"), []);
   const [f, setF] = useState<any>({ kind: "daily", well_id: wellId, t0: "", t1: "", ai: true });
+  const [minLevel, setMinLevel] = useState("ADVISORY");
+  const [excl, setExcl] = useState<string[]>([]);
+  const withAlerts = f.kind === "daily" || f.kind === "event";
   const aiOn = !!sys.data?.ai_enabled;
   const [sel, setSel] = useState<any | null>(null);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<string | null>(null);
   const [narr, setNarr] = useState("");
   const create = async () => {
     setBusy(true); setMsg(null);
-    try { const r = await api.post("/reports", { ...f, well_id: f.kind === "model" ? null : f.well_id }); setSel(r); setNarr(r.narrative); list.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
+    try { const r = await api.post("/reports", { ...f, well_id: f.kind === "model" ? null : f.well_id, ...(withAlerts ? { params: { alerts: { min_level: minLevel, exclude: excl } } } : {}) }); setSel(r); setNarr(r.narrative); list.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
   };
   const open = async (id: number) => { const r = await api.get(`/reports/${id}`); setSel(r); setNarr(r.narrative); };
   const saveNarr = async (ai: boolean) => { setBusy(true); try { const r = await api.post(`/reports/${sel.id}/narrative`, { narrative: narr, ai }); setSel(r); setNarr(r.narrative); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
@@ -36,6 +40,26 @@ export default function Laporan() {
               <label className="f">{t("Dari (WIB)")}<input type="datetime-local" value={f.t0} onChange={(e) => setF({ ...f, t0: e.target.value })} /></label>
               <label className="f">{t("Sampai (WIB)")}<input type="datetime-local" value={f.t1} onChange={(e) => setF({ ...f, t1: e.target.value })} /></label>
             </div>
+            {withAlerts && (
+              <div className="alert-filter" style={{ margin: "10px 0 4px" }}>
+                <div className="small"><b>{t("Kriteria alert di laporan")}</b></div>
+                <label className="f" style={{ maxWidth: 260 }}>{t("Level minimum")}
+                  <select value={minLevel} onChange={(e) => setMinLevel(e.target.value)}>
+                    <option value="ADVISORY">{t("Semua (ADVISORY ke atas)")}</option>
+                    <option value="WARNING">{t("WARNING ke atas")}</option>
+                    <option value="CRITICAL">{t("CRITICAL saja")}</option>
+                  </select></label>
+                <div className="small muted" style={{ margin: "6px 0 2px" }}>{t("Jenis alert yang dimasukkan:")}</div>
+                <div className="grid small" style={{ gridTemplateColumns: "1fr 1fr", gap: "2px 10px" }}>
+                  {(list.data?.alert_types || []).map((a: any) => (
+                    <label key={a.key} className="row" style={{ gap: 6 }}>
+                      <input type="checkbox" checked={!excl.includes(a.key)}
+                        onChange={(e) => setExcl(e.target.checked ? excl.filter((k) => k !== a.key) : [...excl, a.key])} />{t(a.label)}
+                    </label>))}
+                </div>
+                <div className="small muted" style={{ marginTop: 4 }}>{t("Alert yang tidak masuk kriteria tetap dihitung di tabel ringkasan (kolom total), tapi tidak dirinci.")}</div>
+              </div>
+            )}
             {aiOn ? (
               <label className="row small" style={{ margin: "8px 0" }}><input type="checkbox" checked={f.ai} onChange={(e) => setF({ ...f, ai: e.target.checked })} />{t("Narasi dibantu AI")}{" "}<span className="muted">({sys.data?.ai_model})</span>{!f.ai && <span className="muted">{" "}{t("— dimatikan: narasi otomatis tanpa AI")}</span>}</label>
             ) : (
@@ -56,7 +80,7 @@ export default function Laporan() {
         </div>
         {sel ? (
           <div className="card" id="print">
-            <div className="muted small" style={{ marginBottom: 4 }}><b>Paningal Sense</b> · {t("ECD & Hole Condition · PHR Drilling")}</div>
+            <div style={{ marginBottom: 6 }}><Logo size={14} gap={6} /></div>
             <div className="row"><h3 style={{ margin: 0 }}>{sel.title}</h3><span className="sp" />
               <button onClick={() => api.download(`/reports/${sel.id}/xlsx`, `laporan_${sel.kind}_${sel.id}.xlsx`)}>{t("Unduh Excel")}</button>
               <button onClick={() => window.print()}>{t("Cetak / PDF")}</button>
@@ -77,9 +101,7 @@ export default function Laporan() {
                 <div className="small muted" style={{ margin: "4px 0 10px" }}>{s.state_table.find((r: any) => r.jam == null)?.operasi}</div>
               </>) : <div className="row small muted" style={{ marginBottom: 10 }}>{t("State:")}{" "}{Object.entries(s.state_minutes || {}).map(([k, v]: any) => t("{p0} {p1} mnt", { p0: k, p1: v })).join(" · ")}</div>}
               <div className="small muted">{t("PPFG:")}{" "}{s.ppfg}</div>
-              <h3 style={{ marginTop: 12 }}>{t("Deteksi (")}{s.detections?.length || 0})</h3>
-              <table><thead><tr><th>{t("Waktu")}</th><th>{t("Level")}</th><th>{t("Indikator")}</th><th>{t("MD")}</th></tr></thead>
-                <tbody>{(s.detections || []).map((d: any, i: number) => <tr key={i}><td className="mono">{wib(d.start, true)}</td><td><Level v={d.level} /></td><td>{d.label}</td><td className="mono">{d.md ? Math.round(d.md) : "—"}</td></tr>)}</tbody></table>
+              <AlertSection s={s} />
               {s.events?.length > 0 && (<><h3 style={{ marginTop: 12 }}>{t("Event tercatat")}</h3>
                 <table><tbody>{s.events.map((e: any, i: number) => <tr key={i}><td className="mono">{wib(e.onset, true)}</td><td>{e.category}</td><td>{e.review}</td></tr>)}</tbody></table></>)}
             </>)}
@@ -168,4 +190,55 @@ function NarrBadge({ src }: { src?: string }) {
   };
   const [l, bg, c] = m[src] || [src, "#EEF1F5", "#3A4552"];
   return <span className="lvl" style={{ background: bg, color: c, border: `1px solid ${c}33` }}>{l}</span>;
+}
+
+
+/** Alert di laporan: kriteria yang dipakai, ringkasan per jenis, kriteria tiap jenis, lalu detail (dilipat). */
+function AlertSection({ s }: { s: any }) {
+  const [open, setOpen] = useState(false);
+  const det: any[] = s.detections || [];
+  const types: any[] = s.alert_types;
+  if (!types) {   // laporan lama (sebelum ringkasan per jenis)
+    return (<>
+      <h3 style={{ marginTop: 12 }}>{t("Deteksi (")}{det.length})</h3>
+      <DetTable det={det} />
+    </>);
+  }
+  const af = s.alert_filter || {};
+  const lvlTxt: Record<string, string> = { ADVISORY: t("semua level"), WARNING: t("WARNING ke atas"), CRITICAL: t("CRITICAL saja") };
+  return (<>
+    <h3 style={{ marginTop: 12 }}>{t("Alert")}{" "}<span className="muted small">{t("{p0} ditampilkan dari {p1} terdeteksi", { p0: s.detections_shown, p1: s.detections_total })}</span></h3>
+    <div className="small" style={{ marginBottom: 6 }}>
+      {t("Kriteria laporan:")}{" "}<b>{lvlTxt[af.min_level] || af.min_level}</b>
+      {af.exclude_labels?.length ? <>{" · "}{t("tanpa")}{" "}<b>{af.exclude_labels.map((l: string) => t(l)).join(", ")}</b></> : null}
+      {s.detections_hidden ? <span className="muted">{" · "}{t("{p0} alert lain tidak dirinci", { p0: s.detections_hidden })}</span> : null}
+    </div>
+    {types.length === 0 ? <div className="small muted">{t("Tidak ada alert terdeteksi pada periode ini.")}</div> : (
+      <table><thead><tr><th>{t("Jenis alert")}</th><th>{t("Level maks")}</th><th>{t("Ditampilkan")}</th><th>{t("Total")}</th><th>{t("Pertama → terakhir (WIB)")}</th><th>{t("MD (ft)")}</th></tr></thead>
+        <tbody>{types.map((g: any) => (
+          <tr key={g.detector} style={{ opacity: g.shown ? 1 : 0.55 }}>
+            <td>{t(g.label)}{g.excluded ? <span className="muted small">{" "}{t("(dikecualikan)")}</span> : null}</td>
+            <td><Level v={g.level_max} /></td><td className="mono"><b>{g.shown}</b></td><td className="mono">{g.total}</td>
+            <td className="mono small">{g.first ? `${wib(g.first, true)} → ${wib(g.last, true)}` : "—"}</td>
+            <td className="mono small">{g.md_min != null ? (Math.round(g.md_min) === Math.round(g.md_max) ? Math.round(g.md_min) : `${Math.round(g.md_min)}–${Math.round(g.md_max)}`) : "—"}</td>
+          </tr>))}</tbody></table>)}
+    {s.alert_criteria?.length > 0 && (<>
+      <h3 style={{ marginTop: 12 }}>{t("Kriteria tiap jenis alert")}</h3>
+      <table className="small"><thead><tr><th>{t("Jenis")}</th><th>{t("Muncul bila")}</th><th>{t("Level")}</th><th>{t("Tindakan")}</th></tr></thead>
+        <tbody>{s.alert_criteria.map((c: any) => <tr key={c.detector}><td>{t(c.label)}</td><td>{c.rule}</td><td>{c.level}</td><td className="muted">{c.rec}</td></tr>)}</tbody></table>
+      <div className="small muted" style={{ marginTop: 2 }}>{t("Ambang sesuai Pengaturan saat laporan dibuat (S · Pengaturan → parameter detektor).")}</div>
+    </>)}
+    {det.length > 0 && (<>
+      <button className="no-print" style={{ marginTop: 10 }} onClick={() => setOpen(!open)}>{open ? t("Sembunyikan detail") : t("Tampilkan detail ({p0} alert)", { p0: det.length })}</button>
+      {open && <DetTable det={det} />}
+      {s.detections_truncated && <div className="small muted">{t("Detail dipotong; daftar lengkap di file Excel.")}</div>}
+    </>)}
+  </>);
+}
+
+function DetTable({ det }: { det: any[] }) {
+  return (
+    <table><thead><tr><th>{t("Waktu")}</th><th>{t("Level")}</th><th>{t("Indikator")}</th><th>{t("MD")}</th></tr></thead>
+      <tbody>{det.map((d: any, i: number) => <tr key={i}><td className="mono">{wib(d.start, true)}</td><td><Level v={d.level} /></td><td>{t(d.label)}</td><td className="mono">{d.md ? Math.round(d.md) : "—"}</td></tr>)}</tbody></table>
+  );
 }

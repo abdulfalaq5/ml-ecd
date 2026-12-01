@@ -239,6 +239,21 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
 
 
 type MWR = { md: string; mw: string; remark: string };
+
+/** Ringkas tabel MW (Rec 04 Navita bisa 1 baris per 0,5 ft): satu baris per perubahan MW. Interval = mulai
+ *  perubahan s/d perubahan berikutnya (MW berlaku sejak hole depth tercapai); baris terakhir = seterusnya. */
+function mwSteps(rows: MWR[]) {
+  const r = rows.map((x) => ({ md: Number(x.md), mw: Number(x.mw), remark: x.remark })).filter((x) => isFinite(x.md) && isFinite(x.mw))
+    .sort((a, b) => a.md - b.md);
+  const out: { from: number; to: number | null; mw: number; prev: number | null; rows: number; remark: string }[] = [];
+  for (const x of r) {
+    const g = out[out.length - 1];
+    if (g && Math.abs(g.mw - x.mw) < 0.005) { g.rows += 1; if (!g.remark && x.remark) g.remark = x.remark; continue; }
+    if (g) g.to = x.md;
+    out.push({ from: x.md, to: null, mw: x.mw, prev: g ? g.mw : null, rows: 1, remark: x.remark || "" });
+  }
+  return out;
+}
 /** Tabel MW manual (DDR / mud report) untuk sumur tanpa file Rec 04 Navita. MW berlaku sejak hole depth tercapai. */
 function MudWeightCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: boolean; onSaved: () => void }) {
   const q = useFetch<any>(() => api.get(`/wells/${wellId}/mud-weight`), [wellId]);
@@ -257,6 +272,9 @@ function MudWeightCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: 
   };
   const src: string | null = q.data?.source ?? null;
   const dens: any[] = q.data?.stream_density || [];
+  const [all, setAll] = useState(false);
+  const steps = mwSteps(cur);
+  const compact = !editing && !all && steps.length < cur.length;
   return (
     <div style={{ marginTop: 12, borderTop: "1px solid #E3E8EE", paddingTop: 10 }}>
       <div className="row">
@@ -269,6 +287,23 @@ function MudWeightCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: 
       <Err e={err || q.err} />
       {cur.length === 0 && !editing ? <div className="small" style={{ marginTop: 6, color: "#D63A40" }}>{t("Belum ada MW: ECD ⓥ, margin, dan deteksi yang memakai MW tidak dihitung untuk sumur ini. Isi dari DDR / mud report, atau upload file MW.")}</div> : (
         <div style={{ overflowX: "auto", marginTop: 6 }}>
+          {!editing && steps.length < cur.length && (
+            <div className="row small" style={{ marginBottom: 4 }}>
+              <span className="muted">{all ? t("Semua {p0} baris", { p0: cur.length }) : t("{p0} perubahan MW dari {p1} baris", { p0: steps.length, p1: cur.length })}</span>
+              <button onClick={() => setAll(!all)}>{all ? t("Ringkas (hanya perubahan MW)") : t("Tampilkan semua baris")}</button>
+            </div>)}
+          {compact ? (
+            <table className="plan">
+              <thead><tr><th>{t("Interval hole depth (ft MD)")}</th><th>{t("MW (ppg)")}</th><th>{t("Baris")}</th><th>{t("Sumber / catatan")}</th></tr></thead>
+              <tbody>{steps.map((g, i) => (
+                <tr key={i}>
+                  <td className="mono">{ft(g.from)} – {g.to != null ? ft(g.to) : t("seterusnya")}</td>
+                  <td className="mono"><b>{n(g.mw)}</b>{g.prev != null && <span className="muted small">{" "}{g.mw > g.prev ? "▲" : "▼"} {n(Math.abs(g.mw - g.prev))}</span>}</td>
+                  <td className="mono small muted">{g.rows}</td>
+                  <td className="muted small">{g.remark}</td>
+                </tr>))}</tbody>
+            </table>
+          ) : (
           <table className="plan">
             <thead><tr><th>{t("Mulai hole depth (ft MD)")}</th><th>{t("MW (ppg)")}</th><th>{t("Sumber / catatan")}</th>{editing && <th />}</tr></thead>
             <tbody>
@@ -283,7 +318,7 @@ function MudWeightCard({ wellId, canEdit, onSaved }: { wellId: number; canEdit: 
                 <tr key={i}><td className="mono">{ft(Number(r.md))}</td><td className="mono">{n(Number(r.mw))}</td><td className="muted small">{r.remark}</td></tr>
               ))}
             </tbody>
-          </table>
+          </table>)}
           {editing && (
             <div className="row" style={{ marginTop: 6 }}>
               <button onClick={() => setRows([...cur, { md: "", mw: "", remark: "" }])}>{t("+ Baris")}</button>

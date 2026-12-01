@@ -257,6 +257,40 @@ def _po_note(df: pd.DataFrame, seg: slice, alpha: float) -> dict:
     return o
 
 
+LEVEL_ORDER = ["ADVISORY", "WARNING", "CRITICAL"]
+
+
+def criteria(p: dict | None = None) -> list[dict]:
+    """Kriteria tiap jenis alert dengan ambang yang SEDANG berlaku (DEFAULTS + Pengaturan), untuk laporan.
+    Ditulis untuk pembaca laporan; harus sama dengan logika flags() di atas."""
+    p = {**DEFAULTS, **(p or {})}
+    b, lag = p["baseline_min"], p["lag_min"]
+    base = f"baseline = median {b} mnt sebelumnya (jeda {lag} mnt)"
+    rows = {
+        "packoff": (f"Pompa hidup; SPP (dinormalisasi ke flow, SPP ∝ Q^1,8) naik ≥ {p['spp_rise_pct']:g}% dari {base}.",
+                    "ADVISORY; WARNING bila torque juga > 1,2 × baseline."),
+        "torque": (f"RPM > 5; torque > median + {p['torque_k']:g} × MAD ({base}), atau RPM tiba-tiba turun < 30% (stall).",
+                   "ADVISORY; WARNING bila stall."),
+        "overpull": (f"Pipa bergerak naik; hookload ≥ {p['overpull_klb']:g} klb di atas pick-up baseline ({2 * b} mnt).",
+                     f"ADVISORY; WARNING bila ≥ {2 * p['overpull_klb']:g} klb."),
+        "tag": (f"Pipa bergerak turun, bit > 2 ft dari dasar; WOB naik ≥ {p['tag_wob_klb']:g} klb dari {base}. "
+                "Wajar saat clean-out / reaming / tag TOC.", "ADVISORY."),
+        "ecdv_spike": (f"Pompa hidup ≥ {p['ecdv_ignore_after_pumps_min']:g} mnt; ECD ⓥ naik ≥ {p['ecdv_rise_ppg']:g} ppg dalam "
+                       f"{p['ecdv_window_min']:g} mnt pada flow (±5%), RPM, dan MW yang sama.",
+                       f"ADVISORY; WARNING bila ≥ {2 * p['ecdv_rise_ppg']:g} ppg."),
+        "residual": (f"Pompa hidup; ECD terukur − ECD ⓥ ≥ {p['residual_ppg']:g} ppg (median 5 mnt). Hanya bila ada PWD.", "ADVISORY."),
+        "loss": (f"Pompa hidup, flow stabil (±5%); flow out turun ≥ {p['loss_flowout_drop_pct']:g}% (dan ≥ {p['flowout_min_change_pct']:g} poin, "
+                 f"baseline ≥ {p['flowout_min_base_pct']:g}%) atau pit turun ≥ {p['pit_change_bbl']:g} bbl dalam 10 mnt.",
+                 f"ADVISORY; WARNING bila flow out dan pit turun bersamaan, atau ECD terukur < MW − {p['ecd_below_mw_ppg']:g} ppg."),
+        "influx": (f"Pompa hidup, flow stabil; flow out naik ≥ {p['loss_flowout_drop_pct']:g}% DAN pit naik ≥ {p['pit_change_bbl']:g} bbl dalam 10 mnt.",
+                   "CRITICAL."),
+        "differential": (f"Pipa diam ≥ {p['stationary_min']:g} mnt dengan bit > 2 ft dari dasar.", "ADVISORY."),
+        "static_mw": ("Pompa mati; MW < max(PP, SFG) terburuk di open hole (margin statis < 0). Butuh PPFG.", "WARNING."),
+    }
+    return [{"detector": k, "label": LABELS[k], "rule": r, "level": lv, "rec": RECS[k]} for k, (r, lv) in rows.items()]
+
+
+
 def episodes(df: pd.DataFrame, fl: dict, p: dict) -> list[dict]:
     out = []
     gap = pd.Timedelta(minutes=2)

@@ -109,3 +109,24 @@ def test_light_shallow_string_stands_detected():
     assert trp["stands"] == 30 and trp["md_from"] == 200
     assert r["summary"]["TIH"]["in_med"] == pytest.approx(3.0, abs=0.1)
     assert tp.analyze(synth_trip())["threshold_klb"] == pytest.approx(r["block_klb"] + 15, abs=3)
+
+
+def test_single_joint_laydown_needs_joint_mode_and_warns():
+    """GW339 1 Des: TOH lay down DP single (±31 ft) → mode stand tidak menghitung, beri peringatan; mode joint menghitung."""
+    df = synth_trip("TOH", n_stands=20, stand_ft=31.0)
+    r = tp.analyze(df, unit="stand")
+    assert not r["trips"] and any("single joint" in w for w in r["warnings"])
+    r = tp.analyze(df, unit="joint")
+    assert r["trips"][0]["stands"] == 20
+
+
+def test_double_stand_with_late_hookload_rise_counted():
+    """GW339 1 Des: hookload naik setelah bit sudah bergerak beberapa ft → gerak dalam segmen 50–54 ft (dulu terbuang
+    dengan batas 55 ft); gerak diukur dari posisi bit di slips."""
+    df = synth_trip("TIH", n_stands=20, stand_ft=62.0, out_s=90)
+    moving = df["hookload"] > 50
+    first = moving & ~moving.shift(1, fill_value=False)
+    late = first | first.shift(1, fill_value=False) | first.shift(2, fill_value=False) | first.shift(3, fill_value=False)
+    df.loc[late, "hookload"] = BLOCK      # 4 sampel pertama gerak (±11 ft) masih terbaca in-slip
+    r = tp.analyze(df, unit="stand")
+    assert r["trips"] and r["trips"][0]["stands"] >= 19

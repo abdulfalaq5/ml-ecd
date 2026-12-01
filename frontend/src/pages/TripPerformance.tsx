@@ -247,7 +247,7 @@ export default function TripPerformance() {
           <label className="f">{t("Rangkaian")}
             <select value={unit} onChange={(e) => setUnit(e.target.value)}>
               <option value="stand">{t("Stand DP / BHA (double ±62 ft)")}</option>
-              <option value="joint">{t("Joint casing (single ±40 ft)")}</option>
+              <option value="joint">{t("Single joint (casing ±40 ft / lay down DP ±31 ft)")}</option>
             </select></label>
           <button className="pri" onClick={() => setApplied({ t0, t1, unit })} disabled={loading}>{loading ? t("Menghitung…") : t("Hitung")}</button>
           <button onClick={() => setShowTargets((x) => !x)}>{showTargets ? t("Tutup target") : t("Atur target")}</button>
@@ -259,7 +259,7 @@ export default function TripPerformance() {
             {t("Slips dibaca dari hookload & bit depth (Navita tidak punya kanal slips), hanya saat bit ≥")}{" "}{data?.params?.off_bottom_ft ?? 100}{" "}{t("ft di atas dasar.")}
             <b>{" "}{t("In-slip")}</b>{" "}{t("= hookload ≈ berat block")}{" "}{data?.block_klb != null ? t("({p0} klb)", { p0: n(data.block_klb, 1) }) : ""} + {t("½ berat string (min {p0}, maks {p1} klb)", { p0: data?.params?.slip_margin_min_klb ?? 3, p1: data?.params?.slip_margin_klb ?? 15 })}
             {data?.threshold_klb != null ? t(" = {p0}–{p1} klb", { p0: n(data.threshold_min_klb ?? data.threshold_klb, 1), p1: n(data.threshold_klb, 1) }) : ""}{t(": set slips, sambung/lepas, torque.")}{" "}<b>{t("Moving time")}</b>{" "}{t("= string tergantung, bit bergerak satu")}{" "}{word}
-            ({data?.params?.stand_min_ft ?? 55}–{data?.params?.stand_max_ft ?? 105}{" "}{t("ft).")}{" "}<b>{t("Siklus")}</b>{" "}{t("= out-of-slip → out-of-slip berikutnya;")}{" "}{word}{t("/jam = 60 / siklus (menit), garis = rolling 5")}{" "}{word}. <b>{t("Gross speed")}</b>{" "}{t("= kedalaman ditempuh / waktu berlalu termasuk berhenti. In-slip >")}{" "}{Math.round((data?.params?.in_max_s ?? 900) / 60)}{" "}{t("menit (flow check, perbaikan, menunggu) = berhenti: tidak masuk median, tetap masuk gross speed. Crew AM = 06:00–18:00 WIB. Cased / open hole dari shoe")}{" "}{data?.shoe_md ? t("{p0} ft", { p0: ft(data.shoe_md) }) : t("(belum diisi)")}{t(". Target: P75")}{" "}{word}{t("/jam, P25 in-slip & moving (makin kecil makin baik); bila belum diisi, dibandingkan dengan P75/P25 data periode ini sendiri.")}
+            ({data?.params?.stand_min_ft ?? 45}–{data?.params?.stand_max_ft ?? 105}{" "}{t("ft).")}{" "}<b>{t("Siklus")}</b>{" "}{t("= out-of-slip → out-of-slip berikutnya;")}{" "}{word}{t("/jam = 60 / siklus (menit), garis = rolling 5")}{" "}{word}. <b>{t("Gross speed")}</b>{" "}{t("= kedalaman ditempuh / waktu berlalu termasuk berhenti. In-slip >")}{" "}{Math.round((data?.params?.in_max_s ?? 900) / 60)}{" "}{t("menit (flow check, perbaikan, menunggu) = berhenti: tidak masuk median, tetap masuk gross speed. Crew AM = 06:00–18:00 WIB. Cased / open hole dari shoe")}{" "}{data?.shoe_md ? t("{p0} ft", { p0: ft(data.shoe_md) }) : t("(belum diisi)")}{t(". Target: P75")}{" "}{word}{t("/jam, P25 in-slip & moving (makin kecil makin baik); bila belum diisi, dibandingkan dengan P75/P25 data periode ini sendiri.")}
             {data?.step_s ? t(" Resolusi data ±{p0} detik.", { p0: n(data.step_s, 0) }) : ""}
           </p>
         </details>

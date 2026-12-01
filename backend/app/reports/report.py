@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..core.analysis import compute, f
+from ..anomaly import detectors as dt
+from ..core.analysis import compute, detector_params, f
 from ..models import Event, IngestFile, MLModel, Well
 
 log = logging.getLogger("report")
@@ -100,6 +101,51 @@ def blackout_summary(db: Session, well: Well, t0: datetime | None, t1: datetime 
     return out, frame
 
 
+DET_FIELDS = ("start", "end", "level", "detector", "label", "md", "state", "summary", "rec")
+MAX_DETAIL = 2000          # batas aman baris detail di JSON laporan (dinyatakan di laporan bila terpotong)
+
+
+def alert_section(dets: list[dict], flt: dict | None, det_params: dict) -> dict:
+    """Saring alert sesuai kriteria pembuat laporan, ringkas per jenis, dan sertakan kriteria tiap jenis.
+    flt: {"min_level": ADVISORY|WARNING|CRITICAL, "exclude": [kunci detektor]}. Semua alert yang disembunyikan
+    tetap dihitung (jumlah per jenis), supaya laporan jujur tentang apa yang tidak ditampilkan."""
+    flt = flt or {}
+    order = dt.LEVEL_ORDER
+    min_level = flt.get("min_level") if flt.get("min_level") in order else "ADVISORY"
+    excl = set(flt.get("exclude") or [])
+    rank = {lv: i for i, lv in enumerate(order)}
+    keep = [d for d in dets if rank.get(d.get("level"), 0) >= rank[min_level] and d.get("detector") not in excl]
+    by: dict[str, dict] = {}
+    for d in dets:
+        k = d.get("detector") or d.get("label")
+        g = by.setdefault(k, {"detector": k, "label": d.get("label"), "total": 0, "shown": 0,
+                              "levels": {lv: 0 for lv in order}, "first": None, "last": None, "md_min": None, "md_max": None})
+        g["total"] += 1
+        g["levels"][d.get("level")] = g["levels"].get(d.get("level"), 0) + 1
+    for d in keep:
+        g = by[d.get("detector") or d.get("label")]
+        g["shown"] += 1
+        g["first"] = min(filter(None, [g["first"], d.get("start")]))
+        g["last"] = max(filter(None, [g["last"], d.get("end") or d.get("start")]))
+        if d.get("md") is not None:
+            g["md_min"] = d["md"] if g["md_min"] is None else min(g["md_min"], d["md"])
+            g["md_max"] = d["md"] if g["md_max"] is None else max(g["md_max"], d["md"])
+    for g in by.values():
+        g["level_max"] = next((lv for lv in reversed(order) if g["levels"].get(lv)), None)
+        g["excluded"] = g["detector"] in excl
+    types = sorted(by.values(), key=lambda g: (-rank.get(g["level_max"] or "ADVISORY", 0), -g["total"]))
+    crit = {c["detector"]: c for c in dt.criteria(det_params)}
+    return {
+        "alert_filter": {"min_level": min_level, "exclude": sorted(excl),
+                         "exclude_labels": [dt.LABELS.get(k, k) for k in sorted(excl)]},
+        "detections_total": len(dets), "detections_shown": len(keep), "detections_hidden": len(dets) - len(keep),
+        "alert_types": types,
+        "alert_criteria": [crit[g["detector"]] for g in types if g["detector"] in crit],
+        "detections": [{k: d.get(k) for k in DET_FIELDS} for d in keep][:MAX_DETAIL],
+        "detections_truncated": len(keep) > MAX_DETAIL,
+    }
+
+
 def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None, t1: datetime | None,
                   params: dict | None = None) -> tuple[dict, pd.DataFrame | None]:
     s: dict = {"kind": kind, "title": KINDS.get(kind, kind), "well": well.name if well else None,
@@ -125,7 +171,7 @@ def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None
                 "level_minutes": {k: round(int(v) * step / 60) for k, v in df["level"].value_counts().items()},
                 "state_minutes": {k: round(int(v) * step / 60) for k, v in df["state"].value_counts().items()},
                 "state_table": state_table(db, well, t0, t1),
-                "detections": [{k: d.get(k) for k in ("start", "level", "label", "md", "summary", "rec")} for d in r["detections"]][:60],
+                **alert_section(r["detections"], (params or {}).get("alerts"), detector_params(db)),
                 "model": f"ecd-{r['model'].algo} v{r['model'].version} ({r['model'].status})" if r["model"] else None,
                 "ppfg": f"Rec 03 v{r['ppfg'].version} ({r['ppfg'].status})" if r["ppfg"] else "belum ada PPFG approved",
                 "data_minutes": round(len(df) * step / 60),
@@ -186,7 +232,9 @@ def ai_narrative(summary: dict) -> tuple[str | None, str | None]:
     except ImportError:
         return None, "library anthropic tidak terpasang"
 
-    slim = {k: v for k, v in summary.items() if k not in ("files", "windows", "narrative_source", "narrative_note")}
+    slim = {k: v for k, v in summary.items() if k not in ("files", "windows", "narrative_source", "narrative_note", "alert_criteria")}
+    if isinstance(slim.get("detections"), list):
+        slim["detections"] = slim["detections"][:60]   # AI cukup contoh; jumlah per jenis ada di alert_types
     client = anthropic.Anthropic(api_key=s.anthropic_api_key.strip())
     try:
         resp = client.messages.create(
@@ -248,8 +296,19 @@ def template_narrative(s: dict) -> str:
         if lv:
             lines.append("Waktu pada level di atas NORMAL: " + ", ".join(f"{k} {v} mnt" for k, v in lv.items()) + ".")
         det = s.get("detections") or []
+        af = s.get("alert_filter") or {}
+        crit = []
+        if af.get("min_level", "ADVISORY") != "ADVISORY":
+            crit.append(f"level {af['min_level']} ke atas")
+        if af.get("exclude_labels"):
+            crit.append("tanpa " + ", ".join(af["exclude_labels"]))
+        hid = s.get("detections_hidden") or 0
+        tail = (f" (kriteria laporan: {'; '.join(crit)}; {hid} indikasi lain tidak ditampilkan)" if crit and hid
+                else f" (kriteria laporan: {'; '.join(crit)})" if crit else "")
         if det:
-            lines.append(f"Terdeteksi {len(det)} indikasi; terbanyak: {_top(det, 'label')}.")
+            lines.append(f"Terdeteksi {len(det)} indikasi{tail}; terbanyak: {_top(det, 'label')}.")
+        elif hid:
+            lines.append(f"Tidak ada indikasi yang memenuhi kriteria laporan{tail}.")
         else:
             lines.append("Tidak ada indikasi anomali terdeteksi pada data yang tersedia.")
         ev = s.get("events") or []
@@ -372,16 +431,27 @@ def narrate(summary: dict, use_ai: bool = True) -> tuple[str, str, str | None]:
     return template_narrative(summary), "template", None if use_ai else "AI dimatikan untuk laporan ini"
 
 
+SHEET_KEYS = {"detections", "alert_types", "alert_criteria"}   # punya sheet sendiri, tidak diulang di Ringkasan
+
+
 def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         flat = {k: (json.dumps(v, ensure_ascii=False, default=str) if isinstance(v, (dict, list)) else v)
-                for k, v in summary.items()}
+                for k, v in summary.items() if k not in SHEET_KEYS}
         rows = [("aplikasi", APP_NAME)] + list(flat.items())
         pd.DataFrame(rows, columns=["item", "nilai"]).to_excel(xw, "Ringkasan", index=False)
         xw.book.properties.creator = xw.book.properties.title = APP_NAME
+        if summary.get("alert_types"):
+            pd.DataFrame([{"jenis": g["label"], "level_maks": g["level_max"], "ditampilkan": g["shown"], "total": g["total"],
+                           **{f"n_{lv}": g["levels"].get(lv, 0) for lv in dt.LEVEL_ORDER},
+                           "pertama_wib": _wib(g["first"]), "terakhir_wib": _wib(g["last"]), "md_min": g["md_min"], "md_max": g["md_max"],
+                           "dikecualikan": g["excluded"]} for g in summary["alert_types"]]).to_excel(xw, sheet_name="Alert per jenis", index=False)
+        if summary.get("alert_criteria"):
+            pd.DataFrame([{"jenis": c["label"], "kriteria": c["rule"], "level": c["level"], "tindakan": c["rec"]}
+                          for c in summary["alert_criteria"]]).to_excel(xw, sheet_name="Kriteria alert", index=False)
         if summary.get("detections"):
-            pd.DataFrame(summary["detections"]).to_excel(xw, "Deteksi", index=False)
+            pd.DataFrame(summary["detections"]).to_excel(xw, sheet_name="Deteksi", index=False)
         if summary.get("events"):
             pd.DataFrame(summary["events"]).to_excel(xw, "Event", index=False)
         for key, sheet in (("metrics_table", "Metrik per metode"), ("by_elapsed", "Per lama blackout"), ("by_state", "Per state operasi"),

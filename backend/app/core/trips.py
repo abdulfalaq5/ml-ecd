@@ -39,7 +39,7 @@ DEFAULTS = {
     "slip_margin_klb": 15.0,    # ambang in-slip = berat block + x (maks; string ringan memakai ½ berat string)
     "slip_margin_min_klb": 3.0, # batas bawah margin (noise hookload in-slip ±2 klb)
     "string_win_min": 15.0,     # jendela (menit, terpusat) untuk berat string tergantung = P90 hookload
-    "stand_min_ft": 55.0,       # gerak bit satu stand (double ±60 ft, triple ±93 ft)
+    "stand_min_ft": 45.0,       # gerak bit satu stand (double ±60 ft, triple ±93 ft); 45 = pemisah aman dari single ±31 ft
     "stand_max_ft": 105.0,
     "still_ft": 5.0,            # bit dianggap diam saat in-slip
     "in_min_s": 6.0,
@@ -53,8 +53,10 @@ DEFAULTS = {
     "gap_s": 60.0,              # data kosong lebih lama dari ini memutus segmen
     "worse_tol_pct": 20.0,      # interpretasi: lebih buruk dari target > x% dianggap menyimpang
 }
-UNITS = {"stand": {"stand_min_ft": 55.0, "stand_max_ft": 105.0},   # DP/BHA, PHR racking double ±62 ft
-         "joint": {"stand_min_ft": 25.0, "stand_max_ft": 50.0}}    # casing single (range 3 ±40 ft)
+UNITS = {"stand": {"stand_min_ft": 45.0, "stand_max_ft": 105.0},   # DP/BHA, PHR racking double ±62 ft
+         "joint": {"stand_min_ft": 20.0, "stand_max_ft": 44.0}}    # single: casing ±40 ft, DP lay down / pick up ±31 ft
+# GW339 1 Des: gerak stand terbaca 50–55 ft (awal segmen terpotong beberapa ft) → dulu terbuang dengan batas 55 ft.
+# Gerak kini diukur dari posisi bit saat masih di slips (md0), bukan dari sampel pertama out-of-slip.
 SHIFT_AM = (6, 18)              # jam WIB crew AM (klien)
 # target manual (Setting 'trip_targets'): per mode × lokasi; None = pakai P75/P25 data periode itu
 DEFAULT_TARGETS = {
@@ -137,8 +139,14 @@ def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
     """Satu baris per stand: out-of-slip yang memindahkan bit satu stand, dengan in-slip tepat sebelumnya."""
     if seg.empty:
         return pd.DataFrame()
-    out = seg[~seg["ins"] & seg["off"] & seg["dbit"].abs().between(p["stand_min_ft"], p["stand_max_ft"])
-              & (seg["dur"] <= p["out_max_s"])]
+    prev_bit = seg["bit1"].shift(1)
+    joined = (seg["a"] - seg["b"].shift(1)).dt.total_seconds() <= p["gap_s"]
+    move = (seg["bit1"] - prev_bit.where(joined, seg["bit0"])).abs()
+    # salah satu cukup: gerak dari posisi di slips (awal segmen terpotong) ATAU gerak di dalam segmen (bit depth
+    # sempat dikoreksi Navita saat di slips, mis. GW339 1 Des 23:46 2.650 → 2.617 ft)
+    rng = (p["stand_min_ft"], p["stand_max_ft"])
+    ok_move, ok_seg = move.between(*rng), seg["dbit"].abs().between(*rng)
+    out = seg[~seg["ins"] & seg["off"] & (ok_move | ok_seg) & (seg["dur"] <= p["out_max_s"])]
     rows = []
     for i, r in out.iterrows():
         prev = seg.loc[i - 1] if i - 1 in seg.index else None
@@ -151,6 +159,8 @@ def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
                 stop = True
         # awal gerak = posisi bit saat masih di slips (sampel pertama out-of-slip sudah bergerak)
         md0 = float(prev["bit1"]) if prev is not None and (r["a"] - prev["b"]).total_seconds() <= p["gap_s"] else float(r["bit0"])
+        if not ok_move[i]:
+            md0 = float(r["bit0"])
         rows.append({"t": r["a"], "t_in": prev["a"] if in_s is not None else None, "dir": "TIH" if r["dbit"] > 0 else "TOH",
                      "md": float(r["bit1"]), "ft": round(abs(float(r["bit1"]) - md0), 1), "in_s": in_s, "out_s": float(r["dur"]),
                      "stop_before": stop, "hk": round(float(r["hk"]), 1),
@@ -275,7 +285,11 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
     tg = merge_targets(targets)
     res = {"params": p, "unit": unit, "targets": tg, "warnings": [], "summary": {}, "kpi": {}, "trips": [], "by_depth": [],
            "stands": [], "step_s": None}
-    if df.empty or "hookload" not in df or df["hookload"].notna().sum() < 20:
+    if df.empty:
+        res["warnings"].append("Tidak ada data di rentang waktu ini: cek 'Data sumur' di atas (data terakhir yang masuk) "
+                               "lalu upload Rec 01 terbaru, atau pilih rentang yang berisi data.")
+        return res
+    if "hookload" not in df or df["hookload"].notna().sum() < 20:
         res["warnings"].append("Hookload kosong: trip performance tidak bisa dihitung.")
         return res
     seg, meta = segments(df, p)
@@ -291,6 +305,12 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
         res["warnings"].append("Tidak ada periode bit jauh di atas dasar (trip) di rentang ini.")
         return res
     st = stands(seg, p)
+    if unit == "stand" and not seg.empty:
+        mv = seg[~seg["ins"] & seg["off"]]["dbit"].abs()
+        singles = int(mv.between(*UNITS["joint"].values()).sum())
+        if singles >= p["trip_min_stands"] and singles > 0.3 * max(len(st), 1):
+            res["warnings"].append(f"Terdeteksi {singles} tarikan ±20–44 ft (single joint, mis. lay down / pick up DP) yang tidak "
+                                   "dihitung sebagai stand. Pilih String: Joint (single) untuk menghitung trip tersebut.")
     if st.empty:
         res["warnings"].append("Tidak ada stand terdeteksi (tidak ada trip di rentang ini).")
         return res
