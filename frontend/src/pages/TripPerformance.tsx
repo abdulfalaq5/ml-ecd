@@ -102,15 +102,87 @@ const TRACK_H = 620;
 const depthY = (lo: number, hi: number) => ({ type: "value", inverse: true, min: lo, max: hi, ...AX, name: t("MD (ft)"), nameLocation: "start",
   axisLabel: { ...(AX as any).axisLabel, formatter: (v: number) => ft(v) } });
 
-/** Log vs depth format SLB hal. 5: kolom T&D | Bending moment | Deviation (DLS & inklinasi). Kedalaman ke bawah. */
-function DepthLog({ wellId, stands, shoe, word }: { wellId: number; stands: any[]; shoe: number | null; word: string }) {
+type TRow = { name: string; od: string; id: string; ppf: string; length: string };
+type Tally = { name: string; since: string; note: string; rows: TRow[] };
+const emptyRow = (): TRow => ({ name: "", od: "", id: "", ppf: "", length: "" });
+const COLS: (keyof TRow)[] = ["name", "od", "id", "ppf", "length"];
+
+/** Input pipe tally (urut dari bit). Bisa tempel tabel Excel: Deskripsi, OD, ID, berat, panjang. */
+function TallyEditor({ wellId, onSaved }: { wellId: number; onSaved: () => void }) {
+  const q = useFetch<any>(() => api.get(`/wells/${wellId}/tallies`), [wellId]);
+  const [list, setList] = useState<Tally[] | null>(null);
+  const [sel, setSel] = useState(0);
+  const [msg, setMsg] = useState<string | null>(null); const [ok, setOk] = useState(false);
+  useEffect(() => {
+    if (q.data) setList((q.data.tallies || []).map((x: any) => ({ name: x.name, since: x.since ? toLocalInput(x.since) : "", note: x.note || "",
+      rows: x.components.map((c: any) => ({ name: c.name, od: String(c.od), id: String(c.id), ppf: c.ppf == null ? "" : String(c.ppf), length: c.length == null ? "" : String(c.length) })) })));
+  }, [q.data]);
+  if (!list) return <Err e={q.err} />;
+  const cur = list[sel];
+  const upd = (p: Partial<Tally>) => setList(list.map((x, i) => (i === sel ? { ...x, ...p } : x)));
+  const paste = (e: any, ri: number, ci: number) => {
+    const txt: string = e.clipboardData.getData("text");
+    if (!/[\t\n]/.test(txt.trim())) return;
+    e.preventDefault();
+    const rows = cur.rows.map((r) => ({ ...r }));
+    txt.replace(/\r/g, "").replace(/\n+$/, "").split("\n").forEach((ln, i) => {
+      while (rows.length <= ri + i) rows.push(emptyRow());
+      ln.split("\t").forEach((v, j) => { const k = COLS[ci + j]; if (k) rows[ri + i][k] = v.trim(); });
+    });
+    upd({ rows });
+  };
+  const save = async () => {
+    setMsg(null);
+    try {
+      await api.put(`/wells/${wellId}/tallies`, { tallies: list.map((x) => ({ name: x.name, since: x.since || null, note: x.note,
+        components: x.rows.filter((r) => COLS.some((k) => r[k] !== "")).map((r) => ({ ...r })) })) });
+      setOk(true); setTimeout(() => setOk(false), 2500); setSel(0); q.reload(); onSaved();
+    } catch (e: any) { setMsg(e.message); }
+  };
+  const head: Record<string, string> = { name: t("Komponen"), od: "OD (in)", id: "ID (in)", ppf: t("Berat (lb/ft)"), length: t("Panjang (ft)") };
+  return (
+    <div style={{ border: "1px solid #D8DEE6", borderRadius: 6, padding: 10, marginTop: 8 }}>
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        <b className="small">{t("Pipe tally")}</b>
+        {list.length > 0 && <select value={sel} onChange={(e) => setSel(Number(e.target.value))}>{list.map((x, i) => <option key={i} value={i}>{x.name || t("(tanpa nama)")}</option>)}</select>}
+        <button onClick={() => { setList([...list, { name: `BHA #${list.length + 1}`, since: "", note: "", rows: [emptyRow()] }]); setSel(list.length); }}>{t("+ Tally")}</button>
+        {cur && <button className="danger" onClick={() => { setList(list.filter((_, i) => i !== sel)); setSel(0); }}>{t("Hapus tally")}</button>}
+        <span className="sp" />{ok && <span className="small" style={{ color: "#1E9E5A" }}>{t("tersimpan")}</span>}
+        <button className="pri" onClick={save}>{t("Simpan tally")}</button>
+      </div>
+      <Err e={msg} />
+      {cur && <>
+        <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>
+          <label className="f">{t("Nama")}<input value={cur.name} onChange={(e) => upd({ name: e.target.value })} /></label>
+          <label className="f">{t("Berlaku sejak (WIB, opsional)")}<input type="datetime-local" value={cur.since} onChange={(e) => upd({ since: e.target.value })} /></label>
+          <label className="f" style={{ flex: 1 }}>{t("Keterangan")}<input value={cur.note} onChange={(e) => upd({ note: e.target.value })} /></label>
+        </div>
+        <p className="note">{t("Urut dari bit ke atas. Tempel tabel Excel di sel pertama (Komponen, OD, ID, berat, panjang). Panjang baris terakhir boleh kosong = sampai permukaan. Nama yang memuat HWDP / DP / casing menandai akhir BHA bawah; nama yang memuat Jar diplot sebagai jar.")}</p>
+        <div style={{ overflow: "auto", maxHeight: 360 }}>
+          <table className="plan"><thead><tr>{COLS.map((k) => <th key={k}>{head[k]}</th>)}<th /></tr></thead>
+            <tbody>{cur.rows.map((r, i) => <tr key={i}>{COLS.map((k, j) => <td key={k}><input value={r[k]} style={{ width: k === "name" ? 220 : 80 }} onPaste={(e) => paste(e, i, j)}
+              onChange={(e) => upd({ rows: cur.rows.map((x, m) => (m === i ? { ...x, [k]: e.target.value } : x)) })} /></td>)}
+              <td><button className="danger" onClick={() => upd({ rows: cur.rows.filter((_, m) => m !== i) })}>×</button></td></tr>)}</tbody></table>
+        </div>
+        <button style={{ marginTop: 6 }} onClick={() => upd({ rows: [...cur.rows, emptyRow()] })}>{t("+ Baris")}</button>
+      </>}
+    </div>
+  );
+}
+
+/** Log vs depth format SLB hal. 5: kolom T&D | Bending moment | Kecepatan turun | Deviation (DLS & inklinasi). Kedalaman ke bawah. */
+function DepthLog({ wellId, stands, shoe, word, t0, t1 }: { wellId: number; stands: any[]; shoe: number | null; word: string; t0?: string; t1?: string }) {
+  const { can } = useApp();
+  const [tally, setTally] = useState("");
+  const [editTally, setEditTally] = useState(false);
+  const bnd = useFetch<any>(() => api.get(`/wells/${wellId}/bending`, { tally, t0, t1 }), [wellId, tally, t0, t1]);
   const dev = useFetch<any>(() => api.get(`/wells/${wellId}/deviation`), [wellId]);
   const [whole, setWhole] = useState(false);
   const sv: any[] = dev.data?.survey || [];
   const mds = stands.map((s) => s.md);
   const tripLo = mds.length ? Math.min(...mds) : null, tripHi = mds.length ? Math.max(...mds) : null;
   const svHi = sv.length ? sv[sv.length - 1].md : 0;
-  const useWhole = whole || tripLo == null;
+  const useWhole = whole || tripLo == null;  // tanpa trip = seluruh sumur
   const pad = useWhole ? 0 : Math.max(100, ((tripHi as number) - (tripLo as number)) * 0.05);
   const lo = useWhole ? 0 : Math.max(0, Math.floor(((tripLo as number) - pad) / 100) * 100);
   const hi = useWhole ? Math.ceil(Math.max(svHi, tripHi ?? 0) / 100) * 100 || 1000 : Math.ceil(((tripHi as number) + pad) / 100) * 100;
@@ -147,6 +219,23 @@ function DepthLog({ wellId, stands, shoe, word }: { wellId: number; stands: any[
         data: sv.map((x) => [x.dls, x.md]) },
     ],
   };
+  const prof = bnd.data?.profile, br: any[] = prof?.rows || [];
+  const bline = (key: string, name: string, color: string, w = 1.5) => ({ name, type: "line", symbol: "none", connectNulls: false, lineStyle: { color, width: w }, itemStyle: { color }, data: br.map((x) => [x[key], x.bit]) });
+  const bndOpt = {
+    animation: false, grid, tooltip: tip("klbf·ft"), legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 12 },
+    xAxis: { type: "value", position: "top", min: 0, max: (v: any) => Math.max(30, Math.ceil(v.max / 5) * 5), name: t("bending (klbf·ft)"), nameLocation: "middle", nameGap: 22, ...AX },
+    yAxis: depthY(lo, hi),
+    series: [bline("bha_max", t("BHA bawah maks"), "#C0362C"), bline("bha_avg", t("BHA bawah rata-rata"), "#2F6FD1", 1.2), ...(prof?.jar_from != null ? [bline("jar", t("Jar"), "#8A4B00", 1.2)] : []),
+      { name: "shoe", type: "line", data: [], markLine: shoeMark, markArea: openArea, silent: true }],
+  };
+  const sp: any[] = bnd.data?.speed || [];
+  const spOpt = {
+    animation: false, grid, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 10 },
+    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => `${p.seriesName}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} ft/mnt<br/>${wib(p.value[2], true)}` },
+    xAxis: { type: "value", position: "top", min: 0, name: t("turun (ft/mnt)"), nameLocation: "middle", nameGap: 22, ...AX }, yAxis: depthY(lo, hi),
+    series: [[false, t("dengan pompa / rotasi"), "#AAB4C0"], [true, t("tanpa pompa & rotasi"), "#1E9E5A"]].map(([dry, name, color]: any) => ({ name, type: "scatter", symbolSize: dry ? 4 : 3, itemStyle: { color, opacity: 0.7 },
+      data: sp.filter((x) => x.dry === dry).map((x) => [x.v, x.md, x.t]) })),
+  };
   const cell = (title: string, sub: string, body: any) => (
     <div style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: 6, minWidth: 0 }}>
       <div style={{ textAlign: "center", fontWeight: 600 }}>{title}</div>
@@ -159,22 +248,28 @@ function DepthLog({ wellId, stands, shoe, word }: { wellId: number; stands: any[
         <h3 style={{ margin: 0 }}>{t("Log vs depth")}</h3>
         <span className="muted small">{t("format laporan SLB hal. 5 · kedalaman ke bawah · area oranye = open hole (di bawah shoe)")}</span>
         <span className="sp" />
+        {(bnd.data?.tallies || []).length > 1 && <select value={tally || bnd.data.tally || ""} onChange={(e) => setTally(e.target.value)}>{bnd.data.tallies.map((x: any) => <option key={x.name} value={x.name}>{x.name}</option>)}</select>}
+        {can("well_edit") && <button onClick={() => setEditTally((x) => !x)}>{editTally ? t("Tutup tally") : t("Tally")}</button>}
         <label className="small row" style={{ gap: 4 }}><input type="checkbox" checked={useWhole} disabled={tripLo == null} onChange={(e) => setWhole(e.target.checked)} />{" "}{t("seluruh sumur")}</label>
       </div>
-      <Err e={dev.err} />
+      <Err e={dev.err || bnd.err} />
+      {editTally && <TallyEditor wellId={wellId} onSaved={() => { setTally(""); bnd.reload(); }} />}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginTop: 8 }}>
         {cell("T&D", t("hookload per {p0} saat bergerak", { p0: word }), <>
           <EChart option={tnd} height={TRACK_H} />
-          <div className="muted small">{t("Kurva model PU / SO / ROT (broomstick) menyusul setelah pipe tally masuk.")}</div></>)}
-        {cell(t("Bending moment"), t("estimasi dari survey"), (
+          <div className="muted small">{t("Kurva model PU / SO / ROT (broomstick) belum tersedia.")}</div></>)}
+        {cell(t("Bending moment"), bnd.data?.tally ? t("{p0} · estimasi dari survey", { p0: bnd.data.tally }) : t("estimasi dari survey"), prof ? <>
+          <EChart option={bndOpt} height={TRACK_H} />
+          <div className="muted small">{prof.bha_len != null ? t("BHA bawah = bit sampai {p0} ft. ", { p0: n(prof.bha_len, 0) }) : ""}{prof.jar_from != null ? t("Jar {p0}–{p1} ft di atas bit. ", { p0: n(prof.jar_from, 0), p1: n(prof.jar_to, 0) }) : ""}{t("Sumbu kedalaman = posisi bit.")}</div></> : (
           <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16, background: "#F7F9FB", borderRadius: 4 }}>
-            {t("Menunggu pipe tally (OD / ID / berat / panjang joint dan batas bending sambungan).")}<br /><br />{t("Estimasi dari kelengkungan lubang, bukan sensor downhole.")}
+            {bnd.data?.reason === "no_survey" ? t("Belum ada survey (MD, Inc, Azi) untuk menghitung bending.") : bnd.data?.reason === "no_tally" ? t("Belum ada pipe tally. Isi lewat tombol Tally.") : "…"}
           </div>))}
+        {cell(t("Kecepatan turun"), t("dari perubahan bit depth per menit"), <EChart option={spOpt} height={TRACK_H} />)}
         {cell(t("Deviation data"), sv.length ? t("{p0} stasiun survey · Inc maks {p1}° · DLS maks {p2}°/100 ft{p3}", { p0: sv.length, p1: n(dev.data?.inc_max, 1), p2: n(dev.data?.dls_max, 1), p3: dev.data?.dls_computed ? " · DLS dihitung" : "" }) : "", sv.length
           ? <EChart option={devOpt} height={TRACK_H} />
           : <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16 }}>{t("Belum ada survey. Upload survey (Navita Rec 07 atau CSV / Excel MD, Inc, Azi) di Data & Upload.")}</div>)}
       </div>
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Deviation: inklinasi (hitam, sumbu 0–90°) dan DLS (merah, °/100 ft, berlaku per interval antar stasiun) dari survey. Default rentang = kedalaman trip di periode terpilih.")}</div>
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Bending = M = E·I·κ dari bentuk lubang: tidak bergantung kecepatan, tanpa getaran, buckling, dan efek stabilizer; bukan sensor downhole. Bagian string di luar jangkauan survey tidak dihitung.")}{" "}{t("Deviation: inklinasi (hitam, sumbu 0–90°) dan DLS (merah, °/100 ft, berlaku per interval antar stasiun) dari survey. Default rentang = kedalaman trip di periode terpilih.")}</div>
     </div>
   );
 }
@@ -303,7 +398,6 @@ export default function TripPerformance() {
             {t("Kotak kanan: hijau = lebih baik dari target, kuning = lebih buruk ≤ 10%, merah = lebih buruk > 10%. Moving time naik → drag / restriction / surge; in-slip naik → crew / handling / make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang.")}
           </div>
         </>)}
-        <DepthLog wellId={wellId!} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} word={word} />
         <div className="card">
           <h3>{t("Daftar trip (")}{data.trips.length})</h3>
           <div style={{ overflowX: "auto" }}>
@@ -316,6 +410,7 @@ export default function TripPerformance() {
           <div className="muted small">{t("Berhenti = in-slip > 15 menit. Pompa = %")}{" "}{word}{" "}{t("yang dipindahkan sambil memompa (pump out / pump in).")}</div>
         </div>
       </>)}
+      {wellId && data && !data.empty && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} word={word} t0={data.t0} t1={data.t1} />}
       {data && !data.empty && !has && !(data.warnings || []).length && <div className="card muted">{t("Tidak ada trip di rentang ini.")}</div>}
     </>
   );

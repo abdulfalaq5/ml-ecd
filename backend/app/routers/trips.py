@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core import sections as sec
+from ..core import tally as tly
 from ..core import trips as tp
 from ..core.data import load_survey, load_time, time_range
 from ..ingest.parser import min_curvature
@@ -117,3 +118,73 @@ def deviation(wid: int, db: Session = Depends(get_db), _: User = Depends(current
     return {"well": w.name, "n": int(len(sv)), "dls_computed": computed, "shoe_md": w.shoe_md, "sections": sects,
             "survey": [{"md": r(x.md, 1), "tvd": r(x.tvd, 1), "inc": r(x.inc), "azi": r(x.azi), "dls": r(x.dls)} for x in sv.itertuples()],
             "dls_max": r(sv["dls"].max()) if len(sv) else None, "inc_max": r(sv["inc"].max()) if len(sv) else None}
+
+
+class TalliesIn(BaseModel):
+    tallies: list[dict]
+
+
+@router.get("/wells/{wid}/tallies")
+def get_tallies(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return {"tallies": _well(db, wid).tallies or []}
+
+
+@router.put("/wells/{wid}/tallies")
+def put_tallies(wid: int, body: TalliesIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    w = _well(db, wid)
+    try:
+        rows = tly.clean(body.tallies)
+    except ValueError as e:
+        raise HTTPException(400, f"Tally: {e}") from None
+    w.tallies = rows or None
+    audit(db, u.username, "well_tallies", f"{w.name}: " + ("; ".join(f"{t['name']} ({len(t['components'])} komponen)" for t in rows) or "dihapus"))
+    db.commit()
+    return {"tallies": rows}
+
+
+SPEED_MAX_FT_MIN = 200.0
+SPEED_POINTS = 2500
+
+
+def run_in_speed(db: Session, wid: int, t0, t1) -> list[dict]:
+    """Kecepatan pipa turun (ft/menit) dari perubahan bit depth per menit; tanpa pengeboran (bit di dasar tidak dihitung)."""
+    df = load_time(db, wid, t0, t1, bucket_s=60, channels=["bit_depth", "hole_depth", "flow_in", "rpm"])
+    if len(df) < 2:
+        return []
+    dt = df.index.to_series().diff().dt.total_seconds() / 60
+    v = df["bit_depth"].diff() / dt
+    off = ~((df["hole_depth"] - df["bit_depth"]) <= 2)
+    ok = dt.between(0.5, 2) & (v > 1) & (v < SPEED_MAX_FT_MIN) & off
+    d = df.assign(v=v, dry=(df["flow_in"].fillna(0) < 20) & (df["rpm"].fillna(0) < 2))[ok]
+    if len(d) > SPEED_POINTS:
+        d = d.iloc[:: len(d) // SPEED_POINTS + 1]
+    return [{"t": ts.isoformat(), "md": round(float(x.bit_depth), 1), "v": round(float(x.v), 1), "dry": bool(x.dry)}
+            for ts, x in zip(d.index, d.itertuples())]
+
+
+@router.get("/wells/{wid}/bending")
+def bending(wid: int, tally: str | None = None, t0: str | None = None, t1: str | None = None,
+            db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Bending estimasi vs bit depth untuk satu tally, plus kecepatan turun di periode terpilih."""
+    w = _well(db, wid)
+    lo, hi = time_range(db, w.id)
+    speed = []
+    if lo is not None:
+        b = min(_t(t1) or hi, hi)
+        a = max(_t(t0) or (b - DEFAULT_SPAN), lo)
+        if a < b <= a + MAX_SPAN:
+            speed = run_in_speed(db, w.id, a, b)
+    ts = w.tallies or []
+    names = [{"name": t["name"], "since": t["since"], "note": t["note"]} for t in ts]
+    i = next((k for k, t in enumerate(ts) if t["name"] == tally), None) if tally else tly.pick(ts, _t(t1) or hi)
+    out = {"tallies": names, "tally": None, "profile": None, "reason": None, "speed": speed}
+    if i is None:
+        return {**out, "reason": "no_tally"}
+    out["tally"] = ts[i]["name"]
+    sv = load_survey(db, w.id)
+    sv[["md", "inc", "azi"]] = sv[["md", "inc", "azi"]].apply(pd.to_numeric, errors="coerce")
+    try:
+        out["profile"] = tly.profile(sv, ts[i]["components"])
+    except ValueError:
+        out["reason"] = "no_survey"
+    return out

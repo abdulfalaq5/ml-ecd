@@ -54,6 +54,8 @@ class Well(Base):
     sections: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # wellbore geometry (core/wellbore.py): {"meta": {...}, "holes": [...], "casings": [...]}
     geometry: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # pipe tally (core/tally.py), urut dari bit: [{name, since, note, components: [{name, od, id, ppf, length}]}]
+    tallies: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

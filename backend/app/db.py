@@ -32,6 +32,7 @@ def init_db() -> None:
         conn.execute(text("ALTER TABLE wells ADD COLUMN IF NOT EXISTS rathole JSON"))
         conn.execute(text("ALTER TABLE wells ADD COLUMN IF NOT EXISTS sections JSON"))
         conn.execute(text("ALTER TABLE wells ADD COLUMN IF NOT EXISTS geometry JSON"))
+        conn.execute(text("ALTER TABLE wells ADD COLUMN IF NOT EXISTS tallies JSON"))
         conn.execute(text("ALTER TABLE mud_weight_change ADD COLUMN IF NOT EXISTS hole_md DOUBLE PRECISION"))
     with engine.begin() as conn:
         conn.execute(text(

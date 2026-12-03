@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.analysis import compute, f, rathole_zone, series
-from ..core.data import active_ppfg, load_depth_profile, load_mw, load_survey
+from ..core.data import active_ppfg, load_depth_profile, load_mw, load_survey, time_range
+from ..core import incidents as inc
 from ..core.features import STATES
 from ..core.rathole import analyze as rathole_analyze
 from ..core.margins import lower_bound, open_hole_extremes
@@ -138,9 +139,24 @@ def anomaly(wid: int, t0: str | None = None, t1: str | None = None, cutoff: str 
                       "warning_lead_min": f((pd.Timestamp(e.onset) - pd.Timestamp(fw["start"])).total_seconds() / 60, 0) if fw else None})
     return {"empty": False, "well": w.name, "t0": full["t0"].isoformat(), "t1": full["t1"].isoformat(),
             "cutoff": c.isoformat() if c else None, "data_start": full["data_start"].isoformat(),
-            "data_end": full["data_end"].isoformat(), "seen": seen, "after": after, "detections": dets,
+            "data_end": full["data_end"].isoformat(), "seen": seen, "after": after, "detections": dets, "incidents": inc.group(dets),
             "events": ev, "lead_times": leads, "model": _model_out(full["model"]),
             "ecd_measured_available": bool(full["df"]["ecd"].notna().any()) if "ecd" in full["df"] else False}
+
+
+@router.get("/{wid}/incidents")
+def incident_summary(wid: int, days: int = Query(3, ge=1, le=7), db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Ringkasan kejadian N hari terakhir data: WARNING/CRITICAL digabung per kejadian + zona kedalaman berulang."""
+    w = _well(db, wid)
+    _lo, hi = time_range(db, w.id)
+    if hi is None:
+        return {"empty": True}
+    r = compute(db, w, hi - timedelta(days=days), hi, 300)
+    if r.get("empty"):
+        return {"empty": True}
+    g = inc.group(r["detections"])
+    return {"empty": False, "t0": r["t0"].isoformat(), "t1": r["t1"].isoformat(), "days": days, "n_all": len(r["detections"]),
+            "n_warning": sum(x["n"] for x in g), "incidents": g, "zones": inc.zones(g)}
 
 
 @router.get("/{wid}/profile")
