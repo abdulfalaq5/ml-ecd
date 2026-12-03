@@ -1,5 +1,5 @@
-"""Pengaturan: threshold alert (ajukan -> setujui Drilling Eng + HSE), parameter detektor, audit log."""
-from datetime import datetime, timezone
+"""Pengaturan: threshold alert & parameter detektor (admin, langsung berlaku), audit log."""
+import math
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -19,9 +19,8 @@ KEYS = {"thresholds": DEFAULT_THRESHOLDS, "detectors": DET_DEFAULTS}
 
 def sout(key: str, s: Setting | None) -> dict:
     d = KEYS[key]
-    return {"key": key, "defaults": d, "value": {**d, **(s.value if s else {})}, "proposed": s.proposed if s else None,
-            "status": s.status if s else "active", "proposed_by": s.proposed_by if s else "",
-            "approved_by": s.approved_by if s else "", "approvals": (s.proposed or {}).get("_approvals", []) if s and s.proposed else [],
+    return {"key": key, "defaults": d, "value": {**d, **((s.value or {}) if s else {})},
+            "updated_by": (s.approved_by or s.proposed_by) if s else "",
             "updated_at": s.updated_at.isoformat() if s and s.updated_at else None}
 
 
@@ -32,60 +31,47 @@ def get(key: str, db: Session = Depends(get_db), _: User = Depends(current_user)
     return sout(key, db.get(Setting, key))
 
 
-class Propose(BaseModel):
+class ValueIn(BaseModel):
     value: dict
 
 
-@router.post("/{key}/propose")
-def propose(key: str, body: Propose, db: Session = Depends(get_db), u: User = Depends(require("threshold_propose"))):
+def _num(k: str, v) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"{k}: harus angka") from None
+    if not math.isfinite(x):
+        raise HTTPException(400, f"{k}: harus angka")
+    return x
+
+
+def _apply(db: Session, key: str, new: dict, user: str, action: str) -> dict:
+    """Langsung berlaku; nilai lama → baru tercatat di audit log."""
+    s = db.get(Setting, key) or Setting(key=key, value={})
+    old = {**KEYS[key], **(s.value or {})}
+    diff = [f"{k} {old[k]:g} → {v:g}" for k, v in new.items() if old[k] != v]
+    s.value, s.proposed, s.status, s.proposed_by, s.approved_by = {**old, **new}, None, "active", user, user
+    db.merge(s)
+    audit(db, user, action, "; ".join(diff) or "tidak ada nilai yang berubah")
+    db.commit()
+    return sout(key, db.get(Setting, key))
+
+
+@router.put("/{key}")
+def put(key: str, body: ValueIn, db: Session = Depends(get_db), u: User = Depends(require("threshold_edit"))):
     if key not in KEYS:
         raise HTTPException(404, "Pengaturan tidak ada")
-    clean = {k: float(v) for k, v in body.value.items() if k in KEYS[key] and v not in (None, "")}
+    clean = {k: _num(k, v) for k, v in body.value.items() if k in KEYS[key] and v not in (None, "")}
     if not clean:
         raise HTTPException(400, "Tidak ada parameter yang dikenali")
-    s = db.get(Setting, key) or Setting(key=key, value={})
-    s.proposed = {**clean, "_approvals": []}
-    s.status = "pending"
-    s.proposed_by = u.username
-    db.merge(s)
-    audit(db, u.username, f"{key}_propose", str(clean))
-    db.commit()
-    return sout(key, db.get(Setting, key))
-
-
-@router.post("/{key}/approve")
-def approve(key: str, db: Session = Depends(get_db), u: User = Depends(require("threshold_approve"))):
-    """Butuh persetujuan Drilling Eng DAN HSE (admin dihitung sebagai keduanya untuk instalasi awal)."""
-    s = db.get(Setting, key)
-    if not s or s.status != "pending" or not s.proposed:
-        raise HTTPException(400, "Tidak ada perubahan yang menunggu persetujuan")
-    appr = list(s.proposed.get("_approvals", []))
-    roles = {"drilling_eng", "hse"} if u.role == "admin" else {u.role}
-    for r in roles:
-        if r not in [a["role"] for a in appr]:
-            appr.append({"role": r, "by": u.username, "at": datetime.now(timezone.utc).isoformat()})
-    s.proposed = {**s.proposed, "_approvals": appr}
-    have = {a["role"] for a in appr}
-    if {"drilling_eng", "hse"} <= have:
-        s.value = {k: v for k, v in s.proposed.items() if not k.startswith("_")}
-        s.status = "active"
-        s.approved_by = ", ".join(a["by"] for a in appr)
-        s.proposed = None
-    audit(db, u.username, f"{key}_approve", f"{sorted(have)}")
-    db.commit()
-    return sout(key, db.get(Setting, key))
+    return _apply(db, key, clean, u.username, f"{key}_update")
 
 
 @router.post("/{key}/reset")
-def reset(key: str, db: Session = Depends(get_db), u: User = Depends(require("threshold_propose"))):
-    s = db.get(Setting, key) or Setting(key=key, value={})
-    s.proposed = {**KEYS[key], "_approvals": []}
-    s.status = "pending"
-    s.proposed_by = u.username
-    db.merge(s)
-    audit(db, u.username, f"{key}_reset_propose")
-    db.commit()
-    return sout(key, db.get(Setting, key))
+def reset(key: str, db: Session = Depends(get_db), u: User = Depends(require("threshold_edit"))):
+    if key not in KEYS:
+        raise HTTPException(404, "Pengaturan tidak ada")
+    return _apply(db, key, {k: float(v) for k, v in KEYS[key].items()}, u.username, f"{key}_reset")
 
 
 @router.get("/system/info")

@@ -22,7 +22,7 @@ import PwdBlackout from "./pages/PwdBlackout";
 import TripPerformance from "./pages/TripPerformance";
 
 function Guard() {
-  const { user } = useApp();
+  const { user, can } = useApp();
   if (!user) return <Navigate to="/login" replace />;
   return (
     <Layout>
@@ -33,7 +33,7 @@ function Guard() {
         <Route path="/event" element={<RiwayatEvent />} />
         <Route path="/data" element={<DataUpload />} />
         <Route path="/formasi" element={<FormasiFG />} />
-        <Route path="/model" element={<ModelML />} />
+        {can("model_gate") && <Route path="/model" element={<ModelML />} />}
         <Route path="/anomali" element={<AnalisisAnomali />} />
         <Route path="/laporan" element={<Laporan />} />
         <Route path="/rathole" element={<StudiRathole />} />

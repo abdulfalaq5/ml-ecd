@@ -84,7 +84,7 @@ export default function Laporan() {
             <div className="row"><h3 style={{ margin: 0 }}>{sel.title}</h3><span className="sp" />
               <button onClick={() => api.download(`/reports/${sel.id}/xlsx`, `laporan_${sel.kind}_${sel.id}.xlsx`)}>{t("Unduh Excel")}</button>
               <button onClick={() => window.print()}>{t("Cetak / PDF")}</button>
-              {can("report") && <button className="danger" onClick={async () => { await api.del(`/reports/${sel.id}`); setSel(null); list.reload(); }}>{t("Hapus")}</button>}
+              {can("report_delete") && <button className="danger" onClick={async () => { await api.del(`/reports/${sel.id}`); setSel(null); list.reload(); }}>{t("Hapus")}</button>}
             </div>
             <div className="muted small" style={{ margin: "6px 0 12px" }}>{s.period?.[0] ? `${wib(s.period[0], true)} → ${wib(s.period[1], true)}` : t("periode default")}{" "}{t("· dibuat")}{" "}{sel.created_by} {wib(sel.created_at, true)}</div>
             {(sel.kind === "daily" || sel.kind === "event") && (<>

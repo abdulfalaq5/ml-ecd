@@ -112,7 +112,7 @@ export default function ModelML() {
                   <span>{l}</span>
                 </label>
               ))}
-              <p className="note">{t("Production butuh 6/6. Engineering review oleh Drilling Eng.")}</p>
+              <p className="note">{t("Production butuh 6/6.")}</p>
             </div>
             {imp.length > 0 && (
               <div className="card"><h3>{t("Feature importance")}</h3>

@@ -122,7 +122,7 @@ def xlsx(rid: int, db: Session = Depends(get_db), _: User = Depends(current_user
 
 
 @router.delete("/{rid}")
-def delete(rid: int, db: Session = Depends(get_db), u: User = Depends(require("report"))):
+def delete(rid: int, db: Session = Depends(get_db), u: User = Depends(require("report_delete"))):
     r = db.get(Report, rid)
     if r:
         db.delete(r)

@@ -11,7 +11,7 @@ const CORE = [["1", t("Live Monitor"), "/monitor"], ["2", t("Profil Depth"), "/p
 const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["K", t("Studi Kasus Rathole"), "/rathole"], ["B", t("Simulasi PWD Blackout"), "/blackout"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { user, logout } = useApp();
+  const { user, logout, can } = useApp();
   const item = ([k, l, h]: string[]) => (
     <NavLink key={k} to={h} end={h === "/"} className={({ isActive }) => "it" + (isActive ? " on" : "")}>
       <span className="k">{k}</span>{l}
@@ -24,7 +24,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <Logo size={18} />
         </div>
         <span className="sec">{t("DASHBOARD INTI")}</span>
-        {CORE.map(item)}
+        {CORE.filter(([, , h]) => h !== "/model" || can("model_gate")).map(item)}
         <span className="sec">{t("PENDUKUNG")}</span>
         {SUP.map(item)}
         <div className="me">

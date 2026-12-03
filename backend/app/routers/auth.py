@@ -77,12 +77,15 @@ def update_user(uid: int, body: UserIn, db: Session = Depends(get_db), me: User 
         raise HTTPException(404, "User tidak ada")
     if body.role not in ROLES:
         raise HTTPException(400, "Peran tidak dikenal")
+    if u.role == "admin" and u.active and (body.role != "admin" or not body.active) and not db.scalar(
+            select(User.id).where(User.role == "admin", User.active, User.id != u.id)):
+        raise HTTPException(400, "Harus ada minimal satu admin aktif")
     u.full_name, u.role, u.active = body.full_name, body.role, body.active
     if body.password:
         if len(body.password) < 8:
             raise HTTPException(400, "Password minimal 8 karakter")
         u.password_hash = hash_pw(body.password)
-    audit(db, me.username, "user_update", u.username)
+    audit(db, me.username, "user_update", f"{u.username} ({u.role}, {'aktif' if u.active else 'nonaktif'})")
     db.commit()
     return user_out(u)
 

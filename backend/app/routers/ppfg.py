@@ -73,7 +73,7 @@ def manual(wid: int, body: ManualPPFG, db: Session = Depends(get_db), u: User = 
     if not db.get(Well, wid):
         raise HTTPException(404, "Sumur tidak ditemukan")
     if body.approved and u.role not in PERM["ppfg_approve"]:
-        raise HTTPException(403, "Hanya admin / geomech yang boleh menandai PPFG approved")
+        raise HTTPException(403, "Hanya admin yang boleh menandai PPFG approved")
     try:
         v, n = store_manual(db, wid, body.rows, u.username, body.approved, body.notes.strip()[:500], load_survey(db, wid))
     except ValueError as e:

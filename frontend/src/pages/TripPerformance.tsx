@@ -71,7 +71,7 @@ function TargetEditor({ onSaved }: { onSaved: () => void }) {
   useEffect(() => { if (data) setV(JSON.parse(JSON.stringify(data.value))); }, [data]);
   if (!v) return <Err e={err} />;
   const set = (u: string, l: string, k: string, x: string) => setV({ ...v, [u]: { ...v[u], [l]: { ...v[u][l], [k]: x === "" ? null : x } } });
-  const edit = can("threshold_propose");
+  const edit = can("threshold_edit");
   const save = async () => {
     try { await api.put("/trip-targets", { value: v }); setMsg(t("Target tersimpan.")); reload(); onSaved(); }
     catch (e: any) { setMsg(e.message || String(e)); }

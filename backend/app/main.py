@@ -8,7 +8,7 @@ from .config import get_settings
 from .db import SessionLocal, init_db
 from .ingest.watcher import start_background
 from .routers import auth, blackout, events, forecast, mlmodels, monitor, ppfg, reports, settings, trips, wells
-from .security import bootstrap_admin
+from .security import bootstrap_admin, migrate_roles
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 _s = get_settings()
@@ -36,5 +36,6 @@ def startup():
     init_db()
     with SessionLocal() as db:
         bootstrap_admin(db)
+        migrate_roles(db)
     if s.watch_enabled:
         start_background()

@@ -215,7 +215,7 @@ async def upload(wid: int, files: list[UploadFile] = File(...), mode: str = Form
     if tz.upper() not in ("WIB", "UTC"):
         raise HTTPException(400, "Zona waktu harus WIB atau UTC")
     if ppfg_approved and u.role not in PERM["ppfg_approve"]:
-        raise HTTPException(403, "Hanya admin / geomech yang boleh menandai PPFG (Rec 03) approved di sumber")
+        raise HTTPException(403, "Hanya admin yang boleh menandai PPFG (Rec 03) approved di sumber")
     out = []
     for fl in files:
         content = await fl.read()

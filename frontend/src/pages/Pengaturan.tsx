@@ -23,23 +23,23 @@ function SettingCard({ k, title }: { k: string; title: string }) {
   const d = s.data;
   return (
     <div className="card">
-      <div className="row"><h3 style={{ margin: 0 }}>{title}</h3><span className="sp" /><span className="chip" style={{ color: d?.status === "pending" ? "#B98900" : "#1E9E5A" }}>{d?.status === "pending" ? t("menunggu persetujuan") : "aktif"}</span></div>
+      <h3 style={{ margin: 0 }}>{title}</h3>
       <Err e={msg} />
       <table style={{ marginTop: 8 }}>
-        <thead><tr><th>{t("Parameter")}</th><th>{t("Aktif")}</th><th>{t("Default")}</th>{d?.proposed && <th>{t("Diajukan")}</th>}</tr></thead>
+        <thead><tr><th>{t("Parameter")}</th><th>{t("Aktif")}</th><th>{t("Default")}</th></tr></thead>
         <tbody>{d && Object.keys(d.defaults).map((key) => (
           <tr key={key}><td className="small">{LABELS[key] || key}</td>
-            <td><input type="number" step="any" style={{ width: 100 }} value={v[key] ?? ""} disabled={!can("threshold_propose")} onChange={(e) => setV({ ...v, [key]: e.target.value })} /></td>
-            <td className="mono muted">{d.defaults[key]}</td>{d.proposed && <td className="mono" style={{ color: "#B98900" }}>{d.proposed[key]}</td>}</tr>
+            <td><input type="number" step="any" style={{ width: 100 }} value={v[key] ?? ""} disabled={!can("threshold_edit")} onChange={(e) => setV({ ...v, [key]: e.target.value })} /></td>
+            <td className="mono muted">{d.defaults[key]}</td></tr>
         ))}</tbody>
       </table>
-      <div className="row" style={{ marginTop: 8 }}>
-        {can("threshold_propose") && <button onClick={() => act(() => api.post(`/settings/${k}/propose`, { value: v }))}>{t("Ajukan perubahan")}</button>}
-        {can("threshold_propose") && <button onClick={() => act(() => api.post(`/settings/${k}/reset`))}>{t("Ajukan reset default")}</button>}
-        {d?.status === "pending" && can("threshold_approve") && <button className="pri" onClick={() => act(() => api.post(`/settings/${k}/approve`))}>{t("Setujui")}</button>}
-      </div>
+      {can("threshold_edit") && <div className="row" style={{ marginTop: 8 }}>
+        <button className="pri" onClick={() => act(() => api.put(`/settings/${k}`, { value: v }))}>{t("Simpan")}</button>
+        <button onClick={() => confirm(t("Kembalikan semua nilai ke default?")) && act(() => api.post(`/settings/${k}/reset`))}>{t("Reset ke default")}</button>
+      </div>}
       <div className="muted small" style={{ marginTop: 6 }}>
-        {d?.status === "pending" ? t("Diajukan {p0}; persetujuan: {p1} — butuh Drilling Eng + HSE.", { p0: d.proposed_by, p1: d.approvals.map((a: any) => `${a.role} (${a.by})`).join(", ") || "belum ada" }) : d?.approved_by ? t("Disetujui {p0}", { p0: d.approved_by }) : t("Nilai default")}
+        {d?.updated_by ? t("Diubah {p0} · {p1}", { p0: d.updated_by, p1: wib(d.updated_at, true) }) : t("Nilai default")}
+        {!can("threshold_edit") && <> · {t("hanya Admin yang dapat mengubah")}</>}
       </div>
     </div>
   );
@@ -48,7 +48,7 @@ function SettingCard({ k, title }: { k: string; title: string }) {
 function Users() {
   const u = useFetch<any[]>(() => api.get("/users"), []);
   const roles = useFetch<any[]>(() => api.get("/roles"), []);
-  const [f, setF] = useState<any>({ username: "", full_name: "", role: "viewer", password: "", active: true });
+  const [f, setF] = useState<any>({ username: "", full_name: "", role: "user", password: "", active: true });
   const [msg, setMsg] = useState<string | null>(null);
   const act = async (fn: () => Promise<any>) => { setMsg(null); try { await fn(); u.reload(); } catch (e: any) { setMsg(e.message); } };
   return (
@@ -70,7 +70,7 @@ function Users() {
         <input placeholder={t("nama lengkap")} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} />
         <select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{(roles.data || []).map((r: any) => <option key={r.id} value={r.id}>{r.label}</option>)}</select>
         <input placeholder={t("password awal")} type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
-        <button className="pri" disabled={!f.username || !f.password} onClick={() => act(() => api.post("/users", f).then(() => setF({ username: "", full_name: "", role: "viewer", password: "", active: true })))}>{t("+ Akun")}</button>
+        <button className="pri" disabled={!f.username || !f.password} onClick={() => act(() => api.post("/users", f).then(() => setF({ username: "", full_name: "", role: "user", password: "", active: true })))}>{t("+ Akun")}</button>
       </div>
     </div>
   );
@@ -84,7 +84,7 @@ export default function Pengaturan() {
   const changePw = async () => { try { await api.post("/auth/password", { old_password: pw.old, new_password: pw.new }); setPwMsg(t("Password diganti.")); setPw({ old: "", new: "" }); } catch (e: any) { setPwMsg(e.message); } };
   return (
     <>
-      <div className="top"><h1>{t("Pengaturan")}</h1><span className="muted small">{t("threshold alert & detektor (persetujuan Drilling Eng + HSE), akun, audit")}</span></div>
+      <div className="top"><h1>{t("Pengaturan")}</h1><span className="muted small">{t("threshold alert & detektor, akun, audit")}</span></div>
       <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", alignItems: "start" }}>
         <SettingCard k="thresholds" title={t("Threshold alert")} />
         <SettingCard k="detectors" title={t("Parameter detektor anomali")} />

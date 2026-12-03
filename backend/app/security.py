@@ -7,35 +7,34 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import get_db
 from .models import AuditLog, User
 
-ROLES = {
-    "admin": "Data/ML (Admin)", "data_ml": "Data/ML", "rto": "RTO", "drilling_eng": "Drilling Eng",
-    "mud_eng": "Mud Eng", "geomech": "Geomechanics", "mwd": "Directional/MWD", "hse": "HSE", "viewer": "Viewer rig",
-}
+# Dua peran saja (klien 2 Des): Admin mengubah langsung tanpa approval; User melihat, melapor, melabel, upload, edit MW.
+ROLES = {"admin": "Admin", "user": "User"}
 
+_ADMIN, _ALL = {"admin"}, {"admin", "user"}
 PERM = {
-    "upload": {"admin", "data_ml", "rto"},
-    "qc_signoff": {"admin", "rto"},
-    "event_label": {"admin", "rto", "drilling_eng", "mwd", "mud_eng"},
-    "event_review": {"admin", "rto", "drilling_eng"},
-    "ppfg_edit": {"admin", "rto", "data_ml", "geomech"},
-    "ppfg_approve": {"admin", "geomech"},
-    "mw_rule": {"admin", "mud_eng"},
-    "mw_edit": {"admin", "mud_eng", "rto", "data_ml"},
-    "threshold_propose": {"admin", "rto", "drilling_eng", "data_ml", "hse"},
-    "threshold_approve": {"admin", "drilling_eng", "hse"},
-    "model_train": {"admin", "data_ml"},
-    "model_gate": {"admin", "data_ml", "drilling_eng", "rto"},
-    "model_promote": {"admin"},
-    "users": {"admin"},
-    "report": {"admin", "data_ml", "rto", "drilling_eng", "mud_eng", "geomech", "mwd", "hse"},
-    "well_edit": {"admin", "data_ml", "rto"},
+    "upload": _ALL,
+    "event_label": _ALL,
+    "mw_edit": _ALL,
+    "report": _ALL,
+    "report_delete": _ADMIN,
+    "qc_signoff": _ADMIN,
+    "event_review": _ADMIN,
+    "ppfg_edit": _ADMIN,
+    "ppfg_approve": _ADMIN,
+    "mw_rule": _ADMIN,
+    "threshold_edit": _ADMIN,
+    "model_train": _ADMIN,
+    "model_gate": _ADMIN,
+    "model_promote": _ADMIN,
+    "users": _ADMIN,
+    "well_edit": _ADMIN,
 }
 
 oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -79,6 +78,12 @@ def require(perm: str):
 
 def audit(db: Session, user: str, action: str, detail: str = "") -> None:
     db.add(AuditLog(username=user, action=action, detail=detail))
+
+
+def migrate_roles(db: Session) -> None:
+    """Peran lama (viewer, rto, drilling_eng, …) → user. Admin tetap; tidak ada yang naik menjadi admin otomatis."""
+    db.execute(update(User).where(User.role.notin_(list(ROLES))).values(role="user"))
+    db.commit()
 
 
 def bootstrap_admin(db: Session) -> None:

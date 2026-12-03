@@ -58,7 +58,7 @@ def _num(v, lo, hi, name):
 
 
 @router.put("/trip-targets")
-def put_targets(body: TargetsIn, db: Session = Depends(get_db), u: User = Depends(require("threshold_propose"))):
+def put_targets(body: TargetsIn, db: Session = Depends(get_db), u: User = Depends(require("threshold_edit"))):
     """Target trip diisi manual dan boleh diubah kapan saja (tanpa alur persetujuan); tercatat di audit log."""
     v = body.value
     clean = {"gross_ft_h": _num(v.get("gross_ft_h"), 0, 5000, "Gross speed")}

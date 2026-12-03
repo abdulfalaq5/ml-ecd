@@ -85,8 +85,6 @@ def gate(mid: int, body: GateIn, db: Session = Depends(get_db), u: User = Depend
     m = db.get(MLModel, mid)
     if not m or body.gate not in dict(GATES):
         raise HTTPException(400, "Gate tidak dikenal")
-    if body.gate == "review" and u.role not in {"drilling_eng", "admin"}:
-        raise HTTPException(403, "Engineering review oleh Drilling Eng")
     m.gates = {**(m.gates or {}), body.gate: body.value, f"{body.gate}_by": u.username}
     audit(db, u.username, "model_gate", f"v{m.version} {body.gate}={body.value}")
     db.commit()
