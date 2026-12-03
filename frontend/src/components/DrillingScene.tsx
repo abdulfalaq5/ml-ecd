@@ -37,12 +37,6 @@ export function DrillingScene() {
       <rect y="620" width="900" height="120" fill="url(#shale)" />
       <rect y="740" width="900" height="110" fill="url(#lime)" />
       <rect y="850" width="900" height="150" fill="url(#res)" />
-      <g fill="#5A4632" fontSize="13" fontFamily="Inter, sans-serif" opacity=".75">
-        <text x="400" y="560">{t("batupasir")}</text>
-        <text x="400" y="684">{t("serpih (shale)")}</text>
-        <text x="400" y="800">{t("batugamping")}</text>
-        <text x="640" y="960">{t("reservoir")}</text>
-      </g>
 
       {/* lubang sumur: vertikal → build → horizontal */}
       <path d="M560 430 V690 Q560 900 760 905 H900" fill="none" stroke="#5B4A3B" strokeWidth="22" strokeLinecap="round" opacity=".85" />

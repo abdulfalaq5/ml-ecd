@@ -24,10 +24,6 @@ export default function Login() {
     <div className="login">
       <section className="hero" aria-label={t("Ilustrasi pengeboran sumur")}>
         <DrillingScene />
-        <div className="tag">
-          <h2>{t("Pantau ECD di setiap meter pengeboran")}</h2>
-          <p>{t("Nowcast ECD dari parameter permukaan, margin terhadap jendela tekanan PP/SFG–FG, dan indikasi dini masalah lubang.")}</p>
-        </div>
       </section>
       <div className="side">
         <form className="card" onSubmit={submit}>
@@ -50,8 +46,6 @@ export default function Login() {
           </label>
           <Err e={err} />
           <button className="pri" disabled={busy || !u || !p}>{busy ? t("Masuk…") : t("Masuk")}</button>
-          <div className="note">{t("Akun lokal. Hubungi admin Data/ML untuk membuat akun atau reset password. Integrasi SSO PHR menyusul.")}</div>
-          <div className="foot">{t("Alat bantu keputusan · setiap alert wajib diverifikasi engineer")}</div>
         </form>
       </div>
     </div>

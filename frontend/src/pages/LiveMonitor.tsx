@@ -13,7 +13,8 @@ export default function LiveMonitor() {
   const { wellId } = useApp();
   const [mode, setMode] = useState<"rt" | "pick">("rt");
   const [win, setWin] = useState(60);
-  const [t0, setT0] = useState(""); const [t1, setT1] = useState("");
+  const [t0, setT0] = useState(""); const [t1, setT1] = useState("");   // rentang yang dimuat
+  const [d0, setD0] = useState(""); const [d1, setD1] = useState("");   // isi kotak, baru dimuat saat Terapkan
   const [view, setView] = useState<"h" | "v">("h");
   const [preset, setPreset] = useState("Navita default");
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
@@ -25,6 +26,12 @@ export default function LiveMonitor() {
     return api.get(`/wells/${wellId}/monitor`, { minutes: win });
   }, [wellId, mode, t0, t1, win], mode === "rt" ? 30000 : undefined);
 
+  const badRange = !d0 || !d1 || d0 >= d1;
+  const pick = mode === "pick" && (
+    <><input type="datetime-local" value={d0} onChange={(e) => setD0(e.target.value)} /><input type="datetime-local" value={d1} onChange={(e) => setD1(e.target.value)} />
+      <button className="pri" disabled={badRange || (d0 === t0 && d1 === t1)} onClick={() => { setT0(d0); setT1(d1); }}>{t("Terapkan")}</button>
+      {badRange && <span className="small" style={{ color: "#E07A10" }}>{t("Waktu akhir harus setelah waktu awal")}</span>}</>
+  );
   const tracks = useMemo(() => PRESETS[preset].map((keys) => ({ title: keys.map((k) => CHANNELS[k].name).join(" · "), ch: keys.map((k) => CHANNELS[k]) })), [preset]);
   const sn = data?.snapshot; const meta = data?.meta;
   const ppgRange = useMemo<[number, number]>(() => {
@@ -51,7 +58,10 @@ export default function LiveMonitor() {
       </div>
       <Err e={err} />
       {!wellId && <div className="card empty">{t("Pilih atau buat sumur dulu di halaman Data & Upload.")}</div>}
-      {data?.empty && <div className="card empty">{t("Belum ada data time-based untuk sumur ini.")}</div>}
+      {data?.empty && (mode === "pick"
+        ? <div className="card"><div className="row" style={{ marginBottom: 8 }}><button onClick={() => setMode("rt")}>{t("Realtime")}</button>{pick}</div>
+          <div className="empty">{t("Tidak ada data di rentang waktu ini. Ubah rentang lalu klik Terapkan.")}</div></div>
+        : <div className="card empty">{t("Belum ada data time-based untuk sumur ini.")}</div>)}
       {sn && meta && (
         <>
           <div className="row small" style={{ marginBottom: 10, gap: 8 }}>
@@ -82,11 +92,11 @@ export default function LiveMonitor() {
               <div className="segs"><button className={"seg" + (view === "h" ? " on" : "")} onClick={() => setView("h")}>{t("Horizontal")}</button><button className={"seg" + (view === "v" ? " on" : "")} onClick={() => setView("v")}>{t("Log format (waktu ↓)")}</button></div>
               <label className="row small muted">{t("Preset")}<select value={preset} onChange={(e) => setPreset(e.target.value)}>{Object.keys(PRESETS).map((p) => <option key={p}>{p}</option>)}</select></label>
               <span className="sp" />
-              <div className="segs"><button className={"seg" + (mode === "rt" ? " on" : "")} onClick={() => setMode("rt")}>{t("Realtime")}</button><button className={"seg" + (mode === "pick" ? " on" : "")} onClick={() => { setMode("pick"); setT0(toLocalInput(meta.t0)); setT1(toLocalInput(meta.t1)); }}>{t("Picker")}</button></div>
+              <div className="segs"><button className={"seg" + (mode === "rt" ? " on" : "")} onClick={() => setMode("rt")}>{t("Realtime")}</button><button className={"seg" + (mode === "pick" ? " on" : "")} onClick={() => { setMode("pick"); const a = toLocalInput(meta.t0), b = toLocalInput(meta.t1); setT0(a); setT1(b); setD0(a); setD1(b); }}>{t("Picker")}</button></div>
               {mode === "rt" ? (
                 <select value={win} onChange={(e) => setWin(Number(e.target.value))}>{WINDOWS.map(([l, m]) => <option key={m} value={m}>{l}{" "}{t("terakhir")}</option>)}</select>
               ) : (
-                <><input type="datetime-local" value={t0} onChange={(e) => setT0(e.target.value)} /><input type="datetime-local" value={t1} onChange={(e) => setT1(e.target.value)} /></>
+                pick
               )}
               {loading && <span className="muted small">{t("memuat…")}</span>}
             </div>
