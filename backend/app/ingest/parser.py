@@ -133,6 +133,15 @@ def _read_numeric(body: bytes, names: list[str], sep: str, text_cols: list[str])
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=names)
 
 
+# "MINA02223 (3D-33D)" (Navita, 28 Nov+): spasi di dalam WID menggeser semua kolom sesudahnya
+WID_SPACE = re.compile(rb"(?m)^([ \t]*\S+(?:[ \t]+\d{1,2}:\d{2}\S*)?[ \t]+[A-Za-z][^\s(]*) +(\([^)\n]*\))(?=[ \t])")
+
+
+def _join_wid(body: bytes) -> bytes:
+    """Satukan WID + keterangan dalam kurung jadi satu token (kolom kedua, dipisah spasi)."""
+    return WID_SPACE.sub(lambda m: m[1] + b"_" + m[2].replace(b" ", b"_"), body)
+
+
 def parse_las(content: bytes | str, filename: str) -> ParsedTable:
     if isinstance(content, str):
         content = content.encode("utf-8")
@@ -177,6 +186,8 @@ def parse_las(content: bytes | str, filename: str) -> ParsedTable:
     if tab:
         raw = _read_numeric(body, names, "\t", [names[0], *text_cols])
     else:
+        if len(curves) > 1 and curves[1].mnem.upper() == "WID":
+            body = _join_wid(body)
         split_dt = (is_time and bool(peek) and bool(re.match(r"^\s*\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}", peek[0]))
                     and not (len(curves) > 1 and curves[1].mnem.upper() == "TIME"))   # DATE + TIME = dua kurva
         cols = (["__date", "__clock"] + names[1:]) if split_dt else names
@@ -192,6 +203,8 @@ def parse_las(content: bytes | str, filename: str) -> ParsedTable:
             if is_time:
                 lines = [DT_START.sub(r"\1T\2", ln, count=1) for ln in lines]
             raw = _read_whitespace(lines, names)
+    if "WID" in raw:
+        raw["WID"] = raw["WID"].str.replace("_(", " (", regex=False)  # nama asli untuk alias (lihat _join_wid)
     return ParsedTable(filename, fmt, "time" if is_time else "depth", 0, header, curves, raw)
 
 

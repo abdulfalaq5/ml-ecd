@@ -191,3 +191,23 @@ SPP   .psi   :Standpipe Pressure (psi)
     rows_m = [(d, round(d * 3.28084, 2), round(d * 3.28084, 2)) for d in [10.0 + 0.25 * i for i in range(100)]]
     pt = canonicalize(parse_bytes("export_las_record_01_30-11-2026.LAS", las(rows_m)), "Asia/Jakarta")
     assert abs(pt.data["md"].min() - 32.8084) < 0.01
+
+
+def _las_wid(is_time):
+    first = ["dtsrv .timestamp", "DEPTH .ft"][not is_time]
+    head = "~VERSION\n VERS. 2.0 : v\n~CURVE INFORMATION\n" + "".join(
+        f"{c} : {c}\n" for c in (first, "WID .----", "SKNO .----", "RID .----", "SQID .----", "DATE .----",
+                                 "TIME .----", "DMEA .ft", "SPP .psi", "ECD .ppg"))
+    idx = (["2026-11-28 08:03:00", "2026-12-01 23:59:55"] if is_time else ["540.0", "3180.0"])
+    return (head + "~A\n"
+            + f" {idx[0]}  -999.25  -999.25  2  -999.25  -999.25  -999.25  542.0  900.0  9.1\n"
+            + f" {idx[1]}  MINA02223 (3D-33D) 0  2  9796  2026-12-01  23:58:58  3176.0  1100.0  9.9\n").encode()
+
+
+def test_wid_with_space_keeps_rows_and_columns():
+    for is_time in (True, False):
+        pt = parse_bytes("export_las_record_02_x.LAS", _las_wid(is_time))
+        assert len(pt.raw) == 2
+        assert pd.to_numeric(pt.raw["DMEA"]).tolist() == [542.0, 3176.0]
+        assert pd.to_numeric(pt.raw["SPP"]).tolist() == [900.0, 1100.0]
+        assert pd.to_numeric(pt.raw["ECD"]).tolist() == [9.1, 9.9]
