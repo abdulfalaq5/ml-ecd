@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 from pathlib import Path
 
 import numpy as np
@@ -204,8 +205,48 @@ def store(db: Session, well: Well, pt: ParsedTable, sha: str, user: str, mode: s
     return rec
 
 
+class WrongWell(ValueError):
+    """Identitas di file (header WELL / WID) milik sumur lain."""
+
+
+def _key(s: str) -> str:
+    """'GW-339' = 'GW339'; keterangan dalam kurung diabaikan ('MINA02223 (3D-33D)')."""
+    return re.sub(r"[^A-Z0-9]", "", re.sub(r"\(.*?\)", "", s or "").upper())
+
+
+def _file_ids(pt: ParsedTable) -> list[str]:
+    """Identitas sumur di file, paling dipercaya dulu: header WELL tanpa nama rig ('BDSI-19/MINA-2223' → 'MINA-2223'),
+    lalu WID. WID sering berisi nama RIG, jadi hanya cadangan."""
+    ids = []
+    hw = str(pt.header.get("WELL", "") or "")
+    if hw:
+        ids.append(hw.rsplit("/", 1)[-1])
+    if "WID" in pt.raw:
+        v = pt.raw["WID"].dropna().astype(str).str.strip()
+        v = v[~v.isin({"", "-999.25", "nan"})]
+        if len(v):
+            ids.append(v.mode().iloc[0])
+    return [i for i in ids if _key(i)]
+
+
+def check_well(db: Session, well: Well, pt: ParsedTable) -> None:
+    """Tolak file milik sumur lain (Rec 01 GW-339 pernah masuk ke MINA-2223). Identitas yang tidak dikenal = boleh."""
+    names = lambda w: {_key(x) for x in [w.name, *(w.aliases or [])]} - {""}  # noqa: E731
+    mine = names(well)
+    others = list(db.scalars(select(Well).where(Well.id != well.id)))
+    for fid in _file_ids(pt):
+        if _key(fid) in mine:
+            return
+        hit = next((w for w in others if _key(fid) in names(w)), None)
+        if hit:
+            raise WrongWell(f"DITOLAK: file ini milik sumur {hit.name} ('{fid.strip()}'), bukan {well.name}. Tidak ada data yang "
+                            f"disimpan. Pilih sumur {hit.name} lalu upload lagi; bila '{fid.strip()}' hanya nama rig, minta Admin "
+                            "upload dengan centang 'File memang untuk sumur ini'.")
+
+
 def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: str, mode: str = "append",
-                 force: bool = False, source_tz: str | None = None, ppfg_approved: bool = False) -> list[dict]:
+                 force: bool = False, source_tz: str | None = None, ppfg_approved: bool = False,
+                 allow_other_well: bool = False) -> list[dict]:
     """source_tz: zona waktu kolom waktu tanpa offset (default WIB dari setting; Navita, SLB, dan Halliburton memakai
     WIB/UTC+7 menurut klien 28 Nov; 'UTC' hanya untuk file yang ditulis dalam UTC). Kolom waktu yang membawa offset (Z, +07:00) selalu dibaca sesuai offset-nya."""
     settings = get_settings()
@@ -224,9 +265,19 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             continue
         try:
             pt = canonicalize(parse_bytes(name, b), source_tz or settings.source_tz)
+            if not allow_other_well:
+                check_well(db, well, pt)
             rec = store(db, well, pt, sha, user, mode, ppfg_approved)
+            if allow_other_well:
+                db.add(AuditLog(username=user, action="ingest_other_well", detail=f"{well.name}: {name} · {', '.join(_file_ids(pt))}"))
+                db.commit()
             results.append({"file": name, "status": rec.status, "record": rec.record, "basis": rec.basis,
                             "fmt": rec.fmt, "rows": rec.rows, "qc": rec.qc, "id": rec.id})
+        except WrongWell as e:
+            db.rollback()
+            db.add(AuditLog(username=user, action="ingest_rejected", detail=f"{well.name}: {name}: {e}"[:500]))
+            db.commit()
+            results.append({"file": name, "status": "rejected", "message": str(e)})
         except EmptyFile as e:
             db.rollback()
             results.append({"file": name, "status": "skipped", "message": str(e)})

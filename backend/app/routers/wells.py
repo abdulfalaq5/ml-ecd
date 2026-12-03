@@ -207,7 +207,7 @@ def _404():
 
 @router.post("/wells/{wid}/upload")
 async def upload(wid: int, files: list[UploadFile] = File(...), mode: str = Form("append"), tz: str = Form("WIB"),
-                 ppfg_approved: bool = Form(False),
+                 ppfg_approved: bool = Form(False), allow_other_well: bool = Form(False),
                  db: Session = Depends(get_db), u: User = Depends(require("upload"))):
     """tz: zona waktu file bila kolom waktunya tanpa offset — WIB (Navita, default) atau UTC (sebagian export SLB/Halliburton)."""
     w = db.get(Well, wid) or _404()
@@ -216,11 +216,14 @@ async def upload(wid: int, files: list[UploadFile] = File(...), mode: str = Form
         raise HTTPException(400, "Zona waktu harus WIB atau UTC")
     if ppfg_approved and u.role not in PERM["ppfg_approve"]:
         raise HTTPException(403, "Hanya admin yang boleh menandai PPFG (Rec 03) approved di sumber")
+    if allow_other_well and u.role not in PERM["well_edit"]:
+        raise HTTPException(403, "Hanya admin yang boleh menerima file dengan identitas sumur lain")
     out = []
     for fl in files:
         content = await fl.read()
         out.extend(ingest_bytes(db, w, fl.filename or "upload", content, u.username, "replace" if mode == "replace" else "append",
-                                source_tz=src_tz, ppfg_approved=ppfg_approved))
+                                source_tz=src_tz, ppfg_approved=ppfg_approved,
+                                allow_other_well=allow_other_well))
     return {"results": out}
 
 

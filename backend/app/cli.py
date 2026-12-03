@@ -21,6 +21,7 @@ def main():
     im.add_argument("--well", required=True)
     im.add_argument("--mode", default="append", choices=["append", "replace"])
     im.add_argument("--force", action="store_true", help="proses ulang file yang sudah pernah di-ingest")
+    im.add_argument("--allow-other-well", action="store_true", help="terima file yang WELL/WID-nya milik sumur lain")
     sub.add_parser("scan")
     a = ap.parse_args()
     init_db()
@@ -33,7 +34,7 @@ def main():
     with SessionLocal() as db:
         w = get_or_create_well(db, a.well)
         for f in files:
-            for r in ingest_bytes(db, w, f.name, f.read_bytes(), "cli", a.mode, force=a.force):
+            for r in ingest_bytes(db, w, f.name, f.read_bytes(), "cli", a.mode, force=a.force, allow_other_well=a.allow_other_well):
                 print(f"{f.name}: {r.get('status')} rec={r.get('record')} rows={r.get('rows')} {r.get('message', '')}")
 
 

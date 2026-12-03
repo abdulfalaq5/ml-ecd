@@ -20,6 +20,7 @@ export default function DataUpload() {
   const [mode, setMode] = useState("append");
   const [tz, setTz] = useState("WIB");
   const [ppfgOk, setPpfgOk] = useState(false);
+  const [otherOk, setOtherOk] = useState(false);
   const [newName, setNewName] = useState("");
   const [newRole, setNewRole] = useState("shadow");
   const [edit, setEdit] = useState<any | null>(null);
@@ -34,8 +35,9 @@ export default function DataUpload() {
     fd.append("mode", mode);
     fd.append("tz", tz);
     if (ppfgOk) fd.append("ppfg_approved", "true");
+    if (otherOk) fd.append("allow_other_well", "true");
     setBusy(true); setMsg(null);
-    try { const r = await api.form(`/wells/${wellId}/upload`, fd); setRes(r.results); q.reload(); files.reload(); reloadWells(); }
+    try { const r = await api.form(`/wells/${wellId}/upload`, fd); setRes(r.results); setOtherOk(false); q.reload(); files.reload(); reloadWells(); }
     catch (e: any) { setMsg(e.message); } finally { setBusy(false); if (inp.current) inp.current.value = ""; }
   };
   const scan = async () => { setBusy(true); try { const r = await api.post("/ingest/scan"); setRes(r.processed.flatMap((p: any) => p.results.map((x: any) => ({ ...x, file: `${p.well}/${x.file}` })))); await reloadWells(); q.reload(); files.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
@@ -91,6 +93,7 @@ export default function DataUpload() {
               <select value={mode} onChange={(e) => setMode(e.target.value)}><option value="append">{t("append (lewati duplikat)")}</option><option value="replace">{t("replace (timpa timestamp sama)")}</option></select>
               <select value={tz} onChange={(e) => setTz(e.target.value)} title={t("Zona waktu kolom waktu di file bila tidak tertulis offset-nya")}><option value="WIB">{t("waktu file: WIB")}</option><option value="UTC">{t("waktu file: UTC")}</option></select>
               {can("ppfg_approve") && <label className="small" title={t("PPFG (Rec 03) di file ini sudah approved oleh Navita / Geomechanics: langsung dipakai untuk margin & alert, versi approved lama jadi superseded")}><input type="checkbox" checked={ppfgOk} onChange={(e) => setPpfgOk(e.target.checked)} />{" "}{t("PPFG sudah approved di sumber")}</label>}
+              {can("well_edit") && <label className="small" title={t("Terima file yang nama WELL / WID-nya milik sumur lain (mis. WID berisi nama rig). Berlaku untuk satu kali upload.")}><input type="checkbox" checked={otherOk} onChange={(e) => setOtherOk(e.target.checked)} />{" "}{t("File memang untuk sumur ini")}</label>}
               {can("upload") && <button onClick={scan} disabled={busy}>{t("Scan folder inbox")}</button>}
               {busy && <span className="muted small">{t("memproses…")}</span>}
             </div>
@@ -99,7 +102,7 @@ export default function DataUpload() {
               <table style={{ marginTop: 8 }}>
                 <thead><tr><th>{t("File")}</th><th>{t("Status")}</th><th>{t("Rec")}</th><th>{t("Basis")}</th><th>{t("Baris")}</th><th>{t("QC")}</th></tr></thead>
                 <tbody>{res.map((r, i) => (
-                  <tr key={i}><td className="small">{r.file}</td><td style={{ color: r.status === "ok" ? "#1E9E5A" : r.status === "error" ? "#D63A40" : "#5B6775" }}>{r.status}</td>
+                  <tr key={i}><td className="small">{r.file}</td><td style={{ color: r.status === "ok" ? "#1E9E5A" : r.status === "error" || r.status === "rejected" ? "#D63A40" : "#5B6775" }}>{r.status}</td>
                     <td className="mono">{r.record ? String(r.record).padStart(2, "0") : ""}</td><td>{r.basis}</td><td className="mono">{r.rows?.toLocaleString()}</td>
                     <td className="small">{r.message || (r.qc || []).filter((x: any) => x.level === "error" || x.level === "warn").map((x: any, j: number) => (
                       <div key={j}><b style={{ color: LVL[x.level] }}>{x.title}</b>: <span className="muted">{x.text}</span></div>))}

@@ -109,6 +109,8 @@ export const EN: Record<string, string> = {
   "Kembalikan semua nilai ke default?": "Reset all values to default?",
   "Diubah {p0} · {p1}": "Changed by {p0} · {p1}",
   "hanya Admin yang dapat mengubah": "only Admin can change",
+  "File memang untuk sumur ini": "File does belong to this well",
+  "Terima file yang nama WELL / WID-nya milik sumur lain (mis. WID berisi nama rig). Berlaku untuk satu kali upload.": "Accept a file whose WELL / WID belongs to another well (e.g. WID holds the rig name). Applies to one upload only.",
   "Akun lokal & peran": "Local accounts & roles",
   "Akun saya": "My account",
   "Alert pertama": "First alert",
