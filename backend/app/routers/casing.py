@@ -1,0 +1,233 @@
+"""Casing Alert Map (persiapan RIH casing): OH log, analisa zona bahaya, dan peta tersimpan. Lihat core/casing_map.py."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pandas as pd
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from ..core import casing_map as cm
+from ..core import wellbore as wbg
+from ..core.analysis import compute, f
+from ..core.data import active_ppfg, load_mw, load_survey
+from ..db import get_db
+from ..models import CasingMap, OhLog, User, Well
+from ..security import audit, current_user, require
+
+router = APIRouter(prefix="/api/wells", tags=["casing-map"])
+
+
+def _well(db: Session, wid: int) -> Well:
+    w = db.get(Well, wid)
+    if not w:
+        raise HTTPException(404, "Sumur tidak ditemukan")
+    return w
+
+
+def _hole_reached(db: Session, wid: int) -> float | None:
+    return db.scalar(text("SELECT max(hole_depth) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth < 40000"), {"w": wid})
+
+
+def defaults(db: Session, w: Well) -> dict:
+    """Open hole terakhir: shoe casing terdalam di atas lubang terakhir → TD; bit = ukuran lubang itu."""
+    geom = w.geometry if w.geometry and w.geometry.get("holes") else wbg.from_sections(w.sections, None)
+    holes = sorted((geom or {}).get("holes") or [], key=lambda h: h["start_md"])
+    reached = _hole_reached(db, w.id)
+    last = holes[-1] if holes else None
+    # geometry WBG bisa tertinggal (mis. baru section pertama); tabel section bisa lebih baru
+    secs = sorted((x for x in (w.sections or []) if x.get("from_md") is not None and x.get("hole_size")), key=lambda x: x["from_md"])
+    if secs and (not last or secs[-1]["from_md"] > last["start_md"] + 1):
+        last = {"start_md": float(secs[-1]["from_md"]), "end_md": None, "diameter": float(secs[-1]["hole_size"])}
+    td = max(x for x in [reached or 0, (last or {}).get("end_md") or 0]) or None
+    bit = last["diameter"] if last else None
+    shoes = [c["shoe_md"] for c in (geom or {}).get("casings") or [] if c.get("shoe_md") is not None]
+    if last:
+        shoes = [s for s in shoes if s <= last["start_md"] + wbg.SHOE_TOL_FT]
+    shoes += [x["shoe_md"] for x in w.sections or [] if x.get("shoe_md") is not None]
+    if last:
+        shoes = [s for s in shoes if s <= last["start_md"] + wbg.SHOE_TOL_FT]
+    shoe = max(shoes) if shoes else (last["start_md"] if last else w.shoe_md)
+    if not shoe and last and last["start_md"] > 0:   # tanpa data shoe: anggap casing di-set di awal lubang terakhir
+        shoe = last["start_md"]
+    mw = None
+    m = load_mw(db, w.id)
+    if not m.empty:
+        mw = float(m.loc[m["md"] <= (td or 1e9), "mw"].iloc[-1]) if (m["md"] <= (td or 1e9)).any() else float(m["mw"].iloc[-1])
+    ch = m.attrs.get("changes")
+    if ch is not None and len(ch):
+        mw = float(ch["mw"].iloc[-1])
+    return {"shoe": f(shoe, 0), "td": f(td, 0), "bit": bit, "casing": cm.default_casing(bit), "mw": f(mw, 2),
+            "hole_reached": f(reached, 0), "rig": None}
+
+
+def _rop(db: Session, wid: int, a: float, b: float, step: float = 5.0) -> pd.DataFrame:
+    for rec in (1, 2):
+        q = text("SELECT floor(md / :s) * :s + :s / 2 AS md, percentile_cont(0.5) WITHIN GROUP (ORDER BY rop) AS rop "
+                 "FROM depth_data WHERE well_id=:w AND record=:r AND md > :a AND md <= :b AND rop > 0 AND rop < 2000 GROUP BY 1 ORDER BY 1")
+        df = pd.read_sql(q, db.connection(), params={"w": wid, "r": rec, "a": a, "b": b, "s": step})
+        if len(df) > 10:
+            return df
+    return pd.DataFrame(columns=["md", "rop"])
+
+
+def _detections(db: Session, w: Well, shoe: float, td: float) -> tuple[list[dict], list[dict]]:
+    """Indikasi selama section dibor (shoe → TD) dan overpull/tag setelah TD tercapai (wiper trip / POOH)."""
+    t0 = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth > :s"), {"w": w.id, "s": shoe + 5})
+    t1 = db.scalar(text("SELECT max(ts) FROM ts_data WHERE well_id=:w AND record=1"), {"w": w.id})
+    if not t0 or not t1:
+        return [], []
+    t_td = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth >= :d"), {"w": w.id, "d": td - 5})
+    try:
+        r = compute(db, w, t0=t0 - timedelta(minutes=1), t1=t1, points=500)
+    except Exception:  # noqa: BLE001
+        return [], []
+    dets = [] if r.get("empty") else r["detections"]
+    wiper = [d for d in dets if t_td and pd.Timestamp(d["start"]) >= pd.Timestamp(t_td) and d["detector"] in ("overpull", "tag")]
+    drilling = [d for d in dets if not (t_td and pd.Timestamp(d["start"]) >= pd.Timestamp(t_td))]
+    return drilling, wiper
+
+
+@router.get("/{wid}/casing-map/init")
+def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    w = _well(db, wid)
+    logs = db.scalars(select(OhLog).where(OhLog.well_id == wid).order_by(OhLog.created_at.desc())).all()
+    maps = db.scalars(select(CasingMap).where(CasingMap.well_id == wid).order_by(CasingMap.updated_at.desc())).all()
+    ver, _p = active_ppfg(db, wid)
+    rig = None
+    if w.rig_id:
+        from ..models import Rig   # noqa: PLC0415
+        r = db.get(Rig, w.rig_id)
+        rig = r.name if r else None
+    return {"well": w.name, "rig": rig, "defaults": {**defaults(db, w), "rig": rig}, "cutoffs": cm.DEFAULTS,
+            "ppfg": {"id": ver.id, "version": ver.version} if ver else None, "has_survey": not load_survey(db, wid).empty,
+            "logs": [_log_out(x) for x in logs], "maps": [_map_out(x) for x in maps]}
+
+
+def _log_out(x: OhLog) -> dict:
+    d = x.data or {}
+    return {"id": x.id, "filename": x.filename, "gr_curve": d.get("gr_curve"), "cal_curve": d.get("cal_curve"),
+            "md_min": d.get("md_min"), "md_max": d.get("md_max"), "uploaded_by": x.uploaded_by,
+            "created_at": x.created_at.isoformat() if x.created_at else None}
+
+
+def _map_out(x: CasingMap) -> dict:
+    return {"id": x.id, "title": x.title, "inputs": x.inputs, "zones": x.zones, "notes": x.notes, "created_by": x.created_by,
+            "updated_at": x.updated_at.isoformat() if x.updated_at else None}
+
+
+@router.post("/{wid}/oh-logs")
+async def upload_log(wid: int, file: UploadFile = File(...), note: str = Form(""), db: Session = Depends(get_db),
+                     u: User = Depends(require("upload"))):
+    w = _well(db, wid)
+    content = await file.read()
+    try:
+        data = cm.parse_oh_log(content, file.filename or "log.las")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Log tidak terbaca: {e}")
+    x = OhLog(well_id=wid, filename=file.filename or "log.las", data=data, note=note, uploaded_by=u.username)
+    db.add(x)
+    audit(db, u.username, "oh_log_upload", f"{w.name}: {x.filename} GR={data['gr_curve']} CAL={data['cal_curve']} "
+          f"{data['md_min']:.0f}–{data['md_max']:.0f} ft")
+    db.commit()
+    return _log_out(x)
+
+
+@router.delete("/{wid}/oh-logs/{lid}")
+def delete_log(wid: int, lid: int, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    x = db.get(OhLog, lid)
+    if not x or x.well_id != wid:
+        raise HTTPException(404, "Log tidak ditemukan")
+    db.delete(x)
+    audit(db, u.username, "oh_log_delete", x.filename)
+    db.commit()
+    return {"ok": True}
+
+
+class AnalyzeIn(BaseModel):
+    shoe: float
+    td: float
+    bit: float
+    mw: float | None = None
+    log_id: int | None = None
+    vs_az: float | None = None
+    events: bool = True
+    opt: dict | None = None
+
+
+@router.post("/{wid}/casing-map/analyze")
+def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    w = _well(db, wid)
+    if not 0 <= body.shoe < body.td:
+        raise HTTPException(400, "Shoe harus lebih dangkal dari TD")
+    if not 3 <= body.bit <= 36:
+        raise HTTPException(400, "Ukuran bit / lubang tidak wajar (3–36 in)")
+    log = None
+    if body.log_id:
+        x = db.get(OhLog, body.log_id)
+        if not x or x.well_id != wid:
+            raise HTTPException(404, "Log tidak ditemukan")
+        log = x.data
+    _v, ppfg = active_ppfg(db, wid)
+    drilling, wiper = _detections(db, w, body.shoe, body.td) if body.events else ([], [])
+    return cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
+                      rop=_rop(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
+                      vs_az=body.vs_az)
+
+
+class MapIn(BaseModel):
+    title: str = ""
+    inputs: dict
+    zones: list[dict]
+    notes: dict = {}
+
+
+def _clean_zones(z: list[dict]) -> list[dict]:
+    out = []
+    for i, x in enumerate(z[: cm.MAX_ZONES + 2]):
+        try:
+            a, b = float(x["a"]), float(x["b"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, f"Zona {i + 1}: isi From dan To (ft)")
+        if b <= a:
+            raise HTTPException(400, f"Zona {i + 1}: To harus lebih dalam dari From")
+        out.append({"type": str(x.get("type") or "custom"), "a": round(a), "b": round(b), "title": str(x.get("title") or "")[:80],
+                    "color": str(x.get("color") or "1AA39A")[:6], "desc": str(x.get("desc") or "")[:400],
+                    "rec": str(x.get("rec") or "")[:600]})
+    return out
+
+
+@router.post("/{wid}/casing-maps")
+def save_map(wid: int, body: MapIn, db: Session = Depends(get_db), u: User = Depends(require("report"))):
+    w = _well(db, wid)
+    x = CasingMap(well_id=wid, title=body.title[:200], inputs=body.inputs, zones=_clean_zones(body.zones),
+                  notes={k: str(v)[:1500] for k, v in body.notes.items()}, created_by=u.username)
+    db.add(x)
+    audit(db, u.username, "casing_map_save", f"{w.name}: {x.title}")
+    db.commit()
+    return _map_out(x)
+
+
+@router.put("/{wid}/casing-maps/{mid}")
+def update_map(wid: int, mid: int, body: MapIn, db: Session = Depends(get_db), u: User = Depends(require("report"))):
+    x = db.get(CasingMap, mid)
+    if not x or x.well_id != wid:
+        raise HTTPException(404, "Peta tidak ditemukan")
+    x.title, x.inputs, x.zones = body.title[:200], body.inputs, _clean_zones(body.zones)
+    x.notes = {k: str(v)[:1500] for k, v in body.notes.items()}
+    audit(db, u.username, "casing_map_update", x.title)
+    db.commit()
+    return _map_out(x)
+
+
+@router.delete("/{wid}/casing-maps/{mid}")
+def delete_map(wid: int, mid: int, db: Session = Depends(get_db), u: User = Depends(require("report_delete"))):
+    x = db.get(CasingMap, mid)
+    if not x or x.well_id != wid:
+        raise HTTPException(404, "Peta tidak ditemukan")
+    db.delete(x)
+    audit(db, u.username, "casing_map_delete", x.title)
+    db.commit()
+    return {"ok": True}

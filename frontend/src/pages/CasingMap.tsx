@@ -1,0 +1,370 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type * as echarts from "echarts";
+import { api } from "../lib/api";
+import { useApp } from "../lib/ctx";
+import { ft, n, wib } from "../lib/fmt";
+import { AX, EChart, Err, TIP, WellSelect } from "../components/ui";
+import { t } from "../lib/i18n";
+
+/** Casing Alert Map (persiapan RIH casing di lubang yang sudah dibor) — klien 9 Des, pengganti Studi Kasus Rathole.
+ *  Mengikuti tool HTML RTO PASOPATI (OH log & PP/FG): zona bahaya otomatis (maks 4) → diedit + rekomendasi → disimpan,
+ *  diunduh sebagai PowerPoint 1 slide / PNG untuk dikirim ke grup rig sebelum RIH casing. */
+
+type Zone = { type: string; a: number; b: number; title: string; color: string; desc: string; rec: string };
+type Notes = { tight_spot: string; mud: string; break_circ: string };
+const PALETTE = ["5B7A99", "8A6D3B", "7E57C2", "E53935", "1AA39A", "D9822B", "C62828"];
+const MAXZ = 4;
+const CUT_LABEL: Record<string, string> = {
+  sand_gr: "Sand: GR < (API)", shale_gr: "Shale: GR > (API)", ug_margin: "Undergauge: bit − (in)", wo_margin: "Washout: bit + (in)",
+  invalid_cal: "Caliper invalid ≤ (in)", slow_rop: "IROP lambat < (ft/jam)", dp_limit: "Depleted: ΔP > (psi)",
+  collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", break_circ_ft: "Break circulation tiap (ft)",
+};
+const hex = (c: string) => `#${c}`;
+
+export default function CasingMap() {
+  const { wellId, can } = useApp();
+  const [init, setInit] = useState<any>(null);
+  const [inp, setInp] = useState<any>(null);
+  const [opt, setOpt] = useState<Record<string, string>>({});
+  const [res, setRes] = useState<any>(null);
+  const [zones, setZones] = useState<Zone[]>([]);
+  const [notes, setNotes] = useState<Notes>({ tight_spot: "", mud: "", break_circ: "" });
+  const [mapId, setMapId] = useState<number | null>(null);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const schRef = useRef<echarts.ECharts | null>(null);
+  const trkRef = useRef<echarts.ECharts | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const loadInit = async () => {
+    if (!wellId) return;
+    setErr(null);
+    try {
+      const d = await api.get(`/wells/${wellId}/casing-map/init`);
+      setInit(d);
+      return d;
+    } catch (e: any) { setErr(e.message); }
+  };
+  useEffect(() => {
+    setInit(null); setRes(null); setZones([]); setMapId(null); setTitle(""); setMsg(null);
+    loadInit().then((d) => d && setInp({ ...d.defaults, log_id: d.logs[0]?.id ?? "", team: "", vs_az: "" }));
+  }, [wellId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const analyze = async (i = inp, keep?: { zones: Zone[]; notes: Notes }) => {
+    if (!wellId || !i) return;
+    setBusy(t("menganalisa…")); setErr(null); setMsg(null);
+    try {
+      const o = Object.fromEntries(Object.entries(opt).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)]));
+      const d = await api.post(`/wells/${wellId}/casing-map/analyze`, {
+        shoe: Number(i.shoe), td: Number(i.td), bit: Number(i.bit), mw: i.mw === "" || i.mw == null ? null : Number(i.mw),
+        log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o,
+      });
+      setRes(d);
+      setZones(keep ? keep.zones : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: "" })));
+      setNotes(keep ? keep.notes : { tight_spot: d.suggest.tight_spot, mud: d.suggest.mud, break_circ: d.suggest.break_circ });
+    } catch (e: any) { setErr(e.message); }
+    setBusy("");
+  };
+
+  const upload = async (fl: FileList | null) => {
+    if (!fl?.length || !wellId) return;
+    const fd = new FormData(); fd.append("file", fl[0]);
+    setBusy(t("membaca log…")); setErr(null);
+    try { const x = await api.form(`/wells/${wellId}/oh-logs`, fd); await loadInit(); setInp({ ...inp, log_id: x.id }); setMsg(t("Log {p0} terbaca: GR {p1}, caliper {p2}, {p3}–{p4} ft.", { p0: x.filename, p1: x.gr_curve ?? "—", p2: x.cal_curve ?? "—", p3: ft(x.md_min), p4: ft(x.md_max) })); }
+    catch (e: any) { setErr(e.message); }
+    setBusy(""); if (fileRef.current) fileRef.current.value = "";
+  };
+  const delLog = async () => {
+    if (!inp?.log_id || !confirm(t("Hapus log ini dari sumur?"))) return;
+    try { await api.del(`/wells/${wellId}/oh-logs/${inp.log_id}`); const d = await loadInit(); setInp({ ...inp, log_id: d?.logs[0]?.id ?? "" }); } catch (e: any) { setErr(e.message); }
+  };
+
+  const mapTitle = () => title || `${init?.well ?? ""} RIH ${inp?.casing || ""} casing`;
+  const save = async () => {
+    const body = { title: mapTitle(), inputs: { ...inp, opt }, zones, notes };
+    try {
+      const x = mapId ? await api.put(`/wells/${wellId}/casing-maps/${mapId}`, body) : await api.post(`/wells/${wellId}/casing-maps`, body);
+      setMapId(x.id); setTitle(x.title); await loadInit(); setMsg(t("Tersimpan {p0}.", { p0: wib(x.updated_at, true) }));
+    } catch (e: any) { setErr(e.message); }
+  };
+  const open = (id: string) => {
+    const m = init?.maps.find((x: any) => String(x.id) === id);
+    if (!m) { setMapId(null); setTitle(""); return; }
+    const { opt: o, ...i } = m.inputs || {};
+    setMapId(m.id); setTitle(m.title); setInp({ ...inp, ...i }); setOpt(o || {});
+    analyze({ ...inp, ...i }, { zones: m.zones, notes: { tight_spot: "", mud: "", break_circ: "", ...m.notes } });
+  };
+  const delMap = async () => {
+    if (!mapId || !confirm(t("Hapus peta tersimpan ini?"))) return;
+    try { await api.del(`/wells/${wellId}/casing-maps/${mapId}`); setMapId(null); setTitle(""); await loadInit(); } catch (e: any) { setErr(e.message); }
+  };
+
+  const setZ = (i: number, k: keyof Zone, v: any) => setZones(zones.map((z, j) => (j === i ? { ...z, [k]: v } : z)));
+  const addZ = (z?: any) => zones.length < MAXZ && setZones([...zones, z ? { ...z, rec: "" } : { type: "custom", a: res?.shoe ?? 0, b: res?.td ?? 0, title: t("Zona baru"), color: PALETTE[(zones.length + 4) % PALETTE.length], desc: "", rec: "" }].sort((p, q) => p.a - q.a));
+
+  const heading = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} ${t("Casing Alert Map")}`;
+  const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);
+  const trkOpt = useMemo(() => res && tracks(res, zones), [res, zones]);
+
+  const pptx = async () => {
+    if (!schRef.current || !trkRef.current) return;
+    setBusy(t("membuat PowerPoint…"));
+    try { await buildPptx({ heading, team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
+    catch (e: any) { setErr(e.message || String(e)); }
+    setBusy("");
+  };
+
+  const I = (k: string, label: string, w = 90, type = "number") => (
+    <label className="f">{label}<input type={type} step="any" value={inp?.[k] ?? ""} style={{ width: w }} onChange={(e) => setInp({ ...inp, [k]: e.target.value })} /></label>);
+
+  return (
+    <>
+      <div className="top"><h1>{t("Persiapan Running Casing")}</h1><WellSelect /><span className="sp" />
+        {init?.maps?.length > 0 && <label className="row small muted">{t("Peta tersimpan")}<select value={mapId ?? ""} onChange={(e) => open(e.target.value)}><option value="">{t("(baru)")}</option>{init.maps.map((m: any) => <option key={m.id} value={m.id}>{m.title} · {wib(m.updated_at, true)}</option>)}</select></label>}
+      </div>
+      <Err e={err} />
+      {inp && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            {I("casing", t("Casing yang akan di-RIH"), 80, "text")}
+            {I("shoe", t("Shoe casing terakhir (ft MD)"))}
+            {I("td", t("TD (ft MD)"))}
+            {I("bit", t("Bit / lubang (in)"), 70)}
+            {I("mw", t("MW (ppg)"), 70)}
+            <label className="f">{t("OH log (GR + caliper)")}
+              <select value={inp.log_id ?? ""} onChange={(e) => setInp({ ...inp, log_id: e.target.value })}>
+                <option value="">{t("(tanpa log)")}</option>
+                {init?.logs.map((l: any) => <option key={l.id} value={l.id}>{l.filename} · {ft(l.md_min)}–{ft(l.md_max)} ft</option>)}
+              </select></label>
+            {can("upload") && <><input ref={fileRef} type="file" accept=".las,.LAS" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} /><button onClick={() => fileRef.current?.click()}>{t("Upload LAS")}</button></>}
+            {inp.log_id && can("well_edit") && <button onClick={delLog} title={t("Hapus log terpilih")}>×</button>}
+            {I("team", t("Label tim (opsional)"), 120, "text")}
+            <span className="sp" />
+            <button className="pri" onClick={() => analyze()} disabled={!!busy || !inp.shoe || !inp.td || !inp.bit}>{busy || t("Analisa")}</button>
+          </div>
+          <div className="small muted" style={{ marginTop: 6 }}>
+            {t("Otomatis dari geometry/section dan data sumur: open hole = shoe terakhir → TD.")}{" "}
+            {init?.ppfg ? t("PPFG v{p0} approved dipakai untuk depleted / collapse / loss.", { p0: init.ppfg.version }) : t("Belum ada PPFG approved: zona depleted / collapse / loss tidak dihitung.")}{" "}
+            {!init?.has_survey && t("Belum ada survey: skema sumur kosong.")}{" "}
+            {t("IROP dari data Rec 01/02 berbasis depth (pengganti steering sheet). Indikasi pack-off / torque / overpull / tag dari sistem ini.")}
+          </div>
+          <details style={{ marginTop: 6 }}><summary className="small" style={{ cursor: "pointer" }}>{t("Ambang deteksi")}</summary>
+            <div className="row" style={{ marginTop: 6 }}>
+              {Object.entries(init?.cutoffs || {}).filter(([k]) => CUT_LABEL[k]).map(([k, v]: any) => (
+                <label key={k} className="f">{t(CUT_LABEL[k])}<input type="number" step="any" style={{ width: 80 }} placeholder={String(v)} value={opt[k] ?? ""} onChange={(e) => setOpt({ ...opt, [k]: e.target.value })} /></label>))}
+              {I("vs_az", t("VS azimuth (°, kosong = otomatis)"), 80)}
+            </div></details>
+          {msg && <div className="small" style={{ marginTop: 6 }}>{msg}</div>}
+        </div>
+      )}
+
+      {res && (
+        <>
+          <div className="card" style={{ marginBottom: 12 }}>
+            <h2 style={{ margin: "0 0 8px", color: "#1F3B5B" }}>{heading}</h2>
+            <div className="grid" style={{ gridTemplateColumns: "minmax(260px, 30%) 1fr", alignItems: "start" }}>
+              <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={430} onReady={(c) => { schRef.current = c; }} /></div>
+              <div><EChart option={trkOpt} height={430} onReady={(c) => { trkRef.current = c; }} /></div>
+            </div>
+            <div className="small muted">{[res.stats.pp_min != null && t("PP min {p0} ppg", { p0: n(res.stats.pp_min, 1) }), res.stats.dp_max != null && t("ΔP maks {p0} psi", { p0: ft(res.stats.dp_max) }),
+              res.stats.fg_min != null && t("FG min {p0} ppg", { p0: n(res.stats.fg_min, 1) }), res.stats.sfg_max != null && t("SFG maks {p0} ppg", { p0: n(res.stats.sfg_max, 1) }),
+              t("{p0} indikasi kondisi lubang saat bor", { p0: res.tracks.events?.length ?? 0 })].filter(Boolean).join(" · ")}</div>
+          </div>
+
+          <div className="card" style={{ marginBottom: 12 }}>
+            <div className="row"><h3 style={{ margin: 0 }}>{t("Zona bahaya")}</h3><span className="muted small">{t("Terdeteksi otomatis, maksimal {p0}. Ubah judul, kedalaman, deskripsi, dan isi rekomendasi.", { p0: MAXZ })}</span><span className="sp" />
+              {zones.length < MAXZ && <button onClick={() => addZ()}>{t("+ Zona")}</button>}</div>
+            <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.max(zones.length, 1)}, minmax(220px, 1fr))`, marginTop: 8 }}>
+              {zones.map((z, i) => (
+                <div key={i} style={{ border: `2px solid ${hex(z.color)}`, borderRadius: 8, padding: 8 }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span style={{ background: hex(z.color), color: "#fff", borderRadius: 12, padding: "0 8px", fontWeight: 700 }}>{i + 1}</span>
+                    <input value={z.title} onChange={(e) => setZ(i, "title", e.target.value)} style={{ flex: 1, fontWeight: 600 }} />
+                    <select value={z.color} onChange={(e) => setZ(i, "color", e.target.value)} style={{ width: 44, background: hex(z.color), color: "#fff" }}>{PALETTE.map((c) => <option key={c} value={c} style={{ background: hex(c) }}>■</option>)}</select>
+                    <button onClick={() => setZones(zones.filter((_, j) => j !== i))} title={t("Hapus zona")}>×</button>
+                  </div>
+                  <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                    <input type="number" value={z.a} onChange={(e) => setZ(i, "a", Number(e.target.value))} style={{ width: 80 }} /><span>–</span>
+                    <input type="number" value={z.b} onChange={(e) => setZ(i, "b", Number(e.target.value))} style={{ width: 80 }} /><span className="small muted">ft MD</span>
+                  </div>
+                  <textarea value={z.desc} onChange={(e) => setZ(i, "desc", e.target.value)} rows={3} style={{ width: "100%", marginTop: 6 }} />
+                  <div className="small" style={{ fontWeight: 600, marginTop: 4 }}>{t("Rekomendasi:")}</div>
+                  <textarea value={z.rec} placeholder={t("Ketik rekomendasi…")} onChange={(e) => setZ(i, "rec", e.target.value)} rows={3} style={{ width: "100%", borderStyle: "dashed" }} />
+                </div>))}
+            </div>
+            {res.other_zones?.length > 0 && zones.length < MAXZ && (
+              <div className="small" style={{ marginTop: 8 }}>{t("Kandidat lain:")}{" "}
+                {res.other_zones.map((z: any, i: number) => <button key={i} className="chip" onClick={() => addZ(z)} title={z.desc}>+ {z.title} {ft(z.a)}–{ft(z.b)}</button>)}</div>)}
+          </div>
+
+          <div className="card" style={{ marginBottom: 12 }}>
+            <h3 style={{ margin: "0 0 6px" }}>{t("Wiper trip, conditioning & break circulation")}</h3>
+            <div className="grid" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
+              <label className="f">{t("Tight spot / overpull")}<textarea rows={4} value={notes.tight_spot} onChange={(e) => setNotes({ ...notes, tight_spot: e.target.value })} /></label>
+              <label className="f">{t("Mud conditioning")}<textarea rows={4} value={notes.mud} placeholder={t("mis. sirkulasi 2× BU, spot HiVis + lubricant")} onChange={(e) => setNotes({ ...notes, mud: e.target.value })} /></label>
+              <label className="f">{t("Rekomendasi kedalaman break circulation")}<textarea rows={4} value={notes.break_circ} onChange={(e) => setNotes({ ...notes, break_circ: e.target.value })} /></label>
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <label className="f">{t("Nama peta")}<input value={title} placeholder={mapTitle()} onChange={(e) => setTitle(e.target.value)} style={{ width: 280 }} /></label>
+              {can("report") && <button className="pri" onClick={save}>{mapId ? t("Simpan perubahan") : t("Simpan peta")}</button>}
+              {mapId && can("report_delete") && <button className="danger" onClick={delMap}>{t("Hapus peta")}</button>}
+              <span className="sp" />
+              <button className="pri" onClick={pptx} disabled={!!busy}>{t("⬇ Download PowerPoint")}</button>
+            </div>
+            <div className="small muted" style={{ marginTop: 6 }}>{t("PowerPoint 1 slide (format Casing Alert Map): teks zona, rekomendasi, dan catatan bisa diedit di PowerPoint, lalu simpan sebagai PDF untuk grup rig.")}</div>
+          </div>
+          <p className="note">{t("Zona adalah usulan dari data (PPFG, OH log, ROP, indikasi sistem) untuk ditinjau RTO, bukan keputusan operasi.")}{" "}<a href="/rathole">{t("Studi kasus rathole (lama)")}</a></p>
+        </>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ grafik */
+
+function schematic(r: any, casing: string) {
+  const s = r.schematic;
+  if (!s?.md?.length) return { title: { text: t("Belum ada survey"), left: "center", top: "middle", textStyle: { color: "#8A94A3", fontSize: 13 } } };
+  const pts = s.md.map((m: number, i: number) => [s.vs[i], s.tvd[i], m]);
+  const cased = pts.filter((p: any) => p[2] <= r.shoe), oh = pts.filter((p: any) => p[2] >= r.shoe);
+  const co = s.callouts || {};
+  const mark = (c: any, label: string, color: string) => c && ({ value: [c.vs, c.tvd], label: { show: true, formatter: label, position: "right", color, fontSize: 10, fontWeight: 600, lineHeight: 13 }, itemStyle: { color } });
+  const marks = [
+    mark(co.kop, `KOP ${ft(co.kop?.md)}' MD`, "#1AA39A"),
+    co.max_inc && co.max_inc.md !== co.td?.md && mark(co.max_inc, `${t("inc maks")} ${n(co.max_inc.inc, 1)}° @ ${ft(co.max_inc.md)}'`, "#5B6775"),
+    mark(co.shoe, `${t("shoe")} ${ft(co.shoe?.md)}' MD\nTVD ${ft(co.shoe?.tvd)}'`, "#2E75B6"),
+    mark(co.td, `TD ${ft(co.td?.md)}' MD\nTVD ${ft(co.td?.tvd)}' · inc ${n(co.td?.inc, 1)}°`, "#1F3B5B"),
+  ].filter(Boolean);
+  return {
+    animation: false, grid: { left: 52, right: 110, top: 10, bottom: 36 },
+    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => p.value?.[2] != null ? `MD ${ft(p.value[2])} ft<br/>TVD ${ft(p.value[1])} ft · VS ${ft(p.value[0])} ft` : "" },
+    xAxis: { type: "value", ...AX, name: t("Vertical section (ft)"), nameLocation: "middle", nameGap: 22, scale: true },
+    yAxis: { type: "value", ...AX, inverse: true, name: "TVD (ft)", min: 0 },
+    series: [
+      { type: "line", data: cased, showSymbol: false, lineStyle: { width: 5, color: "#5B7A99" }, name: t("Casing") },
+      { type: "line", data: oh, showSymbol: false, lineStyle: { width: 3, color: "#D9A441" }, name: t("Open hole {p0}", { p0: casing ? `→ ${casing}` : "" }) },
+      { type: "scatter", data: marks, symbolSize: 9, z: 5 },
+    ],
+  };
+}
+
+function tracks(r: any, zones: Zone[]) {
+  const T = r.tracks;
+  const lg = T.log && T.log.md?.length ? T.log : null;
+  const hasPP = T.pp && T.pp.some((v: any) => v != null);
+  const hasRop = T.rop && T.rop.md?.length;
+  const rows: { key: string; name: string; h: number }[] = [];
+  if (lg && lg.gr.some((v: any) => v != null)) rows.push({ key: "gr", name: "GR (API)", h: 1 });
+  if (lg && lg.cal.some((v: any) => v != null)) rows.push({ key: "cal", name: t("Caliper (in)"), h: 1 });
+  if (hasPP) rows.push({ key: "pp", name: "ppg", h: 1.2 });
+  if (hasRop) rows.push({ key: "rop", name: "IROP (ft/jam)", h: 1 });
+  rows.push({ key: "ev", name: t("Indikasi"), h: 0.45 });
+  const top0 = 44, bottom = 40, H = 430 - top0 - bottom, gap = 10;
+  const unit = (H - gap * (rows.length - 1)) / rows.reduce((a, x) => a + x.h, 0);
+  let y = top0;
+  const grids = rows.map((x) => { const g = { left: 56, right: 14, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
+  const x0 = r.shoe, x1 = r.td;
+  const zoneArea = (gi: number) => ({
+    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: 0.13 },
+      label: gi === 0 ? { show: true, position: "top", formatter: `${i + 1} ${z.title}`, color: hex(z.color), fontWeight: 600, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
+  });
+  const series: any[] = [];
+  const line = (gi: number, name: string, data: any[], color: string, o: any = {}) => series.push({ name, type: "line", xAxisIndex: gi, yAxisIndex: gi, data, showSymbol: false, connectNulls: false, lineStyle: { width: 1.2, color }, itemStyle: { color }, ...o });
+  const zip = (md: number[], v: any[]) => md.map((m, i) => [m, v[i]]);
+  rows.forEach((row, gi) => {
+    const first = series.length;
+    if (row.key === "gr") {
+      line(gi, "GR", zip(lg.md, lg.gr), "#3A4552");
+      line(gi, t("Sand GR<{p0}", { p0: r.opt.sand_gr }), zip(lg.md, lg.gr.map((v: any) => (v != null && v < r.opt.sand_gr ? v : null))), "#E3A21A", { lineStyle: { width: 0 }, areaStyle: { color: "#E3A21A", opacity: 0.55 } });
+    }
+    if (row.key === "cal") {
+      line(gi, t("Caliper"), zip(lg.md, lg.cal), "#3A4552", { markLine: { symbol: "none", silent: true, data: [
+        { yAxis: r.bit, lineStyle: { color: "#1B2430", type: "solid" }, label: { formatter: `bit ${r.bit}`, fontSize: 10 } },
+        { yAxis: lg.ug_cut, lineStyle: { color: "#7E57C2", type: "dashed" }, label: { formatter: `<${n(lg.ug_cut, 1)}`, fontSize: 10, color: "#7E57C2" } },
+        { yAxis: lg.wo_cut, lineStyle: { color: "#5B7A99", type: "dashed" }, label: { formatter: `>${n(lg.wo_cut, 1)}`, fontSize: 10, color: "#5B7A99" } }] },
+        markArea: { silent: true, itemStyle: { color: "#D5DCE4", opacity: 0.6 }, data: (lg.invalid || []).map(([a, b]: number[]) => [{ xAxis: a, name: t("caliper invalid") }, { xAxis: b }]) } });
+    }
+    if (row.key === "pp") {
+      line(gi, "PP", zip(T.md, T.pp), "#7C4DD8");
+      line(gi, "FG", zip(T.md, T.fg), "#D63A40");
+      if (T.sfg?.some((v: any) => v != null)) line(gi, "SFG", zip(T.md, T.sfg), "#8A6D3B", { lineStyle: { width: 1.2, type: "dashed", color: "#8A6D3B" } });
+      if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
+    }
+    if (row.key === "rop") {
+      line(gi, "IROP", zip(T.rop.md, T.rop.rop), "#5B7A99", { step: "middle", areaStyle: { color: "#5B7A99", opacity: 0.25 },
+        markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.slow_rop, lineStyle: { color: "#E53935" }, label: { formatter: `<${r.opt.slow_rop}`, color: "#E53935", fontSize: 10 } }] } });
+    }
+    if (row.key === "ev") {
+      const col: Record<string, string> = { packoff: "#E07A10", torque: "#D63A7A", overpull: "#1E9E5A", tag: "#5B6775" };
+      ["packoff", "torque", "overpull", "tag"].forEach((k, j) => {
+        const ev = (T.events || []).filter((e: any) => e.detector === k);
+        if (ev.length) series.push({ name: ev[0].label, type: "scatter", xAxisIndex: gi, yAxisIndex: gi, symbolSize: (v: any) => (v[2] === "ADVISORY" ? 5 : 9), itemStyle: { color: col[k] },
+          data: ev.map((e: any) => [e.md, j, e.level, e.time]) });
+      });
+    }
+    if (series.length === first) line(gi, "", [], "#fff");
+    series[first].markArea = series[first].markArea ? series[first].markArea : zoneArea(gi);
+    if (row.key === "cal") series.push({ type: "line", xAxisIndex: gi, yAxisIndex: gi, data: [], markArea: zoneArea(gi) });
+  });
+  return {
+    animation: false, legend: { top: 0, textStyle: { fontSize: 10 }, itemWidth: 14 },
+    tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line" }, valueFormatter: (v: any) => (v == null ? "—" : typeof v === "number" ? n(v, 1) : v) },
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    grid: grids,
+    xAxis: rows.map((_, gi) => ({ type: "value", gridIndex: gi, min: x0, max: x1, ...AX, axisLabel: { ...AX.axisLabel, show: gi === rows.length - 1, formatter: (v: number) => ft(v) },
+      name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
+    yAxis: rows.map((row, gi) => row.key === "ev"
+      ? { type: "value", gridIndex: gi, min: -0.5, max: 3.5, show: false }
+      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: row.key !== "rop", min: row.key === "rop" ? 0 : undefined, ...AX, splitNumber: 3 }),
+    series,
+  };
+}
+
+/* ------------------------------------------------------------------ PowerPoint 1 slide */
+
+async function buildPptx(a: { heading: string; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
+  const { default: PptxGenJS } = await import("pptxgenjs");
+  const pres = new PptxGenJS();
+  pres.layout = "LAYOUT_WIDE";
+  const s = pres.addSlide();
+  const NAVY = "1F3B5B", TXT = "333333", MUTED = "6B7480", BORDER = "B8C0CA", HINT = "9AA3AD";
+  const TB = { fontFace: "Calibri", margin: 0.04 } as const;
+  const img = (c: echarts.ECharts) => c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#FFFFFF" });
+  s.addText(a.heading, { ...TB, x: 0.4, y: 0.2, w: 11.2, h: 0.5, fontSize: 22, bold: true, color: NAVY });
+  if (a.team) s.addText(a.team, { ...TB, x: 11.6, y: 0.25, w: 1.4, h: 0.4, fontSize: 9, bold: true, color: TXT, align: "right" });
+  // skema
+  s.addShape(pres.ShapeType.rect, { x: 0.4, y: 0.8, w: 3.9, h: 4.35, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });
+  s.addText("Well Schematic", { ...TB, x: 0.5, y: 0.85, w: 2.5, h: 0.3, fontSize: 12, bold: true, color: TXT });
+  s.addImage({ data: img(a.sch), x: 0.45, y: 1.15, w: 3.8, h: 3.95, sizing: { type: "contain", w: 3.8, h: 3.95 } });
+  // track
+  s.addImage({ data: img(a.trk), x: 4.5, y: 0.75, w: 8.45, h: 4.1, sizing: { type: "contain", w: 8.45, h: 4.1 } });
+  // zona + rekomendasi
+  const N = Math.max(a.zones.length, 1), gap = 0.12, W = (8.45 - gap * (N - 1)) / N;
+  a.zones.forEach((z, i) => {
+    const x = 4.5 + i * (W + gap);
+    s.addText([
+      { text: `${i + 1}   ${z.title}`, options: { bold: true, color: z.color, fontSize: 11, breakLine: true } },
+      { text: `${z.a.toLocaleString("en-US")}–${z.b.toLocaleString("en-US")}' MD`, options: { bold: true, color: TXT, fontSize: 9, breakLine: true } },
+      { text: z.desc || "", options: { color: TXT, fontSize: 9 } },
+    ], { ...TB, x, y: 4.95, w: W, h: 1.0, valign: "top", line: { color: z.color, width: 1.25 }, fill: { color: "FFFFFF" }, rectRadius: 0.05 });
+    s.addText([
+      { text: "Recommendation:", options: { bold: true, color: z.color, fontSize: 9, breakLine: true } },
+      { text: z.rec || "Type here...", options: { color: z.rec ? TXT : HINT, fontSize: 9, italic: !z.rec } },
+    ], { ...TB, x, y: 6.05, w: W, h: 1.2, valign: "top", line: { color: z.color, width: 1, dashType: "dash" } });
+  });
+  // catatan kiri bawah
+  const nb = (v: string) => (v && v.trim() ? v.trim() : "Type here...");
+  s.addText([
+    { text: "Wiper trip & conditioning before casing", options: { bold: true, fontSize: 11, color: NAVY, breakLine: true } },
+    { text: "Tight spot / overpull: ", options: { bold: true, fontSize: 8.5, color: TXT } }, { text: nb(a.notes.tight_spot), options: { fontSize: 8.5, color: TXT, breakLine: true } },
+    { text: "Mud conditioning: ", options: { bold: true, fontSize: 8.5, color: TXT } }, { text: nb(a.notes.mud), options: { fontSize: 8.5, color: TXT, italic: true } },
+  ], { ...TB, x: 0.4, y: 5.25, w: 3.9, h: 0.95, valign: "top", line: { color: BORDER, width: 0.75 } });
+  s.addText([
+    { text: "Recommended break circulation depth", options: { bold: true, fontSize: 11, color: NAVY, breakLine: true } },
+    ...nb(a.notes.break_circ).split("\n").filter(Boolean).map((l) => ({ text: l, options: { bullet: true, fontSize: 8.5, color: TXT, italic: true, breakLine: true } })),
+  ], { ...TB, x: 0.4, y: 6.3, w: 3.9, h: 0.95, valign: "top", line: { color: BORDER, width: 0.75 } });
+  s.addText(`Paningal · ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB`, { ...TB, x: 4.5, y: 7.28, w: 8.45, h: 0.18, fontSize: 7, color: MUTED, align: "right" });
+  await pres.writeFile({ fileName: `${a.file.replace(/[^\w.-]+/g, "_")}.pptx` });
+}

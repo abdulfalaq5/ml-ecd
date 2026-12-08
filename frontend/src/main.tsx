@@ -16,6 +16,7 @@ import AnalisisAnomali from "./pages/AnalisisAnomali";
 import Laporan from "./pages/Laporan";
 import Pengaturan from "./pages/Pengaturan";
 import StudiRathole from "./pages/StudiRathole";
+import CasingMap from "./pages/CasingMap";
 import Panduan from "./pages/Panduan";
 import Ramalan from "./pages/Ramalan";
 import PwdBlackout from "./pages/PwdBlackout";
@@ -37,6 +38,7 @@ function Guard() {
         <Route path="/anomali" element={<AnalisisAnomali />} />
         <Route path="/laporan" element={<Laporan />} />
         <Route path="/rathole" element={<StudiRathole />} />
+        <Route path="/casing" element={<CasingMap />} />
         <Route path="/ramalan" element={<Ramalan />} />
         <Route path="/blackout" element={<PwdBlackout />} />
         <Route path="/trip" element={<TripPerformance />} />

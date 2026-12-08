@@ -15,7 +15,7 @@ const GROUPS = [
   [["8", t("Riwayat Event"), "/event"]],
 ];
 const CORE = GROUPS.flat();
-const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["K", t("Studi Kasus Rathole"), "/rathole"], ["B", t("Simulasi PWD Blackout"), "/blackout"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
+const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["C", t("Persiapan Running Casing"), "/casing"], ["B", t("Simulasi PWD Blackout"), "/blackout"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
 export const ADMIN_PAGES = ["/model", "/pengaturan", "/panduan"];
 
 /** Ganti password sendiri untuk akun User (halaman Pengaturan hanya untuk Admin). */

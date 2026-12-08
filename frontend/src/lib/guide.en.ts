@@ -234,6 +234,19 @@ export const MENUS: MenuGuide[] = [
     ],
   },
   {
+    key: "casing", title: "C · Casing Running Prep (Casing Alert Map)", path: "/casing",
+    purpose: "Open-hole hazard map before running casing (RTO Casing Alert Map format): well schematic, GR / caliper tracks (when an OH log is uploaded), PP / FG / SFG vs MW, IROP, and pack-off / torque / overpull / tag indications while the section was drilled. Up to 4 hazard zones are detected automatically: depleted sands (ΔP > 1,000 psi), undergauge, washout, shale collapse (SFG > MW), loss risk (FG − MW < 1.5 ppg), hard formation (IROP < 40 ft/hr), and hole problems while drilling.",
+    when: "After section TD, before running casing: review zones, add recommendations, download the PowerPoint, save as PDF and send to the rig group.",
+    controls: [
+      { name: "Inputs (casing, shoe, TD, bit, MW)", desc: "Filled from geometry / sections, hole depth data and the latest MW; editable. Open hole = last shoe → TD." },
+      { name: "OH log (Upload LAS)", desc: "Wireline log with GR and caliper (common curve names such as GR, GRC, CALI, HCAL are recognised; metre depth is converted to ft). Optional: without a log, zones come from PPFG, IROP and system indications only.", who: ROLES_NOTE.upload },
+      { name: "Detection thresholds", desc: "Sand GR cut-off, undergauge / washout vs bit, slow IROP, depleted ΔP, collapse / loss margins, break circulation spacing. Defaults match the RTO Casing Alert Map tool." },
+      { name: "Hazard zones", desc: "Edit title, depth range, colour, description; add recommendations. Other candidates can be added; zones can be removed or created manually." },
+      { name: "Wiper trip, conditioning & break circulation", desc: "Pre-filled suggestions: overpull / tag after TD from the data, MW, and break circulation depths every ±1,000 ft avoiding depleted / undergauge zones. Editable." },
+      { name: "Save map / Download PowerPoint", desc: "Maps are saved per well and can be reopened. 1-slide PowerPoint with editable text.", who: ROLES_NOTE.report },
+    ],
+  },
+  {
     key: "rathole", title: "K · Rathole Case Study", path: "/rathole",
     purpose: "For wells with a rathole zone (open hole below the shoe, e.g. casing set early). Phase 1 tests ECD ⓥ against measured ECD while PWD/APWD was still available; phase 2 monitors the rathole zone afterwards: pump hours in the rathole, SPP per 100 gpm, torque, hookload, ECD ⓥ and indications per zone; plus an event timeline and interpretation notes.",
     when: "Answering H1–H3 for wells with rathole problems (example: GW339).",

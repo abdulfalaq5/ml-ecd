@@ -238,6 +238,19 @@ export const MENUS: MenuGuide[] = [
     ],
   },
   {
+    key: "casing", title: "C · Persiapan Running Casing (Casing Alert Map)", path: "/casing",
+    purpose: "Peta bahaya open hole sebelum RIH casing (format Casing Alert Map RTO): skema sumur, track GR / caliper (bila OH log di-upload), PP / FG / SFG vs MW, IROP, dan indikasi pack-off / torque / overpull / tag saat section dibor. Maksimal 4 zona bahaya terdeteksi otomatis: depleted sands (ΔP > 1.000 psi), undergauge, washout, shale collapse (SFG > MW), loss risk (FG − MW < 1,5 ppg), hard formation (IROP < 40 ft/jam), dan masalah lubang saat bor.",
+    when: "Setelah TD section tercapai, sebelum running casing: tinjau zona, isi rekomendasi, unduh PowerPoint, simpan sebagai PDF, kirim ke grup rig.",
+    controls: [
+      { name: "Input (casing, shoe, TD, bit, MW)", desc: "Terisi otomatis dari geometry / section, data hole depth, dan MW terakhir; bisa diubah. Open hole = shoe terakhir → TD." },
+      { name: "OH log (Upload LAS)", desc: "Log wireline berisi GR dan caliper (nama kurva umum seperti GR, GRC, CALI, HCAL dikenali; depth meter dikonversi ke ft). Opsional: tanpa log, zona dari PPFG, IROP, dan indikasi sistem saja.", who: ROLES_NOTE.upload },
+      { name: "Ambang deteksi", desc: "Batas sand GR, undergauge / washout terhadap bit, IROP lambat, ΔP depleted, margin collapse / loss, jarak break circulation. Default sama dengan tool Casing Alert Map RTO." },
+      { name: "Zona bahaya", desc: "Ubah judul, rentang kedalaman, warna, deskripsi; isi rekomendasi. Kandidat lain bisa ditambahkan; zona bisa dihapus atau dibuat manual." },
+      { name: "Wiper trip, conditioning & break circulation", desc: "Terisi usulan: overpull / tag setelah TD dari data, MW, dan kedalaman break circulation tiap ±1.000 ft yang menghindari zona depleted / undergauge. Bisa diedit." },
+      { name: "Simpan peta / Download PowerPoint", desc: "Peta tersimpan per sumur (bisa dibuka lagi). PowerPoint 1 slide dengan teks yang tetap bisa diedit.", who: ROLES_NOTE.report },
+    ],
+  },
+  {
     key: "rathole", title: "K · Studi Kasus Rathole", path: "/rathole",
     purpose: "Untuk sumur yang punya zona rathole (open hole di bawah shoe, mis. casing di-set lebih awal). Fase 1 menguji ECD ⓥ terhadap ECD terukur selagi PWD/APWD masih ada; fase 2 memantau zona rathole sesudahnya: jam pompa di rathole, SPP per 100 gpm, torque, hookload, ECD ⓥ, dan indikasi per zona; ditambah timeline event dan catatan interpretasi.",
     when: "Menjawab H1–H3 untuk sumur dengan masalah rathole (contoh: GW339).",

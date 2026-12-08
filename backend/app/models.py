@@ -249,3 +249,28 @@ class Report(Base):
     narrative: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OhLog(Base):
+    """Log open hole wireline (GR + caliper) untuk Casing Alert Map; disimpan per 0,5 ft dalam JSON."""
+    __tablename__ = "oh_logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(512))
+    data: Mapped[dict] = mapped_column(JSON)          # {md, gr, cal, gr_curve, cal_curve, md_min, md_max}
+    note: Mapped[str] = mapped_column(Text, default="")
+    uploaded_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CasingMap(Base):
+    """Casing Alert Map tersimpan: input analisa, zona (judul/rentang/deskripsi/rekomendasi), dan teks wiper trip."""
+    __tablename__ = "casing_maps"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)   # shoe, td, bit, mw, casing, log_id, opt
+    zones: Mapped[list] = mapped_column(JSON, default=list)
+    notes: Mapped[dict] = mapped_column(JSON, default=dict)    # tight_spot, mud, break_circ
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
