@@ -14,7 +14,7 @@ export default function Overview() {
       <div className="top"><h1>{t("Overview")}</h1><span className="muted small">{t("Semua sumur aktif · refresh 60 dtk")}</span><span className="sp" />{loading && <span className="muted small">{t("memuat…")}</span>}</div>
       <Err e={err} />
       {data && data.length === 0 && <div className="card empty">{t("Belum ada sumur. Upload data di halaman")}{" "}<a href="/data">{t("Data & Upload")}</a>{" "}{t("atau taruh file di folder inbox.")}</div>}
-      {groupByRig(data || []).map(([rig, ws]) => (
+      {groupByRig((data || []).filter((w) => !w.inactive)).map(([rig, ws]) => (
         <section key={rig ?? "-"} style={{ marginBottom: 18 }}>
           <h3 style={{ margin: "4px 0 8px" }}>{rig ?? t("Tanpa rig")} <span className="muted small">{t("{p0} sumur", { p0: ws.length })}</span></h3>
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
@@ -22,6 +22,19 @@ export default function Overview() {
           </div>
         </section>
       ))}
+      {(data || []).some((w) => w.inactive) && (
+        <details className="card" style={{ marginBottom: 12 }}>
+          <summary style={{ cursor: "pointer" }}><b>{t("Tidak aktif")}</b>{" "}<span className="muted small">{t("{p0} sumur tanpa data baru > 3 hari (tidak dihitung, klik untuk membuka)", { p0: data!.filter((w) => w.inactive).length })}</span></summary>
+          <table style={{ marginTop: 8 }}>
+            <thead><tr><th>{t("Rig")}</th><th>{t("Sumur")}</th><th>{t("Peran")}</th><th>{t("Data terakhir:")}</th></tr></thead>
+            <tbody>{[...data!.filter((w) => w.inactive)].sort((a, b) => (a.rig ?? "~").localeCompare(b.rig ?? "~") || a.name.localeCompare(b.name)).map((w) => (
+              <tr key={w.id} style={{ cursor: "pointer" }} onClick={() => { setWellId(w.id); nav("/monitor"); }}>
+                <td className="muted">{w.rig ?? "—"}</td><td><b>{w.name}</b></td><td><span className="chip">{w.role}</span></td><td className="small muted">{ago(w.fresh_min)}</td>
+              </tr>))}</tbody>
+          </table>
+          <div className="small muted" style={{ marginTop: 6 }}>{t("Sumur yang sudah selesai bisa di-archive lewat Data & Upload → Edit sumur → Status archived, supaya tidak tampil di Overview.")}</div>
+        </details>
+      )}
       <p className="note" style={{ marginTop: 16 }}>{t("Normal berarti \"tidak ada anomali terdeteksi pada data yang tersedia\", bukan izin melanjutkan operasi. Sistem tidak memberi perintah perubahan flow / MW.")}</p>
     </>
   );

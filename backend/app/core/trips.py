@@ -225,6 +225,25 @@ def _pct(v, t):
     return round(100 * (v - t) / t, 1)
 
 
+def all_target(by_loc: dict, manual: dict) -> dict:
+    """Target filter "Semua" (klien 9 Des: target manual cased/open sebelumnya diabaikan di sini). Per metrik: rata-rata
+    target cased & open berbobot jumlah stand, target tiap lokasi = manual bila diisi, selain itu P75/P25 data lokasi itu.
+    Bila tidak ada target manual sama sekali untuk metrik itu → None (dibandingkan dengan P75/P25 data gabungan)."""
+    out = {}
+    for k, dk in (("jph", "jph_p75_data"), ("in_min", "in_p25_data"), ("move_min", "move_p25_data")):
+        if not any((manual.get(lc) or {}).get(k) is not None for lc in by_loc):
+            out[k] = None
+            continue
+        num = den = 0.0
+        for lc, r in by_loc.items():
+            v = (manual.get(lc) or {}).get(k)
+            v = r.get(dk) if v is None else v
+            if v is not None:
+                num, den = num + v * r["n"], den + r["n"]
+        out[k] = round(num / den, 2) if den else None
+    return out
+
+
 def kpi(s: pd.DataFrame, tgt: dict, gross_target: float | None, p: dict) -> dict:
     """KPI satu kelompok (arah × lokasi): median, target (manual atau P75/P25 data), selisih %, interpretasi."""
     cyc, ins, mov = s["jph"].dropna(), s["in_s"].dropna() / 60, s["out_s"].dropna() / 60
@@ -327,11 +346,14 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
                                  "stands_per_h_med": round(float(np.median([t["stands_per_h"] for t in trs])), 1),
                                  "ft_per_h_med": round(float(np.median([t["ft_per_h"] for t in trs])))}
             res["kpi"][d] = {}
-            for loc in ("all", "cased", "open"):
+            for loc in ("cased", "open", "all"):
                 ss = s if loc == "all" else s[s["loc"] == loc]
                 if len(ss) == 0:
                     continue
-                res["kpi"][d][loc] = kpi(ss, {} if loc == "all" else tg[unit][loc], tg.get("gross_ft_h"), p)
+                tgt = all_target(res["kpi"][d], tg[unit]) if loc == "all" else tg[unit][loc]
+                res["kpi"][d][loc] = kpi(ss, tgt, tg.get("gross_ft_h"), p)
+                if loc == "all":   # target per lokasi untuk garis grafik "Semua" (cased di atas shoe, open di bawah)
+                    res["kpi"][d][loc]["target_by_loc"] = {lc: res["kpi"][d][lc]["target"] for lc in ("cased", "open") if lc in res["kpi"][d]}
     res["trips"] = tr
     res["by_depth"] = by_depth(sti, p, shoe_md)
     show = sti.tail(max_stands)

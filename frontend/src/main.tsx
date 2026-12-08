@@ -40,8 +40,8 @@ function Guard() {
         <Route path="/ramalan" element={<Ramalan />} />
         <Route path="/blackout" element={<PwdBlackout />} />
         <Route path="/trip" element={<TripPerformance />} />
-        <Route path="/panduan" element={<Panduan />} />
-        <Route path="/pengaturan" element={<Pengaturan />} />
+        {can("users") && <Route path="/panduan" element={<Panduan />} />}
+        {can("users") && <Route path="/pengaturan" element={<Pengaturan />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>

@@ -211,3 +211,27 @@ def test_wid_with_space_keeps_rows_and_columns():
         assert pd.to_numeric(pt.raw["DMEA"]).tolist() == [542.0, 3176.0]
         assert pd.to_numeric(pt.raw["SPP"]).tolist() == [900.0, 1100.0]
         assert pd.to_numeric(pt.raw["ECD"]).tolist() == [9.1, 9.9]
+
+
+def test_survey_depth_labelled_m_but_ft_horizontal():
+    """Navita MINA-2223 Rec 07 (8 Des): DEPTH '.m' padahal ft; sumur horizontal (TVD ≠ MD) → pembanding DSVM (ft).
+    DEPTH 4.330 tidak boleh jadi 14.206 ft."""
+    from app.ingest.parser import canonicalize, parse_bytes
+    head = """~VERSION INFORMATION
+ VERS.   2.0 :CWLS
+ WRAP.   NO  :One line
+~WELL INFORMATION
+ NULL .   -999.25 :NULL VALUE
+ WELL .   TEST-1  :WELL
+~CURVE INFORMATION
+DEPTH .m     :depth
+DSVM  .ft    :Depth Svy reading (meas)
+DSVV  .ft    :Depth Svy reading (vert)
+SINC  .deg   :Svy Inclination
+SAZC  .deg   :Svy Azimuth (corrected)
+~A
+"""
+    rows = [(3204.5, 3204.63, 2285.92), (3267.5, 3267.6, 2286.09), (3327.0, 3327.19, 2286.45), (4330.0, 4330.06, 2283.55)]
+    las = (head + "\n".join(f" {d} {m} {v} 90.0 283.0" for d, m, v in rows) + "\n").encode()
+    pt = canonicalize(parse_bytes("export_las_record_07.las", las), "Asia/Jakarta")
+    assert pt.data["md"].max() == 4330.06 and any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)

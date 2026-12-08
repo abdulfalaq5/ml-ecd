@@ -83,6 +83,6 @@ def system(_: User = Depends(current_user)):
 
 
 @router.get("/audit/log")
-def audit_log(limit: int = 200, db: Session = Depends(get_db), _: User = Depends(current_user)):
+def audit_log(limit: int = 200, db: Session = Depends(get_db), _: User = Depends(require("users"))):
     rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
     return [{"ts": r.ts.isoformat(), "username": r.username, "action": r.action, "detail": r.detail} for r in rows]

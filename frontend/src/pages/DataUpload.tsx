@@ -27,7 +27,7 @@ export default function DataUpload() {
   const [otherOk, setOtherOk] = useState(false);
   const [edit, setEdit] = useState<any | null>(null);
   const [secProposal, setSecProposal] = useState<any[] | null>(null);
-  const wellEdit = (rathole?: any) => setEdit({ name: well!.name, rig_id: well!.rig_id ?? null, field: well!.field, section: well!.section, shoe_md: well!.shoe_md, role: well!.role, status: well!.status, notes: well!.notes, rathole: rathole ?? (well!.rathole ? { ...well!.rathole } : null) });
+  const wellEdit = (rathole?: any) => setEdit({ name: well!.name, rig_name: well!.rig ?? "", field: well!.field, section: well!.section, shoe_md: well!.shoe_md, role: well!.role, status: well!.status, notes: well!.notes, rathole: rathole ?? (well!.rathole ? { ...well!.rathole } : null) });
   const inp = useRef<HTMLInputElement>(null);
 
   const upload = async (fl: FileList | null) => {
@@ -43,7 +43,13 @@ export default function DataUpload() {
     catch (e: any) { setMsg(e.message); } finally { setBusy(false); if (inp.current) inp.current.value = ""; }
   };
   const scan = async () => { setBusy(true); try { const r = await api.post("/ingest/scan"); setRes(r.processed.flatMap((p: any) => p.results.map((x: any) => ({ ...x, file: `${p.well}/${x.file}` })))); await reloadWells(); q.reload(); files.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
-  const saveWell = async () => { try { await api.put(`/wells/${wellId}`, edit); setEdit(null); await reloadWells(); q.reload(); } catch (e: any) { setMsg(e.message); } };
+  const saveWell = async () => { try {
+    // Rig diketik bebas: nama yang sudah ada dipakai, nama baru dibuat dulu sebagai rig.
+    const { rig_name, ...body } = edit;
+    const rn = String(rig_name || "").split(/\s+/).filter(Boolean).join(" ");
+    let rig_id: number | null = null;
+    if (rn) rig_id = ((rigs.data || []).find((r) => r.name.toLowerCase() === rn.toLowerCase()) || await api.post("/rigs", { name: rn })).id;
+    await api.put(`/wells/${wellId}`, { ...body, rig_id }); setEdit(null); rigs.reload(); await reloadWells(); q.reload(); } catch (e: any) { setMsg(e.message); } };
   const signoff = async () => { try { await api.post(`/wells/${wellId}/qc/signoff`); q.reload(); } catch (e: any) { setMsg(e.message); } };
   const d = q.data;
   const tl = d?.timeline || [];
@@ -70,7 +76,7 @@ export default function DataUpload() {
           {edit && (
             <div className="row" style={{ marginTop: 10 }}>
               <label className="f">{t("Nama sumur")}<input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
-              <label className="f">{t("Rig")}<select value={edit.rig_id ?? ""} onChange={(e) => setEdit({ ...edit, rig_id: e.target.value ? Number(e.target.value) : null })}><option value="">{t("(tanpa rig)")}</option>{(rigs.data || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+              <label className="f" title={t("Pilih rig yang ada atau ketik nama rig baru (dibuat otomatis saat Simpan). Kosongkan = tanpa rig.")}>{t("Rig")}<input list="rig-opts" value={edit.rig_name} placeholder={t("mis. BDSI 60 (kosong = tanpa rig)")} onChange={(e) => setEdit({ ...edit, rig_name: e.target.value })} /><datalist id="rig-opts">{(rigs.data || []).map((r) => <option key={r.id} value={r.name} />)}</datalist></label>
               <label className="f">{t("Section")}<input value={edit.section} onChange={(e) => setEdit({ ...edit, section: e.target.value })} placeholder='8-1/2"' /></label>
               <label className="f">{t("Shoe MD (ft)")}<input type="number" value={edit.shoe_md ?? ""} onChange={(e) => setEdit({ ...edit, shoe_md: e.target.value ? Number(e.target.value) : null })} /></label>
               <label className="f">{t("Peran")}<select value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{["train", "blind", "case", "shadow"].map((r) => <option key={r}>{r}</option>)}</select></label>
@@ -163,10 +169,47 @@ export default function DataUpload() {
                   <td className="small muted">{f.fmt}</td><td className="mono">{f.rows.toLocaleString()}</td><td className="small muted">{f.uploaded_by}</td></tr>
               ))}</tbody>
             </table>
+            {can("well_delete") && <RecordDelete well={well} onDone={() => { q.reload(); files.reload(); reloadWells(); }} />}
           </div>
         </div>
       )}
     </>
+  );
+}
+
+/** Hapus data satu Record (Admin): untuk file bersatuan / berisi salah, lalu upload ulang tanpa menghapus sumur. */
+function RecordDelete({ well, onDone }: { well: any; onDone: () => void }) {
+  const [rec, setRec] = useState("1_time");
+  const [t0, setT0] = useState(""); const [t1, setT1] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [r, basis] = rec.split("_");
+  const time = basis === "time";
+  const go = async () => {
+    const label = RECS.find(([k]) => k === rec)?.[1] ?? rec;
+    const c = prompt(t("Hapus data {p0} sumur {p1}{p2}? Catatan file record itu ikut dihapus supaya file bisa di-upload ulang. Tidak bisa dibatalkan. Ketik nama sumur untuk konfirmasi:",
+      { p0: label, p1: well.name, p2: time && (t0 || t1) ? ` (${t0 || "…"} → ${t1 || "…"} WIB)` : "" }));
+    if (c === null) return;
+    setMsg(null);
+    try {
+      const q = new URLSearchParams({ basis, confirm: c });
+      if (time && t0) q.set("t0", t0 + ":00+07:00");
+      if (time && t1) q.set("t1", t1 + ":00+07:00");
+      const x = await api.del(`/wells/${well.id}/records/${r}?${q}`);
+      setMsg(t("Terhapus {p0} baris, {p1} catatan file.", { p0: x.rows.toLocaleString(), p1: x.files })); onDone();
+    } catch (e: any) { setMsg(e.message); }
+  };
+  return (
+    <div style={{ marginTop: 14, borderTop: "1px solid #E3E8EE", paddingTop: 10 }}>
+      <b className="small">{t("Hapus data per Record (Admin)")}</b>
+      <div className="row" style={{ marginTop: 6, alignItems: "flex-end" }}>
+        <label className="f">{t("Record")}<select value={rec} onChange={(e) => setRec(e.target.value)}>{RECS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        {time && <><label className="f">{t("Dari (WIB, opsional)")}<input type="datetime-local" value={t0} onChange={(e) => setT0(e.target.value)} /></label>
+          <label className="f">{t("Sampai (WIB, opsional)")}<input type="datetime-local" value={t1} onChange={(e) => setT1(e.target.value)} /></label></>}
+        <button className="danger" onClick={go}>{t("Hapus data record")}</button>
+      </div>
+      <div className="small muted" style={{ marginTop: 4 }}>{t("Rec 03 menghapus semua versi PPFG; Rec 04 menghapus tabel MW vs depth (termasuk isian manual). Rentang waktu kosong = seluruh data record itu.")}</div>
+      {msg && <div className="small" style={{ marginTop: 4 }}>{msg}</div>}
+    </div>
   );
 }
 

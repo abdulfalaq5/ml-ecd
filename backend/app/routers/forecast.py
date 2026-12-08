@@ -161,7 +161,7 @@ def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Dep
     if (tl.index[-1] - c) > timedelta(hours=MAX_HOURS):
         raise HTTPException(400, f"Rencana lebih dari {MAX_HOURS} jam")
     cols = ["op", "pumps", "bit_depth", "hole_depth", "flow", "rpm", "wob", "rop", "mw", "ecd", "ecd_circ", "ecd_circ_all",
-            "esd", "fg_bit", "lower_bit", "fg_oh", "margin", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
+            "esd", "fg_bit", "lower_bit", "fg_oh", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
     h = hist[hist.index >= c - HIST_SHOW]
     out = {"t_cut": c.isoformat(), "reference": res["reference"], "warnings": res["warnings"], "summary": res["summary"],
            "summary_continuous": res.get("summary_continuous"),

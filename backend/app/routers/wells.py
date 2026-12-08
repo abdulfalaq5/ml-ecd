@@ -223,6 +223,49 @@ def _delete_well(db: Session, w: Well) -> None:
     db.flush()
 
 
+@router.delete("/wells/{wid}/records/{rec}")
+def delete_record(wid: int, rec: int, basis: str = "depth", t0: datetime | None = None, t1: datetime | None = None,
+                  confirm: str = "", db: Session = Depends(get_db), u: User = Depends(require("well_delete"))):
+    """Hapus data satu Record sumur (klien 9 Des: file bersatuan salah → hapus lalu upload ulang, tanpa hapus sumur).
+    Rec 01/02: basis time (opsional rentang t0–t1) atau depth; Rec 03: semua versi PPFG; Rec 04: tabel MW vs depth
+    (termasuk isian manual); Rec 07: survey. Catatan file record itu ikut dihapus agar file yang sama bisa di-upload ulang."""
+    w = db.get(Well, wid) or _404()
+    if confirm.strip() != w.name:
+        raise HTTPException(400, "Ketik nama sumur persis untuk konfirmasi hapus")
+    if rec not in (1, 2, 3, 4, 7):
+        raise HTTPException(400, "Record harus 1, 2, 3, 4, atau 7")
+    basis = "depth" if rec in (3, 4, 7) else basis
+    if basis not in ("time", "depth"):
+        raise HTTPException(400, "Basis harus time atau depth")
+    if (t0 or t1) and basis != "time":
+        raise HTTPException(400, "Rentang waktu hanya untuk Rec 01/02 time-based")
+    p = {"w": wid, "r": rec}
+    if rec in (1, 2):
+        tbl, cond = ("ts_data", "") if basis == "time" else ("depth_data", "")
+        if basis == "time":
+            if t0:
+                cond += " AND ts >= :t0"; p["t0"] = t0
+            if t1:
+                cond += " AND ts <= :t1"; p["t1"] = t1
+        n = db.execute(text(f"DELETE FROM {tbl} WHERE well_id=:w AND record=:r{cond}"), p).rowcount
+    elif rec == 3:
+        n = db.execute(text("DELETE FROM ppfg_versions WHERE well_id=:w"), p).rowcount
+    elif rec == 4:
+        n = db.execute(text("DELETE FROM mud_weight WHERE well_id=:w"), p).rowcount
+    else:
+        n = db.execute(text("DELETE FROM survey WHERE well_id=:w"), p).rowcount
+    # catatan file: semua file record+basis itu; untuk hapus sebagian waktu hanya file yang seluruhnya di dalam rentang
+    q = "DELETE FROM ingest_files WHERE well_id=:w AND record=:r AND basis=:b"
+    p["b"] = basis
+    if basis == "time" and (t0 or t1):
+        q += (" AND t_start >= :t0" if t0 else "") + (" AND t_end <= :t1" if t1 else "")
+    nf = db.execute(text(q), p).rowcount
+    rng = f" {t0 or '…'} → {t1 or '…'}" if (t0 or t1) else ""
+    audit(db, u.username, "record_delete", f"{w.name}: Rec {rec:02d} {basis}{rng}: {n} baris, {nf} file")
+    db.commit()
+    return {"rows": n, "files": nf}
+
+
 # ---------------------------------------------------------------- rig
 
 class RigIn(BaseModel):
@@ -527,13 +570,16 @@ def signoff(wid: int, db: Session = Depends(get_db), u: User = Depends(require("
 
 
 @router.get("/overview")
-def overview(db: Session = Depends(get_db), _: User = Depends(current_user)):
+def overview(inactive_days: float = 3.0, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Kartu per sumur aktif. Sumur tanpa data baru > inactive_days hari (klien 9 Des: Overview makin penuh) ditandai
+    inactive dan tidak dihitung (ringan); ditampilkan di kelompok "Tidak aktif" yang tertutup."""
     out = []
     for w in db.scalars(select(Well).where(Well.status == "active").order_by(Well.name)):
         base = well_out(db, w)
-        card = {**base, "level": "UNAVAILABLE", "ecd": None, "ecd_kind": None, "mw": None, "delta_ecd": None, "margin_up": None, "margin_low": None,
+        inactive = base["fresh_min"] is None or base["fresh_min"] > inactive_days * 1440
+        card = {**base, "inactive": inactive, "level": "UNAVAILABLE", "ecd": None, "ecd_kind": None, "mw": None, "delta_ecd": None, "margin_up": None, "margin_low": None,
                 "state": None, "bit_depth": None, "note": "belum ada data", "spark": []}
-        if base["data_end"]:
+        if base["data_end"] and not inactive:
             try:
                 r = compute(db, w, points=120)
             except Exception as e:  # noqa: BLE001

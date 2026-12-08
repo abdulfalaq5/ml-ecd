@@ -607,10 +607,15 @@ def _index_is_ft(pt: ParsedTable, raw: pd.DataFrame, dcol: str, mapping: dict) -
     Rec 01 basis depth (MINA-2223, 30 Nov) tidak punya MD/TVD terisi: pembanding = hole depth (DMEA) lalu bit depth
     (DBTM), yang pada log basis depth hampir sama dengan indeks. Indeks < 10 diabaikan (selisih 0,2 ft di 0,25 ft = rasio 1,8)."""
     idx = _to_num(raw[dcol])
-    for canon in ("md", "tvd", "hole_depth", "bit_depth"):
-        col = mapping.get(canon)
-        if col is None or col == dcol:
+    # Rec 07 survey (MINA-2223, 8 Des): DEPTH '.m' dengan nilai ft, md terpetakan ke indeks itu sendiri dan TVD
+    # horizontal ≠ MD → pembanding tambahan: kolom kedalaman terukur berlabel ft (DSVM / DMEA / DBTM / MDPPFG).
+    cands = [(canon, mapping.get(canon)) for canon in ("md", "tvd", "hole_depth", "bit_depth")]
+    cands += [("md", n) for c, n in zip(pt.curves, raw.columns) if _norm(c.mnem) in ("DSVM", "DMEA", "DBTM", "MDPPFG")]
+    seen = set()
+    for canon, col in cands:
+        if col is None or col == dcol or col in seen:
             continue
+        seen.add(col)
         if _unit_factor(canon, _unit_of(pt, raw, col)) != 1.0:
             continue          # kolom pembanding juga metrik: tidak bisa memutuskan
         v = _to_num(raw[col])
@@ -618,7 +623,11 @@ def _index_is_ft(pt: ParsedTable, raw: pd.DataFrame, dcol: str, mapping: dict) -
         if m.sum() < 3:
             continue
         r = (v[m] / idx[m]).loc[idx[m].nsmallest(50).index].median()
-        return bool(0.95 <= r <= 1.05)
+        if 0.95 <= r <= 1.05:
+            return True
+        if 3.1 <= r <= 3.45:
+            return False      # kolom ft = 3,28 × indeks: indeks memang meter
+        # rasio lain (mis. TVD sumur horizontal ≠ MD): belum bisa memutuskan, coba pembanding berikutnya
     return False
 
 
@@ -705,8 +714,13 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
                 pt.notes.append(("warn", "MW di luar 6–22 ppg", "cek satuan kolom MW (ppg; SG / g/cm³ / kg/m³ dikonversi bila satuannya tertulis)"))
         df = df.drop_duplicates("md").sort_values("md")
     elif pt.record == 7:
-        if "md" in mapping:  # survey: MD stasiun (DSVM) lebih tepat daripada indeks
-            alt = _to_num(raw[mapping["md"]]) * _unit_factor("md", _unit_of(pt, raw, mapping["md"]))
+        # survey: MD stasiun (DSVM) lebih tepat daripada indeks. Bila "md" terpetakan ke indeks itu sendiri, nilai
+        # indeks sudah dikonversi di atas (termasuk koreksi DEPTH '.m' yang sebenarnya ft) → jangan dikonversi ulang.
+        mcol = mapping.get("md")
+        if mcol == raw.columns[0]:
+            mcol = next((n for c, n in zip(pt.curves, raw.columns) if _norm(c.mnem) == "DSVM"), None)
+        if mcol is not None:
+            alt = _to_num(raw[mcol]) * _unit_factor("md", _unit_of(pt, raw, mcol))
             df["md"] = alt.fillna(df["md"])
         # Baris proyeksi ("Projected to TD", "Proj to 8.5in CP", "Proj. to TD"): proyeksi di bit (stasiun terdalam file)
         # DIPERTAHANKAN untuk TVD/inklinasi di bit (ECD ⓥ) — klien 28 Nov; tergantikan otomatis saat survey baru di-upload

@@ -33,6 +33,7 @@ import pandas as pd
 from ..config import get_settings
 from . import hydraulics as hy
 from .features import FEATURES, stale_ecd_mask
+from .data import interp
 from .margins import add_margins
 
 CUTTINGS_PPG = 21.7            # 2,6 SG
@@ -344,7 +345,11 @@ def _margins(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None,
     circ = pd.concat([up, low], axis=1).min(axis=1, skipna=True)
     out = m
     out["margin"] = np.where(out["pumps"], circ, static)
-    out["margin_kind"] = np.where(out["pumps"], np.where(up <= low, "FG (loss)", "PP (kick)"), "statis vs PP")
+    out["margin_fg"], out["margin_pp"] = up, low      # panel margin di grafik Ramalan
+    # batas bawah = max(PP, SFG): sebut yang menentukan (klien 9 Des: SFG 10,7 di SIKL 038 tertulis "PP (kick)")
+    sfg_low = m["lower_bit"] > interp(m["bit_depth"], ppfg["md"], ppfg["pp"]) + 1e-6 if "pp" in ppfg else pd.Series(False, index=m.index)
+    low_kind = np.where(sfg_low, "SFG (collapse)", "PP (kick)")
+    out["margin_kind"] = np.where(out["pumps"], np.where(up <= low, "FG (loss)", low_kind), "statis vs PP/SFG")
     lvl = pd.Series("NORMAL", index=out.index, dtype=object)
     lvl[out["margin"] <= th["advisory_margin"]] = "ADVISORY"
     lvl[out["margin"] <= th["warning_margin"]] = "WARNING"

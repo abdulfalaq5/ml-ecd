@@ -1,14 +1,33 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import * as echarts from "echarts";
 import { NavLink, useLocation } from "react-router-dom";
+import { api } from "../lib/api";
 import { useApp } from "../lib/ctx";
 import { LEVEL_COLOR, RATHOLE, ZONE_LABEL } from "../lib/fmt";
 import { Logo } from "./Logo";
 import { lang, setLang, t } from "../lib/i18n";
 
-const CORE = [["1", t("Live Monitor"), "/monitor"], ["2", t("Profil Depth"), "/profil"], ["3", t("Riwayat Event"), "/event"],
-  ["4", t("Data & Upload"), "/data"], ["5", t("Formasi & FG"), "/formasi"], ["6", t("Model ML"), "/model"], ["7", t("Ramalan ECD"), "/ramalan"], ["8", t("Trip Performance"), "/trip"]];
+// Urutan menu (klien 9 Des): persiapan sumur → operasi → riwayat; tanpa judul "Dashboard inti".
+// Model ML, Pengaturan, dan Panduan hanya untuk Admin.
+const GROUPS = [
+  [["1", t("Model ML"), "/model"], ["2", t("Data & Upload"), "/data"], ["3", t("Formasi & FG"), "/formasi"], ["4", t("Profil Depth"), "/profil"]],
+  [["5", t("Live Monitor"), "/monitor"], ["6", t("Ramalan ECD"), "/ramalan"], ["7", t("Trip Performance"), "/trip"]],
+  [["8", t("Riwayat Event"), "/event"]],
+];
+const CORE = GROUPS.flat();
 const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["K", t("Studi Kasus Rathole"), "/rathole"], ["B", t("Simulasi PWD Blackout"), "/blackout"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
+export const ADMIN_PAGES = ["/model", "/pengaturan", "/panduan"];
+
+/** Ganti password sendiri untuk akun User (halaman Pengaturan hanya untuk Admin). */
+async function changeMyPassword() {
+  const oldPw = prompt(t("Password lama:"));
+  if (!oldPw) return;
+  const newPw = prompt(t("Password baru (minimal 8 karakter):"));
+  if (!newPw) return;
+  if (newPw.length < 8) { alert(t("Password baru minimal 8 karakter.")); return; }
+  try { await api.post("/auth/password", { old_password: oldPw, new_password: newPw }); alert(t("Password diganti.")); }
+  catch (e: any) { alert(e.message || String(e)); }
+}
 
 export function Layout({ children }: { children: ReactNode }) {
   const { user, logout, can } = useApp();
@@ -23,16 +42,17 @@ export function Layout({ children }: { children: ReactNode }) {
         <div className="brand">
           <Logo size={18} />
         </div>
-        <span className="sec">{t("DASHBOARD INTI")}</span>
-        {CORE.filter(([, , h]) => h !== "/model" || can("model_gate")).map(item)}
+        {item(SUP[0])}
+        {GROUPS.map((g, i) => <div key={i} className="navgrp">{g.filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users")).map(item)}</div>)}
         <span className="sec">{t("PENDUKUNG")}</span>
-        {SUP.map(item)}
+        {SUP.slice(1).filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users")).map(item)}
         <div className="me">
           <span>{user?.username}</span>
           <span className="muted small">{t("Peran:")}{" "}{user?.role_label}{" "}{t("· akun lokal")}</span>
           <span className="row small" title={t("Bahasa tampilan")}>
             {(["en", "id"] as const).map((l) => <button key={l} className={lang === l ? "pri" : ""} style={{ padding: "1px 8px" }} onClick={() => lang !== l && setLang(l)}>{l.toUpperCase()}</button>)}
           </span>
+          {!can("users") && <a href="#" onClick={(e) => { e.preventDefault(); changeMyPassword(); }}>{t("Ganti password")}</a>}
           <a href="#" onClick={(e) => { e.preventDefault(); logout(); }}>{t("Keluar")}</a>
         </div>
       </nav>
@@ -93,11 +113,15 @@ function downloadPng(c: echarts.ECharts, well: string | undefined, page: string)
     g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, cv.width, cv.height);
     const now = new Date();
     const when = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
-    g.fillStyle = "#1B2430"; g.font = "bold 22px system-ui, sans-serif"; g.textBaseline = "middle";
-    const head = `Paningal Sense${well ? " · " + well : ""} · ${page}`;
+    // klien 9 Des: tanpa nama aplikasi; caption = rig / sumur · halaman, diperkecil bila menabrak waktu unduh
+    g.fillStyle = "#5B6775"; g.font = "18px system-ui, sans-serif"; g.textBaseline = "middle";
+    const tw = g.measureText(`${when} WIB`).width;
+    const head = `${well ? well + " · " : ""}${page}`;
+    let fs = 22;
+    do { g.font = `bold ${fs}px system-ui, sans-serif`; } while (g.measureText(head).width > cv.width - pad * 3 - tw && --fs > 10);
+    g.fillStyle = "#1B2430";
     g.fillText(head, pad, capH / 2 + 4);
     g.fillStyle = "#5B6775"; g.font = "18px system-ui, sans-serif";
-    const tw = g.measureText(`${when} WIB`).width;
     g.fillText(`${when} WIB`, cv.width - pad - tw, capH / 2 + 4);
     g.drawImage(img, pad, capH);
     const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(now).replace(/[-:]/g, "").replace(" ", "-");   // 20261130-1405
@@ -129,7 +153,7 @@ export function EChart({ option, height = 300, onReady, notMerge = true, png }: 
   return (
     <div className="echart-wrap" style={{ position: "relative", width: "100%" }}>
       {showPng && <button type="button" className="chart-dl" title={t("Unduh grafik sebagai PNG")}
-        onClick={() => inst.current && downloadPng(inst.current, well?.name, pageLabel(pathname))}>
+        onClick={() => inst.current && downloadPng(inst.current, well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : undefined, pageLabel(pathname))}>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
         PNG</button>}
       <div ref={ref} style={{ width: "100%", height }} />

@@ -130,3 +130,14 @@ def test_double_stand_with_late_hookload_rise_counted():
     df.loc[late, "hookload"] = BLOCK      # 4 sampel pertama gerak (±11 ft) masih terbaca in-slip
     r = tp.analyze(df, unit="stand")
     assert r["trips"] and r["trips"][0]["stands"] >= 19
+
+
+def test_all_target_uses_manual_cased_open():
+    """Klien 9 Des: target manual cased/open harus dipakai juga di filter Semua (berbobot jumlah stand)."""
+    from app.core.trips import all_target
+    by = {"cased": {"n": 30, "jph_p75_data": 14.0, "in_p25_data": 2.0, "move_p25_data": 1.5},
+          "open": {"n": 10, "jph_p75_data": 12.0, "in_p25_data": 2.5, "move_p25_data": 2.0}}
+    man = {"cased": {"jph": 10.0, "in_min": None, "move_min": None}, "open": {"jph": None, "in_min": None, "move_min": None}}
+    out = all_target(by, man)
+    assert out["jph"] == round((10.0 * 30 + 12.0 * 10) / 40, 2)   # open tanpa manual → P75 data open
+    assert out["in_min"] is None and out["move_min"] is None       # tidak ada manual → P25 data gabungan

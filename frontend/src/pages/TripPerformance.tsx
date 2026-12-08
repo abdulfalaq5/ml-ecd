@@ -91,7 +91,7 @@ function TargetEditor({ onSaved }: { onSaved: () => void }) {
         <label className="f">{t("Target gross trip speed (ft/jam)")}
           <input type="number" step="1" disabled={!edit} value={v.gross_ft_h ?? ""} onChange={(e) => setV({ ...v, gross_ft_h: e.target.value === "" ? null : e.target.value })} /></label>
         {edit && <button className="pri" onClick={save}>{t("Simpan target")}</button>}
-        <span className="muted small">{t("Kosong = dibandingkan dengan P75 / P25 data periode yang dipilih.")}{" "}{data?.updated_by ? t("Terakhir diubah {p0}, {p1}.", { p0: data.updated_by, p1: wib(data.updated_at, true) }) : ""}</span>
+        <span className="muted small">{t("Kosong = dibandingkan dengan P75 / P25 data periode yang dipilih. Filter Semua: target cased dan open digabung berbobot jumlah stand.")}{" "}{data?.updated_by ? t("Terakhir diubah {p0}, {p1}.", { p0: data.updated_by, p1: wib(data.updated_at, true) }) : ""}</span>
       </div>
       {msg && <div className="muted small" style={{ marginTop: 6 }}>{msg}</div>}
     </div>
@@ -299,6 +299,17 @@ export default function TripPerformance() {
       yAxis: { type: "value", ...AX, name: "jumlah" }, series: [{ type: "bar", data: h.y, itemStyle: { color: DIR_COLOR[dir] }, barCategoryGap: "10%" }] };
   };
   const shoeLine = data?.shoe_md ? [{ xAxis: data.shoe_md, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: data.shoe_label || "shoe", color: "#8A94A3" } }] : [];
+  /** Garis target. Filter "Semua" dengan target cased & open berbeda: dua segmen (cased sampai shoe, open setelahnya). */
+  const tgtLines = (metric: "jph" | "in_min" | "move_min", target: number | null, nd: number) => {
+    const by = k?.target_by_loc, shoe = data?.shoe_md;
+    const c = by?.cased?.[metric], o = by?.open?.[metric];
+    if (by && shoe && c != null && o != null && c !== o && st.length) {
+      const mds = st.map((x: any) => x.md), x0 = Math.min(...mds), x1 = Math.max(...mds);
+      const seg = (a: number, b: number, v: number, lbl: string) => [{ coord: [a, v], lineStyle: { color: TARGET_LINE, width: 2, type: "solid" }, label: { formatter: `${lbl} ${n(v, nd)}`, position: "insideEndTop" } }, { coord: [b, v] }];
+      return [...(x0 < shoe ? [seg(x0, shoe, c, t("cased"))] : []), ...(x1 > shoe ? [seg(shoe, x1, o, t("open"))] : [])];
+    }
+    return target != null ? [{ yAxis: target, lineStyle: { color: TARGET_LINE, width: 2, type: "solid" }, label: { formatter: n(target, nd) } }] : [];
+  };
   const depthOpt = (key: string, yname: string, target: number | null, cap: number) => ({
     animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 11 } },
     tooltip: { ...TIP, trigger: "item", formatter: (p: any) => t("{p0}<br/>{p1} ft · {p2}{p3}", { p0: p.seriesName, p1: ft(p.value[0]), p2: n(p.value[1]), p3: p.value[2] ? `<br/>${wib(p.value[2], true)}` : "" }) },
@@ -308,7 +319,7 @@ export default function TripPerformance() {
       ...["AM", "PM"].map((c) => ({ name: t("{p0} crew", { p0: c }), type: "bar", barWidth: 2, itemStyle: { color: CREW_COLOR[c] },
         data: st.filter((s: any) => s.crew === c && s[key] != null).map((s: any) => [s.md, Math.min(s[key], cap), s.t]) })),
       { name: target == null ? t("P25 data") : "Target", type: "line", symbol: "none", data: [], markLine: { symbol: "none", silent: true,
-        data: [...(target != null ? [{ yAxis: target, lineStyle: { color: TARGET_LINE, width: 2, type: "solid" }, label: { formatter: n(target) } }] : []), ...shoeLine] } },
+        data: [...tgtLines(key === "in_min" ? "in_min" : "move_min", target, 2), ...shoeLine] } },
     ],
   });
   const jphOpt = useMemo(() => {
@@ -325,7 +336,7 @@ export default function TripPerformance() {
         { name: t("Rolling 5 {p0}", { p0: word }), type: "line", symbol: "none", connectNulls: false, lineStyle: { color: DIR_COLOR[dir], width: 1.5 },
           data: sorted.map((s: any) => [s.md, s.jph_roll]) },
         { name: tgt == null ? t("P75 data") : "Target", type: "line", symbol: "none", data: [], markLine: { symbol: "none", silent: true,
-          data: [...(tgt != null ? [{ yAxis: tgt, lineStyle: { color: TARGET_LINE, width: 2, type: "solid" }, label: { formatter: n(tgt, 1) } }] : []), ...shoeLine] } },
+          data: [...tgtLines("jph", tgt, 1), ...shoeLine] } },
       ],
     };
   }, [st, k, dir, word]); // eslint-disable-line react-hooks/exhaustive-deps

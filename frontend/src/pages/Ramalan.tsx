@@ -32,7 +32,16 @@ export default function Ramalan() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
 
-  const load = async (cut?: string) => {
+  // klien 9 Des: PV/YP/casing ID dll. diingat per sumur (browser ini) agar tidak diisi ulang tiap pindah menu
+  const KEEP = `ecd_forecast_inputs_${wellId}`;
+  const keepRead = (): any => { try { return JSON.parse(localStorage.getItem(KEEP) || "null"); } catch { return null; } };
+  const [kept, setKept] = useState(false);
+  useEffect(() => {
+    if (!init) return;
+    try { localStorage.setItem(KEEP, JSON.stringify({ pv, yp, casingId, hole, base, conn, everyFt, offMin })); } catch { /* */ }
+  }, [pv, yp, casingId, hole, base, conn, everyFt, offMin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const load = async (cut?: string, fromSection = false) => {
     if (!wellId) return;
     setBusy(t("menyiapkan rencana…")); setErr(null); setRes(null);
     try {
@@ -44,6 +53,13 @@ export default function Ramalan() {
       setPv(sc.pv != null ? String(sc.pv) : ""); setYp(sc.yp != null ? String(sc.yp) : "");
       setCasingId(sc.casing_id != null ? String(sc.casing_id) : "");
       setPpfgV((v) => v || (d.ppfg ? String(d.ppfg.id) : ""));
+      const k = fromSection ? null : keepRead();
+      if (k) {   // isian terakhir di browser ini menimpa nilai dari Section & lubang
+        setPv(k.pv ?? ""); setYp(k.yp ?? ""); setCasingId(k.casingId ?? ""); if (k.hole) setHole(k.hole);
+        if (k.base) setBase(k.base); if (typeof k.conn === "boolean") setConn(k.conn);
+        if (k.everyFt) setEveryFt(k.everyFt); if (k.offMin) setOffMin(k.offMin);
+      }
+      setKept(!!k);
     } catch (e: any) { setErr(e.message); setInit(null); setRows([]); }
     setBusy("");
   };
@@ -154,6 +170,8 @@ export default function Ramalan() {
             <label className="f">{t("PV (cP)")}<input type="number" step="any" value={pv} placeholder="spek" onChange={(e) => setPv(e.target.value)} style={{ width: 70 }} /></label>
             <label className="f">{t("YP (lbf/100ft²)")}<input type="number" step="any" value={yp} placeholder="spek" onChange={(e) => setYp(e.target.value)} style={{ width: 80 }} /></label>
             <label className="f">{t("ID casing di atas shoe (in)")}<input type="number" step="any" value={casingId} placeholder={init.casing_id_default ? "otomatis" : ""} onChange={(e) => setCasingId(e.target.value)} style={{ width: 90 }} /></label>
+            {kept && <button className="chip" title={t("PV/YP, casing ID, ukuran lubang, dan sambung pipa memakai isian terakhir di browser ini. Klik untuk kembali ke nilai dari Section & lubang.")}
+              onClick={() => { try { localStorage.removeItem(KEEP); } catch { /* */ } load(tCut ? fromLocal(tCut) : undefined, true); }}>{t("isian tersimpan · reset ke Section")}</button>}
             <label className="f">{t("Dasar rugi gesek")}
               <select value={base} onChange={(e) => setBase(e.target.value)} disabled={!(num(pv) && num(yp))}>
                 <option value="hyd">{t("Hidraulika × kalibrasi ECD terukur")}</option>
@@ -185,15 +203,15 @@ export default function Ramalan() {
               s={s.ecd_circ_max ? t("{p0} · {p1} ft", { p0: wib(s.ecd_circ_max.time), p1: ft(s.ecd_circ_max.md) }) : ""} />
             <Kpi l={t("Margin terkecil")} v={s.margin_min ? n(s.margin_min.margin) : "—"}
               color={s.margin_min ? LEVEL_COLOR[s.margin_min.margin <= 0 ? "CRITICAL" : s.margin_min.margin <= 0.25 ? "WARNING" : s.margin_min.margin <= 0.5 ? "ADVISORY" : "NORMAL"] : undefined}
-              s={s.margin_min ? t("{p0} · {p1} · {p2} ft", { p0: s.margin_min.kind, p1: wib(s.margin_min.time), p2: ft(s.margin_min.md) }) : res.ppfg ? "" : t("belum ada PPFG approved")} />
+              s={s.margin_min ? t("{p0} · {p1} · {p2} ft", { p0: t(s.margin_min.kind), p1: wib(s.margin_min.time), p2: ft(s.margin_min.md) }) : res.ppfg ? "" : t("belum ada PPFG approved")} />
             <Kpi l={t("Alert pertama")} v={firstAlert(s) ? <Level v={firstAlert(s)![0]} /> : res.ppfg ? <Level v="NORMAL" /> : "—"}
-              s={firstAlert(s) ? t("{p0} · {p1} ft · {p2}", { p0: wib(firstAlert(s)![1].time), p1: ft(firstAlert(s)![1].md), p2: firstAlert(s)![1].kind }) : res.ppfg ? t("tidak ada sepanjang rencana") : t("butuh PPFG approved")} />
+              s={firstAlert(s) ? t("{p0} · {p1} ft · {p2}", { p0: wib(firstAlert(s)![1].time), p1: ft(firstAlert(s)![1].md), p2: t(firstAlert(s)![1].kind) }) : res.ppfg ? t("tidak ada sepanjang rencana") : t("butuh PPFG approved")} />
             <Kpi l={t("Akhir rencana")} v={`${ft(s.md_end)} ft`} s={t("{p0} · {p1} sambung pipa{p2}", { p0: wib(s.end, true), p1: s.connections, p2: res.summary_continuous ? ` (tanpa sambung tiba ${wib(res.summary_continuous.end)})` : "" })} />
             {m && <Kpi l={t("Uji coba vs data asli")} v={`${n(m.mae)} ppg`} color={m.mae <= m.mae_persist ? LEVEL_COLOR.NORMAL : LEVEL_COLOR.WARNING}
               s={t("rata-rata meleset · \"ECD tetap\" {p0} · ECD maks ramalan {p1} vs asli {p2}", { p0: n(m.mae_persist), p1: n(m.ecd_max_fc), p2: n(m.ecd_max_actual) })} />}
           </div>
           <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 320px", alignItems: "start" }}>
-            <div className="card"><EChart option={option} height={620} /></div>
+            <div className="card"><EChart option={option} height={720} /></div>
             <div className="grid">
               <div className="card">
                 <h3>{t("Kalibrasi & asumsi")}</h3>
@@ -261,7 +279,7 @@ const sparse = (sr: any, k: string) => {
 
 function chart(r: any) {
   const tl = r.timeline, h = r.history, a = r.actual, c = r.continuous;
-  const vals = [...(tl.ecd || []), ...(h.ecd_ok || []), ...(a?.ecd_ok || []), ...(tl.mw || []), ...(tl.fg_bit || [])].filter((v: any) => v != null);
+  const vals = [...(tl.ecd || []), ...(h.ecd_ok || []), ...(a?.ecd_ok || []), ...(tl.mw || []), ...(tl.fg_bit || []), ...(tl.fg_oh || [])].filter((v: any) => v != null);
   const lo = Math.floor((Math.min(...vals) - 0.2) * 5) / 5, hi = Math.ceil((Math.max(...vals) + 0.2) * 5) / 5;
   const alert = firstAlert(r.summary);
   const line = (name: string, data: any[], color: string, o: any = {}) =>
@@ -270,13 +288,14 @@ function chart(r: any) {
     animation: false, tooltip: { ...TIP, valueFormatter: (v: any) => (v == null ? "—" : Number(v).toFixed(2)) },
     legend: { top: 0, textStyle: { fontSize: 11 } },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
-    grid: [{ left: 56, right: 18, top: 40, height: "58%" }, { left: 56, right: 18, top: "74%", height: "19%" }],
-    xAxis: [0, 1].map((i) => ({ type: "time", gridIndex: i, ...AX, axisLabel: { ...AX.axisLabel, show: i === 1, formatter: (v: number) => wib(new Date(v).toISOString()) } })),
+    grid: [{ left: 56, right: 18, top: 40, height: "46%" }, { left: 56, right: 18, top: "60%", height: "15%" }, { left: 56, right: 18, top: "80%", height: "14%" }],
+    xAxis: [0, 1, 2].map((i) => ({ type: "time", gridIndex: i, ...AX, axisLabel: { ...AX.axisLabel, show: i === 2, formatter: (v: number) => wib(new Date(v).toISOString()) } })),
     yAxis: [
       { type: "value", gridIndex: 0, min: lo, max: hi, name: "ppg", ...AX },
-      { type: "value", gridIndex: 1, inverse: true, name: t("MD ft"), scale: true, ...AX },
+      { type: "value", gridIndex: 1, name: t("margin ppg"), scale: true, ...AX },
+      { type: "value", gridIndex: 2, inverse: true, name: t("MD ft"), scale: true, ...AX },
     ],
-    dataZoom: [{ type: "inside", xAxisIndex: [0, 1] }],
+    dataZoom: [{ type: "inside", xAxisIndex: [0, 1, 2] }],
     series: [
       line(t("ECD terukur (sebelum)"), sparse(h, "ecd_ok"), "#7A8694", { showSymbol: true, symbolSize: 3 }),
       line(t("Ramalan ECD"), pts(tl, "ecd"), C.ecd, { lineStyle: { width: 2.2, color: C.ecd },
@@ -287,11 +306,15 @@ function chart(r: any) {
       ...(c ? [line(t("ECD sirkulasi tanpa sambung pipa"), pts(c, "ecd_circ"), C.ecd, { lineStyle: { width: 1, type: "dashed", color: C.ecd, opacity: 0.6 } })] : []),
       line("MW", pts(tl, "mw"), C.mw, { step: "end" }),
       line(t("FG di bit"), pts(tl, "fg_bit"), C.fg, { lineStyle: { width: 1.4, color: C.fg } }),
+      line(t("FG min open hole"), pts(tl, "fg_oh"), C.fg, { lineStyle: { width: 1.2, type: "dotted", color: C.fg } }),
       line(t("Batas bawah max(PP,SFG)"), pts(tl, "lower_bit"), C.pp, { lineStyle: { width: 1.2, type: "dashed", color: C.pp } }),
+      line(t("Margin ke FG"), pts(tl, "margin_fg"), C.fg, { xAxisIndex: 1, yAxisIndex: 1,
+        markLine: { symbol: "none", silent: true, data: [{ yAxis: 0, lineStyle: { color: "#D63A40", type: "solid" }, label: { formatter: "0" } }] } }),
+      line(t("Margin ke PP"), pts(tl, "margin_pp"), C.pp, { xAxisIndex: 1, yAxisIndex: 1 }),
       ...(a ? [line(t("ECD terukur (data asli)"), sparse(a, "ecd_ok"), "#1B2430", { showSymbol: true, symbolSize: 3, lineStyle: { width: 1.2, color: "#1B2430" } })] : []),
-      line(t("Bit depth ramalan"), pts(tl, "bit_depth"), C.ecd, { xAxisIndex: 1, yAxisIndex: 1 }),
-      line(t("Bit depth sebelum"), pts(h, "bit_depth"), "#7A8694", { xAxisIndex: 1, yAxisIndex: 1 }),
-      ...(a ? [line(t("Bit depth asli"), pts(a, "bit_depth"), "#1B2430", { xAxisIndex: 1, yAxisIndex: 1, lineStyle: { width: 1, color: "#1B2430" } })] : []),
+      line(t("Bit depth ramalan"), pts(tl, "bit_depth"), C.ecd, { xAxisIndex: 2, yAxisIndex: 2 }),
+      line(t("Bit depth sebelum"), pts(h, "bit_depth"), "#7A8694", { xAxisIndex: 2, yAxisIndex: 2 }),
+      ...(a ? [line(t("Bit depth asli"), pts(a, "bit_depth"), "#1B2430", { xAxisIndex: 2, yAxisIndex: 2, lineStyle: { width: 1, color: "#1B2430" } })] : []),
     ],
   };
 }
