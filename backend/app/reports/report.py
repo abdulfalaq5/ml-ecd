@@ -289,7 +289,7 @@ def template_narrative(s: dict) -> str:
                      f"({s.get('data_minutes', 0)} menit data). ECD {s.get('ecd_source', '—')} rata-rata {_n(s.get('ecd_mean'))} ppg, "
                      f"maksimum {_n(s.get('ecd_max'))} ppg.")
         if s.get("margin_up_min") is not None or s.get("margin_low_min") is not None:
-            lines.append(f"Margin atas minimum {_n(s.get('margin_up_min'))} ppg dan margin bawah minimum {_n(s.get('margin_low_min'))} ppg ({s.get('ppfg')}).")
+            lines.append(f"Margin ke FG minimum {_n(s.get('margin_up_min'))} ppg dan margin ke PP minimum {_n(s.get('margin_low_min'))} ppg ({s.get('ppfg')}).")
         else:
             lines.append(f"Margin terhadap FG/batas bawah belum dihitung ({s.get('ppfg') or 'PPFG belum approved'}).")
         lv = {k: v for k, v in (s.get("level_minutes") or {}).items() if k != "NORMAL" and v}
@@ -409,7 +409,7 @@ def blackout_narrative(s: dict) -> list[str]:
                 out.append(f"Puncak ECD terukur {_n(pk.get('measured'))} ppg ({_wib(pk.get('measured_t'))}); ECD ⓥ pada saat itu {_n(pk.get('virtual_at_measured_peak'))} ppg.")
             mg = s.get("margin")
             if mg:
-                out.append(f"Margin atas minimum: terukur {_n(mg.get('min_up_measured'))} vs ECD ⓥ {_n(mg.get('min_up_virtual'))} ppg; kesesuaian level alert margin "
+                out.append(f"Margin ke FG minimum: terukur {_n(mg.get('min_up_measured'))} vs ECD ⓥ {_n(mg.get('min_up_virtual'))} ppg; kesesuaian level alert margin "
                            f"{_n(mg.get('level_agree_pct'), 1)}% (alert terlewat {mg.get('alert_missed')} titik, alert palsu {mg.get('alert_false')} titik).")
             out.append(f"Deteksi anomali di jendela: {len(s.get('detections_with_pwd') or [])} dengan PWD vs {len(s.get('detections_blackout') or [])} tanpa PWD.")
     else:

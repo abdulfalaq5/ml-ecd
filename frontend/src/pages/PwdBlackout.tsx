@@ -187,8 +187,8 @@ function OneWindow({ wellId, canReport }: { wellId: number; canReport: boolean }
             <div className="card"><h3>{t("Alert margin: terukur vs ECD ⓥ blackout")}</h3>
               {data.margin ? (<>
                 <table><tbody>
-                  <tr><td>{t("Margin atas minimum (FG − ECD)")}</td><td className="mono">{n(data.margin.min_up_measured)} / {n(data.margin.min_up_virtual)}</td></tr>
-                  <tr><td>{t("Margin bawah minimum (ECD − maks(PP,SFG))")}</td><td className="mono">{n(data.margin.min_low_measured)} / {n(data.margin.min_low_virtual)}</td></tr>
+                  <tr><td>{t("Margin ke FG minimum (FG − ECD)")}</td><td className="mono">{n(data.margin.min_up_measured)} / {n(data.margin.min_up_virtual)}</td></tr>
+                  <tr><td>{t("Margin ke PP minimum (ECD − maks(PP,SFG))")}</td><td className="mono">{n(data.margin.min_low_measured)} / {n(data.margin.min_low_virtual)}</td></tr>
                   <tr><td>{t("Level alert sama")}</td><td className="mono">{n(data.margin.level_agree_pct, 1)}%</td></tr>
                   <tr><td>{t("Alert keduanya / terlewat / palsu (titik)")}</td><td className="mono">{data.margin.alert_both} / <b style={{ color: data.margin.alert_missed ? "#B42318" : undefined }}>{data.margin.alert_missed}</b> / {data.margin.alert_false}</td></tr>
                   <tr><td>{t("Menit ≥ ADVISORY: terukur / ECD ⓥ")}</td><td className="mono">{data.margin.alert_minutes_measured} / {data.margin.alert_minutes_virtual}</td></tr>

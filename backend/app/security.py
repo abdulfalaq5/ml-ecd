@@ -34,7 +34,9 @@ PERM = {
     "model_gate": _ADMIN,
     "model_promote": _ADMIN,
     "users": _ADMIN,
-    "well_edit": _ADMIN,
+    "well_edit": _ALL,          # klien 5 Des: User boleh membuat/mengubah sumur & rig (mis. ganti peran)
+    "well_delete": _ADMIN,      # hapus sumur/rig beserta datanya
+    "upload_other_well": _ADMIN,
 }
 
 oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login")

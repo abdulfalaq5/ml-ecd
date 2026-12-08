@@ -1,7 +1,7 @@
 """Margin terhadap PPFG approved (docs Bab 8.1).
 
-margin atas  = FG_min − ECD (di bit dan titik FG_min terendah open hole shoe→hole depth)
-margin bawah = ECD − max(PP, SFG) di bit (usulan, menunggu Geomechanics)
+margin ke FG  = FG_min − ECD (di bit dan titik FG_min terendah open hole shoe→hole depth)
+margin ke PP = ECD − max(PP, SFG) di bit (usulan, menunggu Geomechanics)
 margin statis = MW − max(PP, SFG) terburuk di open hole (berlaku saat pumps off)
 """
 from __future__ import annotations

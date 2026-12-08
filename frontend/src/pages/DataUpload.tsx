@@ -4,6 +4,7 @@ import { useApp, useFetch } from "../lib/ctx";
 import { dateOnly, ft, n, wib , toLocalInput } from "../lib/fmt";
 import { Err, Kpi, WellSelect } from "../components/ui";
 import { WellboreCard } from "../components/Wellbore";
+import { RigWells } from "../components/RigWells";
 import { t } from "../lib/i18n";
 
 const SEG: Record<string, [string, string]> = {
@@ -13,7 +14,10 @@ const LVL: Record<string, string> = { ok: "#1E9E5A", warn: "#E07A10", info: "#2F
 const RECS: [string, string][] = [["1_time", "01 IDS Rig · time"], ["1_depth", "01 IDS Rig · depth"], ["2_time", "02 MWD/PWD · time"], ["2_depth", "02 MWD/PWD · depth"], ["3_depth", "03 PPFG"], ["4_depth", "04 Mud Weight"], ["7_depth", "07 Survey"]];
 
 export default function DataUpload() {
-  const { wellId, well, can, reloadWells } = useApp();
+  const { wellId, well, can, reloadWells, setWellId } = useApp();
+  // klien 5 Des: masuk Data & Upload selalu lewat halaman transit Rig & Sumur, bukan langsung ke sumur terakhir
+  const [picked, setPicked] = useState(false);
+  const rigs = useFetch<any[]>(() => api.get("/rigs"), [picked]);
   const q = useFetch<any>(() => (wellId ? api.get(`/wells/${wellId}/quality`) : null), [wellId]);
   const files = useFetch<any[]>(() => (wellId ? api.get(`/wells/${wellId}/files`) : null), [wellId]);
   const [busy, setBusy] = useState(false); const [res, setRes] = useState<any[] | null>(null); const [msg, setMsg] = useState<string | null>(null);
@@ -21,11 +25,9 @@ export default function DataUpload() {
   const [tz, setTz] = useState("WIB");
   const [ppfgOk, setPpfgOk] = useState(false);
   const [otherOk, setOtherOk] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newRole, setNewRole] = useState("shadow");
   const [edit, setEdit] = useState<any | null>(null);
   const [secProposal, setSecProposal] = useState<any[] | null>(null);
-  const wellEdit = (rathole?: any) => setEdit({ name: well!.name, field: well!.field, section: well!.section, shoe_md: well!.shoe_md, role: well!.role, status: well!.status, notes: well!.notes, rathole: rathole ?? (well!.rathole ? { ...well!.rathole } : null) });
+  const wellEdit = (rathole?: any) => setEdit({ name: well!.name, rig_id: well!.rig_id ?? null, field: well!.field, section: well!.section, shoe_md: well!.shoe_md, role: well!.role, status: well!.status, notes: well!.notes, rathole: rathole ?? (well!.rathole ? { ...well!.rathole } : null) });
   const inp = useRef<HTMLInputElement>(null);
 
   const upload = async (fl: FileList | null) => {
@@ -41,28 +43,34 @@ export default function DataUpload() {
     catch (e: any) { setMsg(e.message); } finally { setBusy(false); if (inp.current) inp.current.value = ""; }
   };
   const scan = async () => { setBusy(true); try { const r = await api.post("/ingest/scan"); setRes(r.processed.flatMap((p: any) => p.results.map((x: any) => ({ ...x, file: `${p.well}/${x.file}` })))); await reloadWells(); q.reload(); files.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
-  const create = async () => { try { await api.post("/wells", { name: newName, role: newRole }); setNewName(""); setNewRole("shadow"); await reloadWells(); } catch (e: any) { setMsg(e.message); } };
   const saveWell = async () => { try { await api.put(`/wells/${wellId}`, edit); setEdit(null); await reloadWells(); q.reload(); } catch (e: any) { setMsg(e.message); } };
   const signoff = async () => { try { await api.post(`/wells/${wellId}/qc/signoff`); q.reload(); } catch (e: any) { setMsg(e.message); } };
   const d = q.data;
   const tl = d?.timeline || [];
   const T0 = tl.length ? new Date(tl[0].t0).getTime() : 0, T1 = tl.length ? new Date(tl[tl.length - 1].t1).getTime() : 1;
 
+  if (!picked || !well) return (
+    <>
+      <div className="top"><h1>{t("Data & Upload")}</h1><span className="muted small">{t("Rig & Sumur")}</span></div>
+      <RigWells onOpen={(id) => { setWellId(id); setPicked(true); setRes(null); setMsg(null); setEdit(null); }} />
+    </>
+  );
+
   return (
     <>
-      <div className="top"><h1>{t("Data & Upload")}</h1><WellSelect /><span className="sp" />
-        {can("well_edit") && <><input placeholder={t("nama sumur baru")} value={newName} onChange={(e) => setNewName(e.target.value)} /><select value={newRole} onChange={(e) => setNewRole(e.target.value)} title={t("shadow = sumur berjalan, tidak ikut training · train = ikut training · blind = sumur uji tetap · case = studi kasus")}><option value="shadow">{t("shadow (sumur berjalan)")}</option><option value="train">{t("train")}</option><option value="blind">{t("blind")}</option><option value="case">{t("case")}</option></select><button onClick={create} disabled={!newName}>{t("+ Sumur")}</button></>}
-      </div>
+      <div className="top"><h1>{t("Data & Upload")}</h1><button onClick={() => { setPicked(false); setEdit(null); }}>{t("← Rig & Sumur")}</button><WellSelect /><span className="sp" /></div>
       <Err e={msg || q.err} />
       {well && (
         <div className="card" style={{ marginBottom: 12 }}>
           <div className="row">
-            <b>{well.name}</b><span className="chip">{t("peran:")}{" "}{well.role}</span><span className="chip" title={t("Dihitung otomatis dari survey Rec 07 (maks inklinasi < 10° Vertical, ≥ 80° Horizontal, drop ≥ 15° S, selain itu J). Sumur yang masih dibor dinilai dari survey sejauh ini.")}>{t("tipe:")}{" "}{well.well_type ?? t("belum ada survey")}</span><span className="chip">{t("section")}{" "}{well.section || "—"}</span><span className="chip">{t("shoe")}{" "}{ft(well.shoe_md)}{" "}{t("ft")}</span>{well.rathole && <span className="chip" style={{ color: "#8A4B00" }}>{t("rathole")}{" "}{ft(well.rathole.top_md)}–{ft(well.rathole.base_md)}{" "}{t("ft")}</span>}
+            {well.rig && <span className="muted">{well.rig} /</span>}<b>{well.name}</b><span className="chip">{t("peran:")}{" "}{well.role}</span><span className="chip" title={t("Dihitung otomatis dari survey Rec 07 (maks inklinasi < 10° Vertical, ≥ 80° Horizontal, drop ≥ 15° S, selain itu J). Sumur yang masih dibor dinilai dari survey sejauh ini.")}>{t("tipe:")}{" "}{well.well_type ?? t("belum ada survey")}</span><span className="chip">{t("section")}{" "}{well.section || "—"}</span><span className="chip">{t("shoe")}{" "}{ft(well.shoe_md)}{" "}{t("ft")}</span>{well.rathole && <span className="chip" style={{ color: "#8A4B00" }}>{t("rathole")}{" "}{ft(well.rathole.top_md)}–{ft(well.rathole.base_md)}{" "}{t("ft")}</span>}
             {well.aliases?.length > 0 && <span className="muted small">{t("alias WID:")}{" "}{well.aliases.join(", ")}</span>}
             <span className="sp" />{can("well_edit") && <button onClick={() => wellEdit()}>{t("Edit sumur")}</button>}
           </div>
           {edit && (
             <div className="row" style={{ marginTop: 10 }}>
+              <label className="f">{t("Nama sumur")}<input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+              <label className="f">{t("Rig")}<select value={edit.rig_id ?? ""} onChange={(e) => setEdit({ ...edit, rig_id: e.target.value ? Number(e.target.value) : null })}><option value="">{t("(tanpa rig)")}</option>{(rigs.data || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
               <label className="f">{t("Section")}<input value={edit.section} onChange={(e) => setEdit({ ...edit, section: e.target.value })} placeholder='8-1/2"' /></label>
               <label className="f">{t("Shoe MD (ft)")}<input type="number" value={edit.shoe_md ?? ""} onChange={(e) => setEdit({ ...edit, shoe_md: e.target.value ? Number(e.target.value) : null })} /></label>
               <label className="f">{t("Peran")}<select value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{["train", "blind", "case", "shadow"].map((r) => <option key={r}>{r}</option>)}</select></label>
@@ -93,7 +101,7 @@ export default function DataUpload() {
               <select value={mode} onChange={(e) => setMode(e.target.value)}><option value="append">{t("append (lewati duplikat)")}</option><option value="replace">{t("replace (timpa timestamp sama)")}</option></select>
               <select value={tz} onChange={(e) => setTz(e.target.value)} title={t("Zona waktu kolom waktu di file bila tidak tertulis offset-nya")}><option value="WIB">{t("waktu file: WIB")}</option><option value="UTC">{t("waktu file: UTC")}</option></select>
               {can("ppfg_approve") && <label className="small" title={t("PPFG (Rec 03) di file ini sudah approved oleh Navita / Geomechanics: langsung dipakai untuk margin & alert, versi approved lama jadi superseded")}><input type="checkbox" checked={ppfgOk} onChange={(e) => setPpfgOk(e.target.checked)} />{" "}{t("PPFG sudah approved di sumber")}</label>}
-              {can("well_edit") && <label className="small" title={t("Terima file yang nama WELL / WID-nya milik sumur lain (mis. WID berisi nama rig). Berlaku untuk satu kali upload.")}><input type="checkbox" checked={otherOk} onChange={(e) => setOtherOk(e.target.checked)} />{" "}{t("File memang untuk sumur ini")}</label>}
+              {can("upload_other_well") && <label className="small" title={t("Terima file yang nama WELL / WID-nya milik sumur lain (mis. WID berisi nama rig). Berlaku untuk satu kali upload.")}><input type="checkbox" checked={otherOk} onChange={(e) => setOtherOk(e.target.checked)} />{" "}{t("File memang untuk sumur ini")}</label>}
               {can("upload") && <button onClick={scan} disabled={busy}>{t("Scan folder inbox")}</button>}
               {busy && <span className="muted small">{t("memproses…")}</span>}
             </div>

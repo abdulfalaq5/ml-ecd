@@ -101,7 +101,7 @@ def _role_note(role: str) -> str | None:
 
 
 def _level(margin: np.ndarray, th: dict) -> np.ndarray:
-    """Level dari margin atas (FG − ECD): 0 NORMAL, 1 ADVISORY, 2 WARNING, 3 CRITICAL; NaN → -1."""
+    """Level dari margin ke FG (FG − ECD): 0 NORMAL, 1 ADVISORY, 2 WARNING, 3 CRITICAL; NaN → -1."""
     lv = np.zeros(len(margin), int)
     lv[margin <= th["advisory_margin"]] = 1
     lv[margin <= th["warning_margin"]] = 2

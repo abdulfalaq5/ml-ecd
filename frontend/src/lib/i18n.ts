@@ -33,3 +33,13 @@ export function t(s: string, vars?: Record<string, unknown>): string {
 
 /** Daftar teks yang belum diterjemahkan pada sesi ini (untuk dicek di console: __i18nMissing()). */
 (globalThis as any).__i18nMissing = () => [...missing];
+
+/** Terjemahkan teks alasan dari backend (bahasa Indonesia), termasuk gabungan "label — catatan" dan teks bervariabel. */
+export function reasonText(s: string | null | undefined): string {
+  if (!s) return "";
+  let m = s.match(/^data terakhir (\d+) mnt lalu$/);
+  if (m) return t("data terakhir {p0} mnt lalu", { p0: m[1] });
+  m = s.match(/^gagal hitung: (.*)$/);
+  if (m) return t("gagal hitung: {p0}", { p0: m[1] });
+  return s.split(" — ").map((x) => t(x)).join(" — ");
+}

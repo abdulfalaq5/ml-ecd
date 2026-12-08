@@ -18,7 +18,8 @@ export const ROLES_NOTE: Record<string, string> = {
   model_gate: "Admin",
   model_promote: "Admin",
   users: "Admin",
-  well_edit: "Admin",
+  well_edit: "Admin, User",
+  well_delete: "Admin",
 };
 
 export const FLOWS: Flow[] = [
@@ -72,7 +73,7 @@ export const FLOWS: Flow[] = [
 export const MENUS: MenuGuide[] = [
   {
     key: "overview", title: "0 · Overview", path: "/",
-    purpose: "Summary cards for all active wells: alert level, latest ECD, upper/lower margin, operating state, ECD sparkline and when data last arrived. Auto-refresh every 60 s.",
+    purpose: "Summary cards for all active wells: alert level, latest ECD, upper/margin to PP, operating state, ECD sparkline and when data last arrived. Auto-refresh every 60 s.",
     when: "Right after login, or to see which well needs attention.",
     controls: [
       { name: "Well card (click)", desc: "Selects that well and opens Live Monitor." },
@@ -130,8 +131,9 @@ export const MENUS: MenuGuide[] = [
     purpose: "Manage wells and data: create wells, upload files, scan the watch folder, view ingested files, QC findings, record completeness, coverage timeline, edit well info, and QC sign-off.",
     when: "New data from Navita / rig / SLB / Halliburton, or well info (sections, shoe, role, rathole, MW) needs changing.",
     controls: [
-      { name: "+ Well (with role choice)", desc: "Creates a new well with the typed name. Default role is shadow (active well, not used for training). Choose train only for training-data wells.", who: ROLES_NOTE.well_edit },
-      { name: "Edit well", desc: "Edit field, the label of the current section, shoe MD, role (train/blind/case/shadow), status, notes and the rathole zone. The 'Section' field here is only a label; the section list lives in the Sections & hole card. Click Save afterwards (the 'role: …' chip changes only after saving).", who: ROLES_NOTE.well_edit },
+      { name: "Rigs & Wells (start page)", desc: "Data & Upload always opens on the list of rigs and their wells. + Rig creates a rig; + Well in a rig's card creates a well in that rig (default role shadow; train only for training-data wells). Open enters the well; ← Rigs & Wells goes back to the list.", who: ROLES_NOTE.well_edit },
+      { name: "Delete / Delete rig", desc: "Deletes a well with all its data, or a rig (choose whether its wells are deleted too). Confirm by typing the name. Cannot be undone.", who: ROLES_NOTE.well_delete },
+      { name: "Edit well", desc: "Edit the well name, rig, field, the label of the current section, shoe MD, role (train/blind/case/shadow), status, notes and the rathole zone. The 'Section' field here is only a label; the section list lives in the Sections & hole card. Click Save afterwards (the 'role: …' chip changes only after saving).", who: ROLES_NOTE.well_edit },
       { name: "Type chip", desc: "Well type (Horizontal / J / S / Vertical) computed automatically from the Rec 07 survey. A well still being drilled is judged on the survey so far." },
       { name: "Wellbore geometry (Upload WBG Excel / Edit geometry)", desc: "Field Wellbore Geometry report format: Hole Profile table (section, diameter, start/end MD) and Tubulars table (casing OD, ID, weight, grade, start MD, shoe MD). Upload WBG Excel reads the file for review first, then Save geometry. The wellbore schematic and ratholes are computed automatically (rathole = casing shoe → its hole TD; ≥ 50 ft is flagged as a study zone candidate, with a Use as rathole zone button). Apply to Section & hole fills the section table from the geometry without discarding PV/YP, string, PWD offset and valid-from. Wells without geometry show a schematic estimated from section data.", who: ROLES_NOTE.well_edit },
       { name: "Rathole effective from", desc: "Rathole zone only: the time the casing was set shallower than the previous section TD, leaving open hole below the shoe. Normal wells: leave empty. Not the bit-on-bottom time.", who: ROLES_NOTE.well_edit },
@@ -304,9 +306,12 @@ export const HOWTOS: HowTo[] = [
     steps: ["Enter the Username and Password of your local account.", "Click the eye icon in the password field to show/hide the password.", "Click Sign in.", "Forgot the password? Ask an Admin to Reset password in Settings."] },
   { id: "ganti-pw", title: "How to change your own password", keywords: "change password my account security", menu: "pengaturan",
     steps: ["Open S · Settings.", "Under My account enter the old password and the new password (minimum 8 characters).", "Click Change password."] },
-  { id: "tambah-sumur", title: "How to add a new well", keywords: "create well new add room", menu: "data", who: ROLES_NOTE.well_edit,
-    steps: ["Open 4 · Data & Upload.", "Type the well name in the 'new well name' box (same as the Navita room name).", "Choose the role next to it: shadow (default) for a well being drilled; train only for training-data wells.", "Click + Well, then select that well in Room.", "Fill the Sections & hole table (hole size, shoe, PWD sensor offset). Shoe MD can be set in Edit well → Save."],
-    note: "A well with the train role is used in the next training, so it is no longer an honest test for the model." },
+  { id: "tambah-sumur", title: "How to add a new rig and well", keywords: "create well new add room rig", menu: "data", who: ROLES_NOTE.well_edit,
+    steps: ["Open 4 · Data & Upload. The first page is always the Rigs & Wells list.", "New rig: type the rig name (e.g. BDSI 60) in the top box, click + Rig.", "New well: in the rig's card type the well name (e.g. GW335), pick a role (shadow for a well being drilled; train only for training-data wells), click + Well. The well opens right away.", "Fill in the Sections & hole table (hole size, shoe, PWD sensor offset). Shoe MD, name and rig can be changed in Edit well → Save.", "Go back to the list with ← Rigs & Wells."],
+    note: "A train well is used in the next training, so it is no longer an honest test for the model. Renaming a well: the old name is kept as an alias for uploads." },
+  { id: "hapus-sumur", title: "How to delete a well or rig", keywords: "delete remove well rig redo data", menu: "data", who: ROLES_NOTE.well_delete,
+    steps: ["Open 4 · Data & Upload (Rigs & Wells list).", "Delete a well: click Delete on its row, type the well name to confirm. All its data is deleted (time/depth, files, MW, PPFG, survey, events, reports).", "Delete a rig: click Delete rig. If the rig has wells, choose OK to delete those wells too, or Cancel to delete only the rig (the wells stay, without a rig). Type the rig name to confirm."],
+    note: "Cannot be undone. To redo, create the well again and re-upload its files." },
   { id: "upload", title: "How to upload Navita LAS / CSV / zip data", keywords: "upload file las csv zip data record ingest load data", menu: "data", who: ROLES_NOTE.upload,
     steps: ["Open 4 · Data & Upload and select the well in Room.", "Choose the mode: append (normal) or replace (correction file).", "Click choose file and pick one or more .las/.csv/.zip files.", "Wait for the result: each file shows the recognised record, row count and QC findings."],
     note: "Files > 100 MB cannot go through the domain (Cloudflare limit): put them in the server watch folder and click Scan inbox folder. For the upload order of an active well see 'How to do the daily upload for a shadow well'." },
@@ -442,7 +447,7 @@ export const TERMS: Term[] = [
   { term: "Wellbore geometry / automatic rathole", desc: "Hole + casing geometry per well. Rathole = the interval from a casing shoe to the TD of the hole it was set in. A short rathole (shoe track ±10–15 ft) is normal; ≥ 50 ft becomes a rathole study zone candidate. The ECD ⓥ model does not use the rathole as an input (feature: hole size at the bit); rathole risk (cuttings settling, pack-off) is monitored by anomaly detection and the Rathole Case Study.", keywords: "wellbore geometry wbg hole profile tubulars casing shoe rathole schematic" },
   { term: "Well type", desc: "Horizontal (max inclination ≥ 80°), J (build-hold), S (drop-off ≥ 15° from max), Vertical (< 10°), computed from the Rec 07 survey. A well still being drilled is judged on the survey so far.", keywords: "well type j s horizontal vertical room group survey inclination" },
   { term: "PPFG", desc: "Pore pressure & fracture gradient (Rec 03 or manual input per MD interval): PP, SFG, FG min/max. Only the approved version is used.", keywords: "pp sfg fg rec 03" },
-  { term: "Upper / lower margin", desc: "Upper margin = FG_min − ECD (at the bit and the weakest open-hole point). Lower margin = ECD − max(PP, SFG)." },
+  { term: "Upper / margin to PP", desc: "Margin to FG = FG_min − ECD (at the bit and the weakest open-hole point). Margin to PP = ECD − max(PP, SFG)." },
   { term: "Alert level", desc: "NORMAL, ADVISORY, WARNING, CRITICAL, UNAVAILABLE (cannot be computed). INFO is used for operational events." },
   { term: "LOWO", desc: "Leave-one-well-out: cross-validation holding out one train well at a time. Used to pick the model.", keywords: "cross validation" },
   { term: "Blind well", desc: "Fixed test well never used for training. Its accuracy is the most honest test." },

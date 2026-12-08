@@ -5,7 +5,8 @@ import { useApp, useFetch } from "../lib/ctx";
 import { ago, C, ft, n, RATHOLE, STATE_LABEL, wib, toLocalInput } from "../lib/fmt";
 import { EChart, Err, Evidence, Kpi, Level, WellSelect, ZoneTag } from "../components/ui";
 import { buildTracks, CHANNELS, PRESETS } from "../components/tracks";
-import { t } from "../lib/i18n";
+import { DeltaEcd } from "./Overview";
+import { t, reasonText } from "../lib/i18n";
 
 const WINDOWS = [["30 mnt", 30], ["1 jam", 60], ["3 jam", 180], ["6 jam", 360], ["12 jam", 720]] as const;
 
@@ -78,10 +79,11 @@ export default function LiveMonitor() {
           <div className="kpis">
             <Kpi l={ecdLabel} v={n(sn.ecd)} color={C.ecd} s={(sn.ecd_lo != null ? t("interval {p0}–{p1} ppg", { p0: n(sn.ecd_lo), p1: n(sn.ecd_hi) }) : sn.ecd_kind === "m" ? t("terukur PWD") : "—") + (sn.ecd_kind === "v" && sn.cal_offset != null && Math.abs(sn.cal_offset) >= 0.01 ? t(" · terkalibrasi PWD {p0}{p1} ({p2} j lalu)", { p0: sn.cal_offset > 0 ? "+" : "", p1: n(sn.cal_offset), p2: n(sn.cal_age_h, 1) }) : "")} />
             <Kpi l={t("FG_min bit / open hole")} v={`${n(sn.fg_bit, 1)} / ${n(sn.fg_oh, 1)}`} color={C.fg} s={sn.fg_oh_md ? t("titik terlemah OH @{p0} ft", { p0: ft(sn.fg_oh_md) }) : t("shoe belum diisi / PPFG kosong")} />
-            <Kpi l={t("Margin atas bit · OH")} v={`${n(sn.margin_up_bit, 1)} · ${n(sn.margin_up_oh, 1)}`} s={sn.interval_half ? t("±{p0} dari interval", { p0: n(sn.interval_half) }) : ""} />
-            <Kpi l={t("Margin bawah (ECD − max(PP,SFG))")} v={n(sn.margin_low, 1)} s={t("batas bawah {p0}", { p0: n(sn.lower_bit, 1) })} color={sn.margin_low != null && sn.margin_low < 0.25 ? "#E07A10" : undefined} />
+            <Kpi l={t("ΔECD (ECD − MW)")} v={<DeltaEcd v={sn.delta_ecd} size={22} />} s={t("MW {p0} ppg · alert bila > 1 ppg", { p0: n(sn.mw, 1) })} />
+            <Kpi l={t("Margin ke FG (bit · OH)")} v={`${n(sn.margin_up_bit, 1)} · ${n(sn.margin_up_oh, 1)}`} s={sn.interval_half ? t("±{p0} dari interval", { p0: n(sn.interval_half) }) : ""} />
+            <Kpi l={t("Margin ke PP (ECD − max(PP,SFG))")} v={n(sn.margin_low, 1)} s={t("batas bawah {p0}", { p0: n(sn.lower_bit, 1) })} color={sn.margin_low != null && sn.margin_low < 0.25 ? "#E07A10" : undefined} />
             <Kpi l={t("Margin statis (pumps off)")} v={n(sn.margin_static, 1)} s={t("MW {p0} vs batas bawah OH {p1}", { p0: n(sn.mw, 1), p1: n(sn.lower_oh, 1) })} color={sn.margin_static != null && sn.margin_static < 0 ? "#D63A40" : undefined} />
-            <Kpi l={t("Tingkat alert")} v={<Level v={sn.level} big />} s={sn.reason || t("tidak ada anomali terdeteksi")} />
+            <Kpi l={t("Tingkat alert")} v={<Level v={sn.level} big />} s={reasonText(sn.reason) || t("tidak ada anomali terdeteksi")} />
           </div>
         </>
       )}
@@ -153,11 +155,11 @@ function PressureWindow({ sn, meta }: { sn: any; meta: any }) {
   return (
     <div className="card">
       <h3>{t("Pressure window")}</h3>
-      <div className="muted small">{meta?.ppfg ? t("PPFG v{p0} {p1}", { p0: meta.ppfg.version, p1: meta.ppfg.status }) : t("PPFG belum approved")}{" "}{t("· bit")}{" "}{ft(sn.bit_depth)}{" "}{t("ft · shoe")}{" "}{ft(meta?.shoe_md)}{" "}{t("ft")}</div>
+      <div className="muted small">{meta?.ppfg ? t("PPFG v{p0} {p1}", { p0: meta.ppfg.version, p1: meta.ppfg.status }) : t("PPFG belum approved")}{" "}{t("· bit")}{" "}{ft(sn.bit_depth)}{" "}{t("ft")}{(meta?.shoes || []).map((x: any) => ` · ${x.label} ${ft(x.md)} ft`).join("")}</div>
       <EChart option={option} height={170} />
       <div className="small mono" style={{ display: "grid", gap: 2 }}>
-        <span>{t("Margin atas bit:")}{" "}{n(sn.margin_up_bit)}</span><span>{t("Margin atas OH:")}{" "}{n(sn.margin_up_oh)}</span>
-        <span>{t("Margin bawah:")}{" "}{n(sn.margin_low)}</span><span>{t("Margin statis:")}{" "}{n(sn.margin_static)}</span>
+        <span>{t("Margin ke FG bit:")}{" "}{n(sn.margin_up_bit)}</span><span>{t("Margin ke FG OH:")}{" "}{n(sn.margin_up_oh)}</span>
+        <span>{t("Margin ke PP:")}{" "}{n(sn.margin_low)}</span><span>{t("Margin statis:")}{" "}{n(sn.margin_static)}</span>
       </div>
       <p className="note">{t("Uncertainty FG tidak tersedia di Rec 03. Saat pumps off, ECD dinamis disuppress; yang dibandingkan MW vs batas bawah.")}</p>
     </div>

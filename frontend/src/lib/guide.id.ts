@@ -24,7 +24,8 @@ export const ROLES_NOTE: Record<string, string> = {
   model_gate: "Admin",
   model_promote: "Admin",
   users: "Admin",
-  well_edit: "Admin",
+  well_edit: "Admin, User",
+  well_delete: "Admin",
 };
 
 export const FLOWS: Flow[] = [
@@ -78,7 +79,7 @@ export const FLOWS: Flow[] = [
 export const MENUS: MenuGuide[] = [
   {
     key: "overview", title: "0 · Overview", path: "/",
-    purpose: "Ringkasan semua sumur aktif dalam bentuk kartu: tingkat alert, ECD terakhir, margin atas/bawah, state operasi, sparkline ECD, dan kapan data terakhir masuk. Refresh otomatis tiap 60 detik.",
+    purpose: "Ringkasan semua sumur aktif dalam bentuk kartu: tingkat alert, ECD terakhir, margin ke FG/bawah, state operasi, sparkline ECD, dan kapan data terakhir masuk. Refresh otomatis tiap 60 detik.",
     when: "Pertama kali login atau saat ingin tahu sumur mana yang perlu perhatian.",
     controls: [
       { name: "Kartu sumur (klik)", desc: "Memilih sumur itu lalu membuka Live Monitor." },
@@ -135,8 +136,9 @@ export const MENUS: MenuGuide[] = [
     purpose: "Mengelola sumur dan data: membuat sumur, upload file, scan folder pantau, melihat file ter-ingest, temuan QC, kelengkapan record, timeline cakupan, mengedit info sumur, dan QC sign-off.",
     when: "Ada data baru dari Navita / rig / SLB / Halliburton, atau info sumur (section, shoe, peran, rathole, MW) perlu diubah.",
     controls: [
-      { name: "+ Sumur (dengan pilihan peran)", desc: "Membuat sumur baru dengan nama yang diketik. Peran default shadow (sumur berjalan, tidak ikut training). Pilih train hanya untuk sumur data training.", who: ROLES_NOTE.well_edit },
-      { name: "Edit sumur", desc: "Mengubah field, label section yang sedang berjalan, shoe MD, peran (train/blind/case/shadow), status, catatan, dan zona rathole. Kolom 'Section' di sini hanya label; daftar section ada di kartu Section & lubang. Setelah mengubah, klik Simpan (chip 'peran: …' di atas baru berubah setelah disimpan).", who: ROLES_NOTE.well_edit },
+      { name: "Rig & Sumur (halaman awal)", desc: "Data & Upload selalu dibuka di daftar rig beserta sumurnya. + Rig membuat rig; + Sumur di kartu rig membuat sumur di rig itu (peran default shadow; train hanya untuk sumur data training). Buka masuk ke sumur; ← Rig & Sumur kembali ke daftar.", who: ROLES_NOTE.well_edit },
+      { name: "Hapus / Hapus rig", desc: "Menghapus sumur beserta semua datanya, atau rig (pilih ikut menghapus sumurnya atau tidak). Konfirmasi dengan mengetik namanya. Tidak bisa dibatalkan.", who: ROLES_NOTE.well_delete },
+      { name: "Edit sumur", desc: "Mengubah nama sumur, rig, field, label section yang sedang berjalan, shoe MD, peran (train/blind/case/shadow), status, catatan, dan zona rathole. Kolom 'Section' di sini hanya label; daftar section ada di kartu Section & lubang. Setelah mengubah, klik Simpan (chip 'peran: …' di atas baru berubah setelah disimpan).", who: ROLES_NOTE.well_edit },
       { name: "Wellbore geometry (Upload Excel WBG / Ubah geometry)", desc: "Format laporan Wellbore Geometry lapangan: tabel Hole Profile (section, diameter, start/end MD) dan Tubulars (casing OD, ID, berat, grade, start MD, shoe MD). Upload Excel WBG membaca file untuk ditinjau dulu, lalu Simpan geometry. Skema sumur dan rathole dihitung otomatis (rathole = shoe casing → TD lubangnya; ≥ 50 ft ditandai kandidat zona studi, dengan tombol Pakai sebagai zona rathole). Terapkan ke Section & lubang mengisi tabel section dari geometry tanpa membuang PV/YP, string, offset PWD, dan berlaku sejak. Sumur tanpa geometry menampilkan skema perkiraan dari data section.", who: ROLES_NOTE.well_edit },
       { name: "Rathole berlaku sejak", desc: "Khusus zona rathole: waktu casing selesai di-set lebih dangkal dari TD section sebelumnya sehingga ada open hole di bawah shoe. Sumur biasa: kosongkan. Bukan waktu bit on bottom.", who: ROLES_NOTE.well_edit },
       { name: "Section & lubang (+ Isi section / Ubah section)", desc: "Satu baris per section: mulai hole depth, hole size, shoe casing yang dilewati, ID casing, string, PV/YP, offset sensor PWD (kosong = 40 ft). Masuk section baru = tambah baris. 'Berlaku sejak' di tabel ini opsional, hanya untuk casing yang di-set lebih dangkal.", who: ROLES_NOTE.well_edit },
@@ -305,9 +307,12 @@ export const HOWTOS: HowTo[] = [
     steps: ["Isi Username dan Password akun lokal.", "Klik ikon mata di kolom password untuk menampilkan/menyembunyikan password.", "Klik Masuk.", "Lupa password? Minta Admin melakukan Reset password di Pengaturan."] },
   { id: "ganti-pw", title: "Cara mengganti password sendiri", keywords: "ubah password akun saya keamanan", menu: "pengaturan",
     steps: ["Buka S · Pengaturan.", "Di bagian Akun saya isi password lama dan password baru (minimal 8 karakter).", "Klik Ganti password."] },
-  { id: "tambah-sumur", title: "Cara menambah sumur baru", keywords: "buat sumur well baru tambah room", menu: "data", who: ROLES_NOTE.well_edit,
-    steps: ["Buka 4 · Data & Upload.", "Ketik nama sumur di kotak 'nama sumur baru' (samakan dengan nama room Navita).", "Pilih peran di sebelahnya: shadow (default) untuk sumur yang sedang dibor; train hanya untuk sumur data training.", "Klik + Sumur, lalu pilih sumur itu di Room.", "Isi tabel Section & lubang (hole size, shoe, offset sensor PWD). Shoe MD bisa diisi di Edit sumur → Simpan."],
-    note: "Sumur berperan train akan ikut training berikutnya, sehingga tidak lagi menjadi uji yang jujur untuk model." },
+  { id: "tambah-sumur", title: "Cara menambah rig dan sumur baru", keywords: "buat sumur well baru tambah room rig", menu: "data", who: ROLES_NOTE.well_edit,
+    steps: ["Buka 4 · Data & Upload. Halaman pertama selalu daftar Rig & Sumur.", "Rig baru: ketik nama rig (mis. BDSI 60) di kotak atas, klik + Rig.", "Sumur baru: di kartu rig-nya ketik nama sumur (mis. GW335), pilih peran (shadow untuk sumur yang sedang dibor; train hanya untuk sumur data training), klik + Sumur. Sumur langsung terbuka.", "Isi tabel Section & lubang (hole size, shoe, offset sensor PWD). Shoe MD, nama, dan rig bisa diubah di Edit sumur → Simpan.", "Kembali ke daftar dengan tombol ← Rig & Sumur."],
+    note: "Sumur berperan train akan ikut training berikutnya, sehingga tidak lagi menjadi uji yang jujur untuk model. Ganti nama sumur: nama lama tetap dikenali sebagai alias saat upload." },
+  { id: "hapus-sumur", title: "Cara menghapus sumur atau rig", keywords: "hapus delete sumur rig ulang data", menu: "data", who: ROLES_NOTE.well_delete,
+    steps: ["Buka 4 · Data & Upload (daftar Rig & Sumur).", "Hapus sumur: klik Hapus di baris sumurnya, ketik nama sumur untuk konfirmasi. Semua datanya ikut terhapus (time/depth, file, MW, PPFG, survey, event, laporan).", "Hapus rig: klik Hapus rig. Bila rig punya sumur, pilih OK untuk ikut menghapus sumur-sumurnya, atau Cancel untuk menghapus rig saja (sumur tetap ada tanpa rig). Ketik nama rig untuk konfirmasi."],
+    note: "Tidak bisa dibatalkan. Untuk mengulang, buat sumur lagi lalu upload ulang filenya." },
   { id: "upload", title: "Cara upload data LAS / CSV / zip Navita", keywords: "upload unggah file las csv zip data record ingest masukkan data", menu: "data", who: ROLES_NOTE.upload,
     steps: ["Buka 4 · Data & Upload dan pilih sumur di Room.", "Pilih mode: append (biasa) atau replace (file koreksi).", "Klik pilih file, pilih satu/beberapa file .las/.csv/.zip.", "Tunggu hasil: tiap file menampilkan record yang dikenali, jumlah baris, dan temuan QC."],
     note: "File > 100 MB tidak bisa lewat domain (batas Cloudflare): taruh di folder pantau server lalu klik Scan folder inbox. Untuk urutan upload sumur berjalan lihat 'Cara upload harian sumur shadow'." },
@@ -443,7 +448,7 @@ export const TERMS: Term[] = [
   { term: "Wellbore geometry / rathole otomatis", desc: "Geometri lubang + casing per sumur. Rathole = interval dari shoe casing ke TD lubang tempat casing di-set. Rathole pendek (shoe track ±10–15 ft) normal; ≥ 50 ft jadi kandidat zona studi rathole. Model ECD ⓥ tidak memakai rathole sebagai input (fitur: ukuran lubang di bit); risiko rathole (cutting mengendap, pack-off) dipantau lewat deteksi anomali dan Studi Kasus Rathole.", keywords: "wellbore geometry wbg hole profile tubulars casing shoe rathole skema schematic" },
   { term: "Tipe sumur", desc: "Horizontal (inklinasi maks ≥ 80°), J (build-hold), S (turun ≥ 15° dari maks), Vertical (< 10°), dihitung dari survey Rec 07. Sumur yang masih dibor dinilai dari survey sejauh ini.", keywords: "tipe sumur j s horizontal vertical room kelompok survey inklinasi" },
   { term: "PPFG", desc: "Pore pressure & fracture gradient (Rec 03 atau input manual per interval MD): PP, SFG, FG min/max. Hanya versi approved yang dipakai.", keywords: "pp sfg fg rec 03" },
-  { term: "Margin atas / bawah", desc: "Margin atas = FG_min − ECD (di bit dan titik terlemah open hole). Margin bawah = ECD − max(PP, SFG)." },
+  { term: "Margin ke FG / bawah", desc: "Margin ke FG = FG_min − ECD (di bit dan titik terlemah open hole). Margin ke PP = ECD − max(PP, SFG)." },
   { term: "Level alert", desc: "NORMAL, ADVISORY, WARNING, CRITICAL, UNAVAILABLE (tidak bisa dihitung). INFO dipakai untuk event operasi." },
   { term: "LOWO", desc: "Leave-one-well-out: uji silang dengan menahan satu sumur train bergantian. Dipakai memilih model.", keywords: "cross validation uji silang" },
   { term: "Sumur blind", desc: "Sumur uji tetap yang tidak pernah dipakai training. Akurasinya adalah uji paling jujur." },

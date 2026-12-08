@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..core import wellbore as wbg
 from ..core import sections as sec
 from ..core import tally as tly
 from ..core import trips as tp
@@ -97,7 +98,7 @@ def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
     shoe = (sec.section_at(w.sections, hmax, b) or {}).get("shoe_md") or w.shoe_md
     res = tp.analyze(df, shoe_md=shoe, unit=unit, targets=targets(db))
     return {"empty": False, "well": w.name, "t0": pd.Timestamp(a).isoformat(), "t1": pd.Timestamp(b).isoformat(),
-            "data_start": pd.Timestamp(lo).isoformat(), "data_end": pd.Timestamp(hi).isoformat(), "shoe_md": shoe, **res}
+            "data_start": pd.Timestamp(lo).isoformat(), "data_end": pd.Timestamp(hi).isoformat(), "shoe_md": shoe, "shoe_label": _shoe_label(w, shoe), **res}
 
 
 @router.get("/wells/{wid}/deviation")
@@ -115,7 +116,7 @@ def deviation(wid: int, db: Session = Depends(get_db), _: User = Depends(current
         computed = True
     sects = [{"from_md": s.get("from_md"), "hole_size": s.get("hole_size"), "shoe_md": s.get("shoe_md")} for s in (w.sections or [])]
     r = lambda v, k=2: None if pd.isna(v) else round(float(v), k)
-    return {"well": w.name, "n": int(len(sv)), "dls_computed": computed, "shoe_md": w.shoe_md, "sections": sects,
+    return {"well": w.name, "n": int(len(sv)), "dls_computed": computed, "shoe_md": w.shoe_md, "shoes": wbg.shoes(getattr(w, "geometry", None), w.sections, w.shoe_md), "sections": sects,
             "survey": [{"md": r(x.md, 1), "tvd": r(x.tvd, 1), "inc": r(x.inc), "azi": r(x.azi), "dls": r(x.dls)} for x in sv.itertuples()],
             "dls_max": r(sv["dls"].max()) if len(sv) else None, "inc_max": r(sv["inc"].max()) if len(sv) else None}
 
@@ -188,3 +189,11 @@ def bending(wid: int, tally: str | None = None, t0: str | None = None, t1: str |
     except ValueError:
         out["reason"] = "no_survey"
     return out
+
+
+def _shoe_label(w, shoe: float | None) -> str:
+    """'9-5/8" shoe' untuk shoe yang dipakai trip ini (cocok ±50 ft), selain itu 'shoe'."""
+    if shoe is None:
+        return "shoe"
+    near = [x for x in wbg.shoes(getattr(w, "geometry", None), getattr(w, "sections", None), w.shoe_md) if abs(x["md"] - shoe) <= wbg.SHOE_TOL_FT and x["od"]]
+    return near[0]["label"] if near else "shoe"

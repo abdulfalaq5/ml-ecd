@@ -13,6 +13,7 @@ from ..models import Setting
 DEFAULT_THRESHOLDS = {
     "advisory_margin": 0.5, "warning_margin": 0.25, "critical_margin": 0.0,
     "ecd_rise_ppg_5min": 0.2, "warning_persist_min": 2, "stale_min": 10,
+    "delta_ecd_ppg": 1.0,   # ΔECD = ECD acuan − MW saat pompa hidup (klien 5 Des: alert bila > 1 ppg)
 }
 LEVEL_ORDER = ["NORMAL", "ADVISORY", "WARNING", "CRITICAL"]
 RANK = {"UNAVAILABLE": -1, **{k: i for i, k in enumerate(LEVEL_ORDER)}}
@@ -64,6 +65,15 @@ def classify(df: pd.DataFrame, th: dict, detections: list[dict] | None = None) -
         reason[unav] = np.where(out["mw"][unav].isna(), "ECD ⓥ tidak tersedia: MW (Rec 04) kosong", "ECD ⓥ tidak tersedia: model/fitur wajib")
     else:
         reason[unav] = "ECD ⓥ tidak tersedia"
+
+    # ΔECD = ECD acuan − MW (pompa hidup). Tidak butuh PPFG, jadi tetap jalan di sumur tanpa PPFG.
+    if "mw" in out:
+        out["delta_ecd"] = (out["ecd_ref"] - out["mw"]).where(pumps_on)
+        big = (out["delta_ecd"] > th["delta_ecd_ppg"]) & (lvl == "NORMAL")
+        lvl[big] = "ADVISORY"
+        reason[big] = "ΔECD (ECD − MW) > batas"
+    else:
+        out["delta_ecd"] = np.nan
 
     # pumps off: yang dibandingkan MW vs batas bawah
     if "margin_static" in out and "state" in out:

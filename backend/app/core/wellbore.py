@@ -312,3 +312,18 @@ def estimate_since(df: pd.DataFrame, shoe_md: float, base_md: float, hold_h: flo
         if w.max() <= shoe_md + 30 and w.min() >= shoe_md - 60:
             return t
     return None
+
+
+def shoes(geometry: dict | None, sections: list[dict] | None, shoe_md: float | None = None) -> list[dict]:
+    """Daftar shoe casing untuk label grafik: [{md, od, label: '9-5/8" shoe'}], urut dangkal → dalam.
+    Sumber: geometry (WBG) bila ada, selain itu perkiraan dari section; shoe_md sumur ditambahkan bila belum tercakup."""
+    geom = geometry if geometry and geometry.get("casings") else from_sections(sections, None)
+    out = []
+    for c in (geom or {}).get("casings", []):
+        if c.get("shoe_md") is None:
+            continue
+        od = c.get("od")
+        out.append({"md": float(c["shoe_md"]), "od": od, "label": f"{fmt_in(od)} shoe" if od else "shoe"})
+    if shoe_md is not None and not any(abs(s["md"] - shoe_md) <= SHOE_TOL_FT for s in out):
+        out.append({"md": float(shoe_md), "od": None, "label": "shoe"})
+    return sorted(out, key=lambda s: s["md"])

@@ -19,7 +19,8 @@ export default function ProfilDepth() {
     if (data.mw?.md) series.push({ ...line("MW", data.mw.mw, data.mw.md, C.mw, false, 2), step: "end" });
     if (data.ecd_measured?.md) series.push({ type: "scatter", name: t("ECD terukur"), data: data.ecd_measured.md.map((m: number, i: number) => [data.ecd_measured.ecd[i], m]), symbolSize: 3, itemStyle: { color: C.ecd } });
     if (data.rathole) series.push({ type: "line", name: t("Zona rathole"), data: [], itemStyle: { color: RATHOLE }, markArea: { silent: true, itemStyle: { color: RATHOLE + "33", borderColor: RATHOLE, borderType: "dashed", borderWidth: 1 }, label: { show: true, position: "insideTopRight", color: "#8A4B00", fontSize: 11, formatter: t("rathole {p0}–{p1} ft", { p0: ft(data.rathole.top_md), p1: ft(data.rathole.base_md) }) }, data: [[{ yAxis: data.rathole.top_md }, { yAxis: data.rathole.base_md }]] } });
-    if (data.shoe_md) series.push({ type: "line", name: "Shoe", data: [], markLine: { symbol: "none", data: [{ yAxis: data.shoe_md }], lineStyle: { color: "#5B6775", type: "dotted" }, label: { formatter: t("shoe {p0} ft", { p0: ft(data.shoe_md) }), color: "#5B6775" } } });
+    const shoes = data.shoes?.length ? data.shoes : data.shoe_md ? [{ md: data.shoe_md, label: "shoe" }] : [];
+    if (shoes.length) series.push({ type: "line", name: "Shoe", data: [], markLine: { symbol: "none", data: shoes.map((x: any) => ({ yAxis: x.md, label: { formatter: `${x.label} ${ft(x.md)} ft`, color: "#5B6775" } })), lineStyle: { color: "#5B6775", type: "dotted" } } });
     return {
       backgroundColor: "transparent", animation: false, legend: { textStyle: { color: "#3A4552" }, top: 0 },
       grid: { left: 70, right: 30, top: 40, bottom: 40 }, tooltip: { ...TIP, trigger: "item" },
@@ -45,7 +46,7 @@ export default function ProfilDepth() {
             <div className="card">
               <h3>{t("Tabel interval (500 ft)")}</h3>
               <table>
-                <thead><tr><th>{t("Interval MD (ft)")}</th><th>{t("PP")}</th><th>{t("SFG")}</th><th>{t("MW")}</th><th>{t("ECD terukur (med)")}</th><th>{t("FG_min")}</th><th>{t("Margin bawah statis")}</th><th>{t("Margin atas")}</th><th>{t("Status")}</th></tr></thead>
+                <thead><tr><th>{t("Interval MD (ft)")}</th><th>{t("PP")}</th><th>{t("SFG")}</th><th>{t("MW")}</th><th>{t("ECD terukur (med)")}</th><th>{t("FG_min")}</th><th>{t("Margin ke PP statis")}</th><th>{t("Margin ke FG")}</th><th>{t("Status")}</th></tr></thead>
                 <tbody>
                   {data.intervals.length === 0 && <tr><td colSpan={9} className="muted">{t("Butuh Rec 03 (PPFG) dan Rec 04 (MW).")}</td></tr>}
                   {data.intervals.map((r: any, i: number) => (
@@ -56,7 +57,7 @@ export default function ProfilDepth() {
                   ))}
                 </tbody>
               </table>
-              <p className="note">{t("Margin bawah statis = MW − max(PP,SFG). Margin atas = FG_min − ECD terukur (median interval). Semua nilai ppg EMW pada TVD datum PPFG.")}</p>
+              <p className="note">{t("Margin ke PP statis = MW − max(PP,SFG). Margin ke FG = FG_min − ECD terukur (median interval). Semua nilai ppg EMW pada TVD datum PPFG.")}</p>
             </div>
           </div>
         </div>

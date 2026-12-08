@@ -171,7 +171,7 @@ function TallyEditor({ wellId, onSaved }: { wellId: number; onSaved: () => void 
 }
 
 /** Log vs depth format SLB hal. 5: kolom T&D | Bending moment | Kecepatan turun | Deviation (DLS & inklinasi). Kedalaman ke bawah. */
-function DepthLog({ wellId, stands, shoe, word, t0, t1 }: { wellId: number; stands: any[]; shoe: number | null; word: string; t0?: string; t1?: string }) {
+function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: number; stands: any[]; shoe: number | null; shoeLabel: string; word: string; t0?: string; t1?: string }) {
   const { can } = useApp();
   const [tally, setTally] = useState("");
   const [editTally, setEditTally] = useState(false);
@@ -186,7 +186,7 @@ function DepthLog({ wellId, stands, shoe, word, t0, t1 }: { wellId: number; stan
   const pad = useWhole ? 0 : Math.max(100, ((tripHi as number) - (tripLo as number)) * 0.05);
   const lo = useWhole ? 0 : Math.max(0, Math.floor(((tripLo as number) - pad) / 100) * 100);
   const hi = useWhole ? Math.ceil(Math.max(svHi, tripHi ?? 0) / 100) * 100 || 1000 : Math.ceil(((tripHi as number) + pad) / 100) * 100;
-  const shoeMark = shoe ? { symbol: "none", silent: true, data: [{ yAxis: shoe, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: t("shoe {p0}", { p0: ft(shoe) }), position: "insideStartTop", color: "#5B6775", fontSize: 10 } }] } : undefined;
+  const shoeMark = shoe ? { symbol: "none", silent: true, data: [{ yAxis: shoe, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: `${shoeLabel} ${ft(shoe)}`, position: "insideStartTop", color: "#5B6775", fontSize: 10 } }] } : undefined;
   const openArea = shoe ? { silent: true, itemStyle: { color: "rgba(224,122,16,0.06)" }, data: [[{ yAxis: shoe }, { yAxis: hi }]] } : undefined;
   const grid = { left: 58, right: 12, top: 56, bottom: 16 };
   const tip = (unit: string) => ({ ...TIP, trigger: "axis", axisPointer: { type: "line", axis: "y" },
@@ -298,7 +298,7 @@ export default function TripPerformance() {
       xAxis: { type: "category", data: h.x, ...AX, name, nameLocation: "middle", nameGap: 22 },
       yAxis: { type: "value", ...AX, name: "jumlah" }, series: [{ type: "bar", data: h.y, itemStyle: { color: DIR_COLOR[dir] }, barCategoryGap: "10%" }] };
   };
-  const shoeLine = data?.shoe_md ? [{ xAxis: data.shoe_md, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: "shoe", color: "#8A94A3" } }] : [];
+  const shoeLine = data?.shoe_md ? [{ xAxis: data.shoe_md, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: data.shoe_label || "shoe", color: "#8A94A3" } }] : [];
   const depthOpt = (key: string, yname: string, target: number | null, cap: number) => ({
     animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 11 } },
     tooltip: { ...TIP, trigger: "item", formatter: (p: any) => t("{p0}<br/>{p1} ft · {p2}{p3}", { p0: p.seriesName, p1: ft(p.value[0]), p2: n(p.value[1]), p3: p.value[2] ? `<br/>${wib(p.value[2], true)}` : "" }) },
@@ -410,7 +410,7 @@ export default function TripPerformance() {
           <div className="muted small">{t("Berhenti = in-slip > 15 menit. Pompa = %")}{" "}{word}{" "}{t("yang dipindahkan sambil memompa (pump out / pump in).")}</div>
         </div>
       </>)}
-      {wellId && data && !data.empty && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} word={word} t0={data.t0} t1={data.t1} />}
+      {wellId && data && !data.empty && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} />}
       {data && !data.empty && !has && !(data.warnings || []).length && <div className="card muted">{t("Tidak ada trip di rentang ini.")}</div>}
     </>
   );

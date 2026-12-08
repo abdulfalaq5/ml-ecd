@@ -90,7 +90,7 @@ export default function Laporan() {
             {(sel.kind === "daily" || sel.kind === "event") && (<>
               <div className="kpis">
                 <Kpi l={t("ECD rata-rata ({p0})", { p0: s.ecd_source || "—" })} v={n(s.ecd_mean)} s={t("maks {p0} ppg", { p0: n(s.ecd_max) })} color="#E8710A" />
-                <Kpi l={t("Margin atas min")} v={n(s.margin_up_min)} /><Kpi l={t("Margin bawah min")} v={n(s.margin_low_min)} />
+                <Kpi l={t("Margin ke FG min")} v={n(s.margin_up_min)} /><Kpi l={t("Margin ke PP min")} v={n(s.margin_low_min)} />
                 <Kpi l={t("Durasi data")} v={`${s.data_minutes ?? 0} mnt`} s={s.model || t("tanpa model")} />
               </div>
               <div className="row small" style={{ marginBottom: 10 }}>{Object.entries(s.level_minutes || {}).map(([k, v]: any) => <span key={k} className="row" style={{ gap: 4 }}><Level v={k} />{v}{" "}{t("mnt")}</span>)}</div>
@@ -175,7 +175,7 @@ function BlackoutReport({ s }: { s: any }) {
     {s.by_elapsed?.length > 0 && (<><h3 style={{ marginTop: 12 }}>{t("Per lama blackout")}</h3>
       <table><thead><tr><th>{t("Sejak awal blackout")}</th><th>n</th><th>MAE</th><th>{t("Bias")}</th><th>P90</th><th>±{tol}</th><th>{t("MAE model mentah")}</th><th>{t("MAE MW saja")}</th></tr></thead>
         <tbody>{s.by_elapsed.map((r: any) => <tr key={r.from_min}><td>{bin(r.from_min, r.to_min !== undefined ? r.to_min : next[r.from_min])}</td><td className="mono">{r.n}</td><td className="mono">{n(r.mae, 3)}</td><td className="mono">{n(r.bias, 3)}</td><td className="mono" style={{ color: r.p90 > tol ? "#B42318" : undefined }}>{n(r.p90, 3)}</td><td className="mono">{n(r.within_tol_pct, 1)}%</td><td className="mono">{n(r.mae_raw, 3)}</td><td className="mono">{n(r.mae_mw, 3)}</td></tr>)}</tbody></table></>)}
-    {s.margin && <div className="small" style={{ marginTop: 8 }}>{t("Margin atas minimum terukur / ECD ⓥ: {p0} / {p1} ppg · level alert sama {p2}% · terlewat {p3}, palsu {p4} titik", { p0: n(s.margin.min_up_measured), p1: n(s.margin.min_up_virtual), p2: n(s.margin.level_agree_pct, 1), p3: s.margin.alert_missed, p4: s.margin.alert_false })}</div>}
+    {s.margin && <div className="small" style={{ marginTop: 8 }}>{t("Margin ke FG minimum terukur / ECD ⓥ: {p0} / {p1} ppg · level alert sama {p2}% · terlewat {p3}, palsu {p4} titik", { p0: n(s.margin.min_up_measured), p1: n(s.margin.min_up_virtual), p2: n(s.margin.level_agree_pct, 1), p3: s.margin.alert_missed, p4: s.margin.alert_false })}</div>}
     {s.mode !== "sweep" && <div className="small" style={{ marginTop: 4 }}>{t("Deteksi anomali di jendela: {p0} dengan PWD vs {p1} tanpa PWD", { p0: (s.detections_with_pwd || []).length, p1: (s.detections_blackout || []).length })}</div>}
     {s.caveats?.length > 0 && <><h3 style={{ marginTop: 12 }}>{t("Catatan")}</h3><ul className="small">{s.caveats.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></>}
     <div className="small muted">{t("Detail per state, per jendela, deteksi, dan data per waktu ada di file Excel dan di halaman Simulasi PWD Blackout.")}</div>

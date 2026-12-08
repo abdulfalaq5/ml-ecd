@@ -7,7 +7,7 @@ import { t } from "../lib/i18n";
 
 const LABELS: Record<string, string> = {
   advisory_margin: t("Advisory bila margin ≤ (ppg)"), warning_margin: t("Warning bila margin ≤ (ppg)"), warning_persist_min: t("Warning bertahan (mnt)"), critical_margin: t("Critical bila margin ≤ (ppg)"),
-  ecd_rise_ppg_5min: t("Kenaikan ECD dalam 5 mnt (ppg)"), stale_min: t("Data basi setelah (mnt)"),
+  ecd_rise_ppg_5min: t("Kenaikan ECD dalam 5 mnt (ppg)"), stale_min: t("Data basi setelah (mnt)"), delta_ecd_ppg: t("ΔECD bila > (ppg)"),
   baseline_min: t("Baseline rolling (mnt)"), lag_min: t("Lag baseline (mnt)"), spp_rise_pct: t("Pack-off: SPP naik (%)"), torque_k: t("Torque spike (× MAD)"), overpull_klb: t("Overpull (klb)"),
   tag_wob_klb: t("Tag WOB (klb)"), ecdv_rise_ppg: t("Lonjakan ECD ⓥ (ppg)"), ecdv_window_min: t("… jendela (mnt)"), ecdv_ignore_after_pumps_min: t("Abaikan setelah pompa nyala (mnt)"),
   residual_ppg: t("Residual ECD terukur − ⓥ (ppg)"), loss_flowout_drop_pct: t("Loss: flow out turun (%)"), flowout_min_base_pct: t("Baseline flow out minimum (%)"), flowout_min_change_pct: t("Perubahan flow out minimum (poin %)"), pit_change_bbl: t("Perubahan pit (bbl)"), stationary_min: t("Diam (differential) (mnt)"), min_duration_min: t("Durasi minimum (mnt)"),

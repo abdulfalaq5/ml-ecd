@@ -16,7 +16,7 @@ from ..core.analysis import compute, f
 from ..db import get_db
 from ..ingest.service import get_or_create_well, ingest_bytes
 from ..ingest.watcher import scan_once
-from ..models import IngestFile, MudWeight, MudWeightChange, PPFGVersion, Setting, Survey, User, Well
+from ..models import IngestFile, MudWeight, MudWeightChange, PPFGVersion, Rig, Setting, Survey, User, Well
 from ..core.data import time_range
 from ..core.data import load_survey
 from ..core.welltype import classify as classify_well
@@ -30,7 +30,8 @@ def well_out(db: Session, w: Well) -> dict:
     n_ecd = db.scalar(text("SELECT count(ecd) FROM ts_data WHERE well_id=:w"), {"w": w.id})
     r = (t0, last, n_ecd)
     fresh = (datetime.now(timezone.utc) - last).total_seconds() / 60 if last else None
-    return {"id": w.id, "name": w.name, "field": w.field, "aliases": w.aliases or [], "section": w.section,
+    rig = db.get(Rig, w.rig_id) if w.rig_id else None
+    return {"id": w.id, "name": w.name, "rig_id": w.rig_id, "rig": rig.name if rig else None, "field": w.field, "aliases": w.aliases or [], "section": w.section,
             "shoe_md": w.shoe_md, "role": w.role, "status": w.status, "notes": w.notes, "rathole": w.rathole,
             "sections": w.sections or [],
             "data_start": r[0].isoformat() if r[0] else None, "data_end": last.isoformat() if last else None,
@@ -151,6 +152,7 @@ def list_wells(db: Session = Depends(get_db), _: User = Depends(current_user)):
 
 class WellIn(BaseModel):
     name: str
+    rig_id: int | None = None
     field: str = ""
     section: str = ""
     shoe_md: float | None = None
@@ -162,7 +164,14 @@ class WellIn(BaseModel):
 
 @router.post("/wells")
 def create_well(body: WellIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
-    w = get_or_create_well(db, body.name)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Nama sumur kosong")
+    if db.scalar(select(Well).where(Well.name == name)):
+        raise HTTPException(409, f"Sumur '{name}' sudah ada")
+    _rig_ok(db, body.rig_id)
+    w = get_or_create_well(db, name)
+    w.rig_id = body.rig_id
     for k in ("field", "section", "shoe_md", "role", "status", "notes"):
         setattr(w, k, getattr(body, k))
     audit(db, u.username, "well_create", w.name)
@@ -173,6 +182,17 @@ def create_well(body: WellIn, db: Session = Depends(get_db), u: User = Depends(r
 @router.put("/wells/{wid}")
 def update_well(wid: int, body: WellIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
     w = db.get(Well, wid) or _404()
+    if body.role not in ("train", "blind", "case", "shadow"):
+        raise HTTPException(400, "Peran harus train, blind, case, atau shadow")
+    name = body.name.strip()
+    if name and name != w.name:
+        if db.scalar(select(Well).where(Well.name == name, Well.id != wid)):
+            raise HTTPException(409, f"Nama '{name}' sudah dipakai sumur lain")
+        w.aliases = sorted(set((w.aliases or []) + [w.name]))  # nama lama tetap dikenali file lama / watcher
+        w.name = name
+    if "rig_id" in body.model_fields_set:
+        _rig_ok(db, body.rig_id)
+        w.rig_id = body.rig_id
     for k in ("field", "section", "shoe_md", "role", "status", "notes"):
         setattr(w, k, getattr(body, k))
     if "rathole" in body.model_fields_set:  # hanya diubah bila dikirim
@@ -180,6 +200,99 @@ def update_well(wid: int, body: WellIn, db: Session = Depends(get_db), u: User =
     audit(db, u.username, "well_update", f"{w.name}: shoe={w.shoe_md} role={w.role} rathole={w.rathole}")
     db.commit()
     return well_out(db, w)
+
+
+@router.delete("/wells/{wid}")
+def delete_well(wid: int, confirm: str = "", db: Session = Depends(get_db), u: User = Depends(require("well_delete"))):
+    """Hapus sumur beserta seluruh datanya (time/depth, file, MW, PPFG, survey, event, laporan). Tidak bisa dibatalkan.
+    confirm harus sama dengan nama sumur (pengaman salah klik)."""
+    w = db.get(Well, wid) or _404()
+    if confirm.strip() != w.name:
+        raise HTTPException(400, "Ketik nama sumur persis untuk konfirmasi hapus")
+    _delete_well(db, w)
+    audit(db, u.username, "well_delete", w.name)
+    db.commit()
+    return {"deleted": w.name}
+
+
+def _delete_well(db: Session, w: Well) -> None:
+    for tbl in ("ts_data", "depth_data", "reports"):   # tabel tanpa FK cascade
+        db.execute(text(f"DELETE FROM {tbl} WHERE well_id=:w"), {"w": w.id})
+    db.execute(text("DELETE FROM settings WHERE key = :k"), {"k": f"qc_signoff_{w.id}"})
+    db.delete(w)
+    db.flush()
+
+
+# ---------------------------------------------------------------- rig
+
+class RigIn(BaseModel):
+    name: str
+    notes: str = ""
+
+
+def _rig_ok(db: Session, rid: int | None) -> None:
+    if rid is not None and not db.get(Rig, rid):
+        raise HTTPException(404, "Rig tidak ditemukan")
+
+
+def _rig_out(db: Session, r: Rig) -> dict:
+    wells = db.scalars(select(Well.name).where(Well.rig_id == r.id).order_by(Well.name)).all()
+    return {"id": r.id, "name": r.name, "notes": r.notes, "wells": list(wells)}
+
+
+@router.get("/rigs")
+def list_rigs(db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return [_rig_out(db, r) for r in db.scalars(select(Rig).order_by(Rig.name))]
+
+
+@router.post("/rigs")
+def create_rig(body: RigIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    name = " ".join(body.name.split())
+    if not name:
+        raise HTTPException(400, "Nama rig kosong")
+    if db.scalar(select(Rig).where(func.lower(Rig.name) == name.lower())):
+        raise HTTPException(409, f"Rig '{name}' sudah ada")
+    r = Rig(name=name, notes=body.notes)
+    db.add(r)
+    audit(db, u.username, "rig_create", name)
+    db.commit()
+    return _rig_out(db, r)
+
+
+@router.put("/rigs/{rid}")
+def update_rig(rid: int, body: RigIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    r = db.get(Rig, rid) or _404rig()
+    name = " ".join(body.name.split())
+    if not name:
+        raise HTTPException(400, "Nama rig kosong")
+    if db.scalar(select(Rig).where(func.lower(Rig.name) == name.lower(), Rig.id != rid)):
+        raise HTTPException(409, f"Rig '{name}' sudah ada")
+    audit(db, u.username, "rig_update", f"{r.name} -> {name}")
+    r.name, r.notes = name, body.notes
+    db.commit()
+    return _rig_out(db, r)
+
+
+@router.delete("/rigs/{rid}")
+def delete_rig(rid: int, confirm: str = "", with_wells: bool = False, db: Session = Depends(get_db),
+               u: User = Depends(require("well_delete"))):
+    """Hapus rig. with_wells=true ikut menghapus semua sumurnya beserta data; selain itu sumurnya tetap ada tanpa rig."""
+    r = db.get(Rig, rid) or _404rig()
+    if confirm.strip() != r.name:
+        raise HTTPException(400, "Ketik nama rig persis untuk konfirmasi hapus")
+    wells = db.scalars(select(Well).where(Well.rig_id == rid)).all()
+    names = [w.name for w in wells]
+    if with_wells:
+        for w in wells:
+            _delete_well(db, w)
+    db.delete(r)
+    audit(db, u.username, "rig_delete", f"{r.name}; sumur {'dihapus' if with_wells else 'dilepas'}: {', '.join(names) or '-'}")
+    db.commit()
+    return {"deleted": r.name, "wells_deleted": names if with_wells else [], "wells_detached": [] if with_wells else names}
+
+
+def _404rig():
+    raise HTTPException(404, "Rig tidak ditemukan")
 
 
 def clean_rathole(r: dict | None) -> dict | None:
@@ -216,7 +329,7 @@ async def upload(wid: int, files: list[UploadFile] = File(...), mode: str = Form
         raise HTTPException(400, "Zona waktu harus WIB atau UTC")
     if ppfg_approved and u.role not in PERM["ppfg_approve"]:
         raise HTTPException(403, "Hanya admin yang boleh menandai PPFG (Rec 03) approved di sumber")
-    if allow_other_well and u.role not in PERM["well_edit"]:
+    if allow_other_well and u.role not in PERM["upload_other_well"]:
         raise HTTPException(403, "Hanya admin yang boleh menerima file dengan identitas sumur lain")
     out = []
     for fl in files:
@@ -418,7 +531,7 @@ def overview(db: Session = Depends(get_db), _: User = Depends(current_user)):
     out = []
     for w in db.scalars(select(Well).where(Well.status == "active").order_by(Well.name)):
         base = well_out(db, w)
-        card = {**base, "level": "UNAVAILABLE", "ecd": None, "ecd_kind": None, "margin_up": None, "margin_low": None,
+        card = {**base, "level": "UNAVAILABLE", "ecd": None, "ecd_kind": None, "mw": None, "delta_ecd": None, "margin_up": None, "margin_low": None,
                 "state": None, "bit_depth": None, "note": "belum ada data", "spark": []}
         if base["data_end"]:
             try:
@@ -434,6 +547,7 @@ def overview(db: Session = Depends(get_db), _: User = Depends(current_user)):
                 stale = (base["fresh_min"] or 0) > 10
                 card.update({
                     "level": last["level"], "ecd": f(last.get("ecd_ref")), "ecd_kind": kind,
+                    "mw": f(last.get("mw")), "delta_ecd": f(last.get("ecd_ref") - last.get("mw")) if pd.notna(last.get("ecd_ref")) and pd.notna(last.get("mw")) else None,
                     "margin_up": f(min(x for x in [last.get("margin_up_bit"), last.get("margin_up_oh")] if pd.notna(x)) if any(pd.notna(x) for x in [last.get("margin_up_bit"), last.get("margin_up_oh")]) else None),
                     "margin_low": f(last.get("margin_low")), "state": last.get("state"),
                     "bit_depth": f(last.get("bit_depth"), 0), "stale": stale,

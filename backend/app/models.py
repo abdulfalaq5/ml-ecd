@@ -35,10 +35,20 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class Rig(Base):
+    """Rig (klien 5 Des): sumur dikelompokkan per rig; satu rig berpindah dari sumur ke sumur."""
+    __tablename__ = "rigs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Well(Base):
     __tablename__ = "wells"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(128), unique=True)
+    rig_id: Mapped[int | None] = mapped_column(ForeignKey("rigs.id", ondelete="SET NULL"), nullable=True)
     field: Mapped[str] = mapped_column(String(64), default="")
     uwi: Mapped[str] = mapped_column(String(64), default="")
     aliases: Mapped[list] = mapped_column(JSON, default=list)

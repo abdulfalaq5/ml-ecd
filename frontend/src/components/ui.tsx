@@ -63,7 +63,7 @@ export function WellSelect({ label = "Room" }: { label?: string }) {
       <select value={wellId ?? ""} onChange={(e) => setWellId(Number(e.target.value))}>
         {wells.length === 0 && <option value="">{t("(belum ada sumur)")}</option>}
         {WELL_TYPES.map(([k, l]) => { const ws = wells.filter((w) => (w.well_type ?? null) === k); return ws.length ? (
-          <optgroup key={String(k)} label={l}>{ws.map((w) => <option key={w.id} value={w.id}>{w.name}{w.role !== "train" ? ` · ${w.role}` : ""}</option>)}</optgroup>) : null; })}
+          <optgroup key={String(k)} label={l}>{ws.map((w) => <option key={w.id} value={w.id}>{w.rig ? `${w.rig} / ` : ""}{w.name}{w.role !== "train" ? ` · ${w.role}` : ""}</option>)}</optgroup>) : null; })}
       </select>
     </label>
   );

@@ -18,7 +18,7 @@ DEFAULTS = {
     "lag_min": 10,               # jeda baseline -> sekarang
     "spp_rise_pct": 10.0,        # pack-off: SPP ternormalisasi naik ≥ x %
     "torque_k": 4.0,             # torque spike: median + k·MAD
-    "overpull_klb": 15.0,
+    "overpull_klb": 10.0,          # klien 5 Des: alert bila hookload > 10 klbf di atas pick-up
     "tag_wob_klb": 5.0,
     "ecdv_rise_ppg": 0.2,        # lonjakan ECD ⓥ ≥ x ppg ...
     "ecdv_window_min": 10,       # ... dalam y menit, pada flow/RPM/MW sama

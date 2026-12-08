@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..core import wellbore as wbg
 from ..core.analysis import compute, f, rathole_zone, series
 from ..core.data import active_ppfg, load_depth_profile, load_mw, load_survey, time_range
 from ..core import incidents as inc
@@ -78,6 +79,7 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
         "ecd_po": f(last.get("ecd_po")), "ecd_po_hi": f(last.get("ecd_po_hi")), "spp_excess": f(last.get("spp_excess"), 0),
         "fg_bit": f(last.get("fg_bit")), "fg_oh": oh["fg_min"], "fg_oh_md": oh["fg_min_md"],
         "lower_bit": f(last.get("lower_bit")), "lower_oh": oh["lower_max"], "mw": f(last.get("mw")),
+        "delta_ecd": f(last.get("ecd_ref") - last.get("mw")) if pd.notna(last.get("ecd_ref")) and pd.notna(last.get("mw")) else None,
         "margin_up_bit": f(last.get("fg_bit") - last.get("ecd_ref")) if pd.notna(last.get("fg_bit")) and pd.notna(last.get("ecd_ref")) else None,
         "margin_up_oh": f(oh["fg_min"] - last.get("ecd_ref")) if oh["fg_min"] is not None and pd.notna(last.get("ecd_ref")) else None,
         "margin_low": f(last.get("ecd_ref") - last.get("lower_bit")) if pd.notna(last.get("lower_bit")) and pd.notna(last.get("ecd_ref")) else None,
@@ -89,7 +91,7 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
     if fresh > 10 and w.role == "shadow":
         snap["level"] = "UNAVAILABLE"
         snap["reason"] = f"data terakhir {fresh:.0f} mnt lalu"
-    meta = {"well": w.name, "section": w.section, "shoe_md": w.shoe_md, "rathole": w.rathole, "fresh_min": f(fresh, 0),
+    meta = {"well": w.name, "section": w.section, "shoe_md": w.shoe_md, "shoes": wbg.shoes(w.geometry, w.sections, w.shoe_md), "rathole": w.rathole, "fresh_min": f(fresh, 0),
             "data_start": r["data_start"].isoformat(), "data_end": r["data_end"].isoformat(),
             "t0": r["t0"].isoformat(), "t1": r["t1"].isoformat(), "bucket_s": r["bucket_s"],
             "model": _model_out(r["model"]), "valid_features": valid_feats, "total_features": 12, "missing": missing,
@@ -195,7 +197,7 @@ def profile(wid: int, ppfg_version: int | None = None, db: Session = Depends(get
                          "flag": "MW < batas bawah" if low_m is not None and low_m < 0 else "dalam window"})
     bad = [r for r in rows if r["low_margin"] is not None and r["low_margin"] < 0]
     last_hole = None
-    return {"well": w.name, "shoe_md": w.shoe_md, "rathole": w.rathole,
+    return {"well": w.name, "shoe_md": w.shoe_md, "shoes": wbg.shoes(w.geometry, w.sections, w.shoe_md), "rathole": w.rathole,
             "ppfg": {"id": ver.id, "version": ver.version, "status": ver.status, "approved_by": ver.approved_by} if ver else None,
             "pp": out_pp, "mw": {"md": [f(x, 1) for x in mwt.md], "mw": [f(x) for x in mwt.mw]} if len(mwt) else {},
             "survey": {"md": [f(x, 1) for x in sv.md], "tvd": [f(x, 1) for x in sv.tvd]} if len(sv) else {},
