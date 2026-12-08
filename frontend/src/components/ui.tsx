@@ -15,7 +15,9 @@ const GROUPS = [
   [["8", t("Riwayat Event"), "/event"]],
 ];
 const CORE = GROUPS.flat();
-const SUP = [["0", "Overview", "/"], ["A", t("Analisis Anomali"), "/anomali"], ["C", t("Persiapan Running Casing"), "/casing"], ["B", t("Simulasi PWD Blackout"), "/blackout"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
+// Dashboard Analytics (klien 9 Des): 1 Anomali, 2 Persiapan Running Casing, 3 PWD Blackout
+const ANALYTICS = [["D", t("Dashboard Analytics"), "/analytics"], ["A", t("Analisis Anomali"), "/anomali"], ["C", t("Persiapan Running Casing"), "/casing"], ["B", t("Simulasi PWD Blackout"), "/blackout"]];
+const SUP = [["0", "Overview", "/"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
 export const ADMIN_PAGES = ["/model", "/pengaturan", "/panduan"];
 
 /** Ganti password sendiri untuk akun User (halaman Pengaturan hanya untuk Admin). */
@@ -44,6 +46,8 @@ export function Layout({ children }: { children: ReactNode }) {
         </div>
         {item(SUP[0])}
         {GROUPS.map((g, i) => <div key={i} className="navgrp">{g.filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users")).map(item)}</div>)}
+        <span className="sec">{t("ANALYTICS")}</span>
+        {ANALYTICS.map(item)}
         <span className="sec">{t("PENDUKUNG")}</span>
         {SUP.slice(1).filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users")).map(item)}
         <div className="me">
@@ -97,7 +101,7 @@ export function Err({ e }: { e?: string | null }) { return e ? <div className="e
 
 /** Nama halaman dari menu (untuk caption & nama file PNG). */
 function pageLabel(path: string) {
-  const hit = [...CORE, ...SUP].find(([, , to]) => to === path);
+  const hit = [...CORE, ...ANALYTICS, ...SUP].find(([, , to]) => to === path);
   return hit ? hit[1] : "grafik";
 }
 

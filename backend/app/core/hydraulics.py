@@ -87,6 +87,19 @@ def string_for_hole(hole_size: float, preset: str | None = None) -> tuple[str, t
                        for it in items)
 
 
+TALLY_PREFIX = "tally:"   # nilai `preset` di tabel section yang menunjuk pipe tally sumur, bukan katalog
+
+
+def string_from_tally(tally: dict) -> tuple[str, tuple]:
+    """String dari pipe / BHA tally (urut dari bit). Komponen teratas diperpanjang sampai permukaan."""
+    comps = [c for c in tally["components"] if c.get("od")]
+    if not comps:
+        raise ValueError(f"tally {tally['name']} tanpa OD")
+    items = tuple((c["name"], float(c["od"]), None if i == len(comps) - 1 else float(c["length"] or 0), None, bd.JOINT_FT)
+                  for i, c in enumerate(comps))
+    return f"tally {tally['name']}", items
+
+
 def casing_id_for(hole_size: float) -> float:
     key = min(CASING_ID_FOR_HOLE, key=lambda h: abs(h - hole_size))
     return CASING_ID_FOR_HOLE[key] if abs(key - hole_size) <= 0.5 else hole_size + 0.3

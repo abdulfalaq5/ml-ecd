@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..core import forecast as fc
 from ..core import hydraulics as hy
 from ..core import sections as sec
+from ..core import tally as tly
 from ..core.alerts import thresholds
 from ..core.analysis import f
 from ..core.data import active_ppfg, load_mw, load_survey, load_time, time_range
@@ -147,7 +148,15 @@ def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Dep
             if k_cfg not in cfg and sect.get(k_sec) is not None:
                 cfg[k_cfg] = sect[k_sec]
     shoe = (sect or {}).get("shoe_md") or w.shoe_md
-    if "preset" in cfg and cfg["preset"] not in hy.bd.load_catalog()["presets"]:
+    if str(cfg.get("preset") or "").startswith(hy.TALLY_PREFIX):
+        tl_ = tly.by_name(w.tallies, cfg["preset"][len(hy.TALLY_PREFIX):])
+        if not tl_:
+            raise HTTPException(400, f"Tally '{cfg['preset'][len(hy.TALLY_PREFIX):]}' tidak ada di sumur ini")
+        try:
+            cfg["_string"] = hy.string_from_tally(tl_)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+    elif "preset" in cfg and cfg["preset"] not in hy.bd.load_catalog()["presets"]:
         raise HTTPException(400, f"Preset string '{cfg['preset']}' tidak ada di katalog")
     ver, ppfg = active_ppfg(db, w.id, body.ppfg_version)
     if ver is not None and ver.well_id != w.id:

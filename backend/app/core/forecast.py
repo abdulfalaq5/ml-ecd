@@ -387,7 +387,7 @@ def _hyd_setup(cfg: dict, ref: Reference, survey: pd.DataFrame | None, shoe_md: 
     rheo = hy.Rheo(float(pv or hy.DEFAULT_PV), float(yp or hy.DEFAULT_YP))
     hole = float(cfg["hole_size"])
     cid = float(cfg.get("casing_id") or hy.casing_id_for(hole))
-    name, string = hy.string_for_hole(hole, cfg.get("preset") or None)
+    name, string = cfg["_string"] if cfg.get("_string") else hy.string_for_hole(hole, cfg.get("preset") or None)
     tvd0 = _tvd_inc(np.array([ref.bit_md]), survey, ref)[0][0]
     loss0, turb = hy.annular_loss(ref.flow, ref.bit_md, ref.mw, rheo, hole, cid, shoe_md, string)
     p_ref = loss0 / (0.052 * tvd0) if tvd0 > 0 else 0.0

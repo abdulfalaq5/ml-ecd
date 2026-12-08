@@ -11,6 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from ..core import sections as sec
+from ..core import tally as tly
 from ..core import wellbore as wbg
 from ..core.analysis import compute, f
 from ..db import get_db
@@ -46,14 +47,15 @@ class SectionsIn(BaseModel):
 @router.get("/wells/{wid}/sections")
 def get_sections(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
     w = db.get(Well, wid) or _404()
-    return {"sections": w.sections or [], "presets": sec.presets_for_ui(), "casing_id_default": sec.casing_id_defaults()}
+    return {"sections": w.sections or [], "presets": sec.presets_for_ui(), "casing_id_default": sec.casing_id_defaults(),
+            "tallies": [tly.summary(t) for t in w.tallies or []]}
 
 
 @router.put("/wells/{wid}/sections")
 def put_sections(wid: int, body: SectionsIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
     w = db.get(Well, wid) or _404()
     try:
-        rows = sec.clean_sections(body.sections)
+        rows = sec.clean_sections(body.sections, [t["name"] for t in w.tallies or [] if (t.get("kind") or "drill") == "drill"])
     except ValueError as e:
         raise HTTPException(400, f"Section: {e}")
     w.sections = rows or None

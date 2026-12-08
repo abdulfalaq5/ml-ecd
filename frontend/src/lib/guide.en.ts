@@ -139,6 +139,7 @@ export const MENUS: MenuGuide[] = [
       { name: "Rathole effective from", desc: "Rathole zone only: the time the casing was set shallower than the previous section TD, leaving open hole below the shoe. Normal wells: leave empty. Not the bit-on-bottom time.", who: ROLES_NOTE.well_edit },
       { name: "Sections & hole (+ Add sections / Edit sections)", desc: "One row per section: from hole depth, hole size, casing shoe passed through, casing ID, string, PV/YP, PWD sensor offset (empty = 40 ft). New section = add a row. 'Effective from' in this table is optional, only for casing set shallower.", who: ROLES_NOTE.well_edit },
       { name: "Save / Cancel", desc: "Save or discard well info changes." },
+      { name: "Pipe & casing tally (Upload tally file)", desc: "Upload field Excel (.xlsx) / CSV pipe / BHA tallies or casing tallies, several files / sheets at once. Columns are recognised by their headers (Description, OD, ID, Weight, Length, Joint No); metres are converted to ft; the order is reversed automatically when the bit / shoe is on the last row; casing OD / weight written only in the sheet title is filled in and casing ID comes from the API table. Review the result, then Save tally. A pipe tally can be selected as the String in Sections & hole (ECD Forecast uses that tally's OD) and feeds the Bending column in Trip Performance; a casing tally is used in Casing Running Prep and by the 'Casing ID from casing tally' link. A new tally = add a tally with 'Effective from'.", who: ROLES_NOTE.well_edit },
       { name: "Choose file (upload)", desc: "Upload one or more .las/.csv/.xlsx/.zip/.txt files: Navita, time-based SLB / Halliburton, survey (MD, Inc, Azi) or an MW table. Data type is detected from file name / columns; metric units are converted when the unit is stated.", who: ROLES_NOTE.upload },
       { name: "append / replace", desc: "Daily uploads use append: existing data is skipped, missing hours are filled, file ranges may overlap. replace = overwrite data at the same timestamps (correction files only). Note: Rec 04 MW and Rec 07 survey always replace the well's whole table, so export them from surface." },
       { name: "PPFG already approved at source", desc: "Tick when uploading a Rec 03 already approved by Navita / Geomechanics: the version is approved immediately and used for margins; the previous approved version becomes superseded.", who: ROLES_NOTE.ppfg_approve },
@@ -214,10 +215,19 @@ export const MENUS: MenuGuide[] = [
       { name: "3 KPI rows", desc: "Left: histogram. Middle: value per stand vs measured depth (stands/h: points + rolling 5; in-slip & moving: bars per AM/PM crew) with the red target line and the shoe line. Right: target, median and % difference (green = better, yellow = worse ≤ 10%, red > 10%)." },
       { name: "Interpretation", desc: "Shown only when targets are set manually: moving up → drag/restriction/surge; in-slip up → crew/handling/make-up; gross down but moving normal → connections; gross down and moving up → hole condition." },
       { name: "Log vs depth (SLB format p. 5)", desc: "Four columns with depth downward: T&D (measured hookload per stand TIH/TOH; PU/SO/ROT model curves are not available yet), Bending moment (estimate from survey + pipe tally; empty without a tally), Running-in speed (ft/min), and Deviation (black inclination 0–90°, red DLS °/100 ft from the survey). Shoe line and orange area = open hole. Default range = trip depths in the selected period; tick 'all wells' for 0–TD." },
-      { name: "Tally", desc: "Enter / paste the pipe tally (from the bit up: component, OD, ID, weight, length) for the Bending column. Several tallies per well with an effective time.", who: ROLES_NOTE.well_edit },
+      { name: "Tally", desc: "Enter / paste / upload a pipe tally file (from the bit up: component, OD, ID, weight, length) for the Bending column. Same editor as Data & Upload → Pipe & casing tally. Several tallies per well with an effective time.", who: ROLES_NOTE.well_edit },
       { name: "Trip list", desc: "Per trip: from → to, hours, number of stands, median stands/h, gross ft/h, ft/h while moving, median in-slip & moving, stops > 15 min, % stands while pumping." },
     ],
     tips: ["Cycle = out-of-slip → next out-of-slip; stands/h = 60 / cycle (min). Gross speed = depth covered / elapsed time including stops.", "Needs dense data (≤ 10 s/sample). Data at ±1 min/sample (e.g. PDSI 53.2 rig LAS) is rejected with a warning.", "AM crew = 06:00–18:00 WIB.", "Connections while drilling (bit on bottom) are excluded."],
+  },
+  {
+    key: "analytics", title: "D · Analytics Dashboard", path: "/analytics",
+    purpose: "One-well summary of three analyses: 1. Anomaly Analysis (WARNING / CRITICAL incidents, strong incidents with ≥ 2 indicators, latest incident, recurring depth zones), 2. Casing Running Prep (open hole shoe → TD, saved maps and their zones, ✓ when a recommendation is filled, OH logs, casing tallies), 3. PWD Blackout (pump-on hours without measured ECD, longest periods ≥ 10 min with depths).",
+    when: "Quick check of a well before opening the detail pages; Open → goes to each page.",
+    controls: [
+      { name: "Period 1 / 3 / 7 days", desc: "Last N days of the well's data (not today)." },
+      { name: "No measured ECD", desc: "When it is 100% with 'Last measured ECD …', the latest time-based Rec 02 file usually has not been uploaded; it is not necessarily a PWD failure." },
+    ],
   },
   {
     key: "anomali", title: "A · Anomaly Analysis", path: "/anomali",

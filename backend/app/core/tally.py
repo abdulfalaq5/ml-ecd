@@ -15,6 +15,7 @@ from . import bending as bd
 PIPE = re.compile(r"\b(hwdp|hevi|heavy.?weight|dp|drill\s*pipe|casing|liner|csg|tubing)\b", re.I)
 JAR = re.compile(r"\bjars?\b", re.I)
 MAX_COMPS, MAX_TALLIES = 400, 30
+KINDS = ("drill", "casing")   # drill = pipe / BHA tally (bending, hidraulika); casing = casing tally (running casing)
 
 
 def _num(v, name, lo, hi, i, required=True):
@@ -62,19 +63,39 @@ def clean(tallies: list[dict]) -> list[dict]:
                 since = (ts.tz_localize("Asia/Jakarta") if ts.tzinfo is None else ts.tz_convert("Asia/Jakarta")).isoformat()
             except ValueError:
                 raise ValueError(f"{name}: waktu mulai tidak valid") from None
-        out.append({"name": name, "since": since, "note": str(t.get("note") or "").strip()[:200], "components": comps})
+        kind = t.get("kind") or "drill"
+        if kind not in KINDS:
+            raise ValueError(f"{name}: jenis tally harus drill atau casing")
+        out.append({"name": name, "kind": kind, "since": since, "note": str(t.get("note") or "").strip()[:200], "components": comps})
     if len({t["name"] for t in out}) != len(out):
         raise ValueError("nama tally tidak boleh sama")
     return sorted(out, key=lambda t: t["since"] or "")
 
 
-def pick(tallies: list[dict], at) -> int | None:
-    """Indeks tally yang berlaku pada waktu `at` (mulai terbaru ≤ at); tanpa waktu = berlaku dari awal."""
-    best = None
+def pick(tallies: list[dict], at, kind: str | None = "drill") -> int | None:
+    """Indeks tally (jenis `kind`) yang berlaku pada waktu `at` (mulai terbaru ≤ at); tanpa waktu = berlaku dari awal."""
+    best, first = None, None
     for i, t in enumerate(tallies):
+        if kind and (t.get("kind") or "drill") != kind:
+            continue
+        first = i if first is None else first
         if not t["since"] or at is None or pd.Timestamp(t["since"]) <= pd.Timestamp(at):
             best = i
-    return best if best is not None else (0 if tallies else None)
+    return best if best is not None else first
+
+
+def by_name(tallies: list[dict] | None, name: str) -> dict | None:
+    return next((t for t in tallies or [] if t["name"] == name), None)
+
+
+def summary(t: dict) -> dict:
+    comps = t["components"]
+    ods = [c["od"] for c in comps if c.get("od")]
+    ids = [c["id"] for c in comps if c.get("id")]
+    od = max(set(ods), key=ods.count) if ods else None
+    return {"name": t["name"], "kind": t.get("kind") or "drill", "since": t.get("since"), "n": len(comps),
+            "length_ft": round(sum(c["length"] or 0 for c in comps), 1), "od": od,
+            "id": min((c["id"] for c in comps if c.get("od") == od and c.get("id")), default=min(ids) if ids else None)}
 
 
 def profile(sv: pd.DataFrame, comps: list[dict], step: float = 10.0) -> dict:

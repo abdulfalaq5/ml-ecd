@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..core import casing_map as cm
+from ..core import tally as tly
 from ..core import wellbore as wbg
 from ..core.analysis import compute, f
 from ..core.data import active_ppfg, load_mw, load_survey
@@ -103,7 +104,8 @@ def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user
         rig = r.name if r else None
     return {"well": w.name, "rig": rig, "defaults": {**defaults(db, w), "rig": rig}, "cutoffs": cm.DEFAULTS,
             "ppfg": {"id": ver.id, "version": ver.version} if ver else None, "has_survey": not load_survey(db, wid).empty,
-            "logs": [_log_out(x) for x in logs], "maps": [_map_out(x) for x in maps]}
+            "logs": [_log_out(x) for x in logs], "maps": [_map_out(x) for x in maps],
+            "casing_tallies": [tly.summary(t) for t in w.tallies or [] if t.get("kind") == "casing"]}
 
 
 def _log_out(x: OhLog) -> dict:

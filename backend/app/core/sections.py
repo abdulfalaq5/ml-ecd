@@ -53,7 +53,7 @@ def _applies(s: dict, hole_md, t) -> bool:
     return deep
 
 
-def clean_sections(rows: list[dict] | None) -> list[dict]:
+def clean_sections(rows: list[dict] | None, tally_names: list[str] | None = None) -> list[dict]:
     """Validasi + urutkan. Kosong → []. ValueError dengan pesan berbahasa Indonesia bila salah."""
     if not rows:
         return []
@@ -72,7 +72,10 @@ def clean_sections(rows: list[dict] | None) -> list[dict]:
             "since": _since(r.get("since"), i),
             "note": str(r.get("note") or "")[:200],
         }
-        if s["preset"] and s["preset"] not in presets:
+        if s["preset"] and s["preset"].startswith(hy.TALLY_PREFIX):
+            if s["preset"][len(hy.TALLY_PREFIX):] not in (tally_names or []):
+                raise ValueError(f"baris {i + 1}: tally '{s['preset'][len(hy.TALLY_PREFIX):]}' tidak ada di sumur ini")
+        elif s["preset"] and s["preset"] not in presets:
             raise ValueError(f"baris {i + 1}: preset string '{s['preset']}' tidak ada di katalog")
         if s["shoe_md"] is not None and s["shoe_md"] > s["from_md"] + 50:
             raise ValueError(f"baris {i + 1}: shoe casing ({s['shoe_md']:g} ft) lebih dalam dari awal section ({s['from_md']:g} ft). "

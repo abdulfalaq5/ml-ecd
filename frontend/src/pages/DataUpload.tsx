@@ -6,6 +6,7 @@ import { Err, Kpi, WellSelect } from "../components/ui";
 import { WellboreCard } from "../components/Wellbore";
 import { RigWells } from "../components/RigWells";
 import { t } from "../lib/i18n";
+import { TallyCard } from "../components/Tally";
 
 const SEG: Record<string, [string, string]> = {
   rec01_ecd: ["#1E9E5A", t("Rec 01 + ECD terukur")], rec01: ["#2F6FD1", t("Rec 01 saja (ECD ⓥ)")], ecd_only: ["#B98900", t("ECD tanpa Rec 01")], gap: ["#D5DCE4", "gap"], none: ["#D5DCE4", "kosong"],
@@ -27,6 +28,7 @@ export default function DataUpload() {
   const [otherOk, setOtherOk] = useState(false);
   const [edit, setEdit] = useState<any | null>(null);
   const [secProposal, setSecProposal] = useState<any[] | null>(null);
+  const [tallyVer, setTallyVer] = useState(0);
   const wellEdit = (rathole?: any) => setEdit({ name: well!.name, rig_name: well!.rig ?? "", field: well!.field, section: well!.section, shoe_md: well!.shoe_md, role: well!.role, status: well!.status, notes: well!.notes, rathole: rathole ?? (well!.rathole ? { ...well!.rathole } : null) });
   const inp = useRef<HTMLInputElement>(null);
 
@@ -93,7 +95,8 @@ export default function DataUpload() {
             </div>
           )}
           <WellboreCard key={`${wellId}:${JSON.stringify([well.rathole, well.sections])}`} wellId={wellId!} canEdit={can("well_edit")} onSections={(rows) => setSecProposal(rows)} onRathole={(r) => { wellEdit(r); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
-          <SectionsCard key={`s${wellId}`} wellId={wellId!} canEdit={can("well_edit")} onSaved={() => { setSecProposal(null); reloadWells(); }} proposal={secProposal} onCancel={() => setSecProposal(null)} />
+          <SectionsCard key={`s${wellId}:${tallyVer}`} wellId={wellId!} canEdit={can("well_edit")} onSaved={() => { setSecProposal(null); reloadWells(); }} proposal={secProposal} onCancel={() => setSecProposal(null)} />
+          <TallyCard key={`t${wellId}`} wellId={wellId!} canEdit={can("well_edit")} onSaved={() => setTallyVer((v) => v + 1)} />
           <MudWeightCard wellId={wellId!} canEdit={can("mw_edit")} onSaved={() => q.reload()} />
           <p className="note">{t("Peran:")}{" "}<b>{t("train")}</b>{" "}{t("ikut training (LOWO) ·")}{" "}<b>{t("blind")}</b>{" "}{t("sumur uji tetap, tidak pernah ikut training ·")}{" "}<b>{t("case")}</b>{" "}{t("studi kasus (mis. PDSI 53.2) ·")}{" "}<b>{t("shadow")}</b>{" "}{t("sumur berjalan, alert UNAVAILABLE bila data > 10 mnt.")}</p>
         </div>
@@ -237,6 +240,8 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
     catch (e: any) { setErr(e.message); }
   };
   const presets: any[] = q.data?.presets || [];
+  const drillTallies: any[] = (q.data?.tallies || []).filter((x: any) => x.kind !== "casing");
+  const casingTallies: any[] = (q.data?.tallies || []).filter((x: any) => x.kind === "casing");
   const cid = q.data?.casing_id_default || {};
   return (
     <div style={{ marginTop: 12, borderTop: "1px solid #E3E8EE", paddingTop: 10 }}>
@@ -252,7 +257,7 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
       {cur.length === 0 && !editing ? <div className="small muted" style={{ marginTop: 6 }}>{t("Belum ada data section. Tanpa ini, Ramalan ECD memakai ukuran lubang 8-1/2\" dan respons flow sementara.")}</div> : (
         <div style={{ overflowX: "auto", marginTop: 6 }}>
           <table className="plan">
-            <thead><tr><th>{t("Mulai hole depth (ft)")}</th><th>{t("Lubang (in)")}</th><th title={t("Casing yang sudah terpasang di atas section ini (dilewati string). Casing yang di-set di akhir section diisi di baris section berikutnya. Section pertama: kosong / shoe conductor.")}>{t("Shoe casing MD (ft)")} ⓘ</th><th>{t("ID casing (in)")}</th><th>{t("String (katalog)")}</th><th>{t("PV (cP)")}</th><th>{t("YP (lbf/100ft²)")}</th><th title={t("Jarak sensor PWD/ECD di belakang bit (dari tally BHA: motor + MWD). Kosong = default 40 ft (pita 40–45 ft)")}>{t("Offset sensor PWD (ft)")}</th><th title={t("Opsional: bila casing di-set lebih dangkal dari TD section sebelumnya (rathole), baris berlaku sejak waktu ini, bukan dari kedalaman")}>{t("Berlaku sejak (WIB, opsional)")}</th><th>{t("Sumber / catatan")}</th>{editing && <th />}</tr></thead>
+            <thead><tr><th>{t("Mulai hole depth (ft)")}</th><th>{t("Lubang (in)")}</th><th title={t("Casing yang sudah terpasang di atas section ini (dilewati string). Casing yang di-set di akhir section diisi di baris section berikutnya. Section pertama: kosong / shoe conductor.")}>{t("Shoe casing MD (ft)")} ⓘ</th><th>{t("ID casing (in)")}</th><th>{t("String (tally / katalog)")}</th><th>{t("PV (cP)")}</th><th>{t("YP (lbf/100ft²)")}</th><th title={t("Jarak sensor PWD/ECD di belakang bit (dari tally BHA: motor + MWD). Kosong = default 40 ft (pita 40–45 ft)")}>{t("Offset sensor PWD (ft)")}</th><th title={t("Opsional: bila casing di-set lebih dangkal dari TD section sebelumnya (rathole), baris berlaku sejak waktu ini, bukan dari kedalaman")}>{t("Berlaku sejak (WIB, opsional)")}</th><th>{t("Sumber / catatan")}</th>{editing && <th />}</tr></thead>
             <tbody>
               {cur.map((r, i) => editing ? (
                 <tr key={i}>
@@ -260,7 +265,10 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
                   <td><input list="holes" value={r.hole_size} onChange={(e) => set(i, "hole_size", e.target.value)} style={{ width: 70 }} /></td>
                   <td><input type="number" value={r.shoe_md} onChange={(e) => set(i, "shoe_md", e.target.value)} style={{ width: 90 }} /></td>
                   <td><input type="number" step="any" value={r.casing_id} placeholder={cid[r.hole_size] ? t("otomatis {p0}", { p0: cid[r.hole_size] }) : "otomatis"} onChange={(e) => set(i, "casing_id", e.target.value)} style={{ width: 100 }} /></td>
-                  <td><select value={r.preset} onChange={(e) => set(i, "preset", e.target.value)}><option value="">{t("otomatis per ukuran lubang")}</option>{presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></td>
+                  <td><select value={r.preset} onChange={(e) => set(i, "preset", e.target.value)}><option value="">{t("otomatis per ukuran lubang")}</option>
+                    {drillTallies.length > 0 && <optgroup label={t("Pipe tally sumur")}>{drillTallies.map((x) => <option key={x.name} value={`tally:${x.name}`}>{t("Tally: {p0}", { p0: x.name })}</option>)}</optgroup>}
+                    <optgroup label={t("Katalog")}>{presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup></select>
+                    {casingTallies.length > 0 && !r.casing_id && <div className="small"><a href="#" onClick={(e) => { e.preventDefault(); const c = casingTallies.find((x) => x.id); if (c) set(i, "casing_id", String(c.id)); }}>{t("ID casing dari casing tally")}</a></div>}</td>
                   <td><input type="number" step="any" value={r.pv} onChange={(e) => set(i, "pv", e.target.value)} style={{ width: 60 }} /></td>
                   <td><input type="number" step="any" value={r.yp} onChange={(e) => set(i, "yp", e.target.value)} style={{ width: 60 }} /></td>
                   <td><input type="number" step="any" value={r.pwd_offset_ft} placeholder="40" onChange={(e) => set(i, "pwd_offset_ft", e.target.value)} style={{ width: 70 }} /></td>
@@ -271,7 +279,7 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
               ) : (
                 <tr key={i}>
                   <td className="mono">{ft(Number(r.from_md))}</td><td>{r.hole_size}"</td><td className="mono">{r.shoe_md ? ft(Number(r.shoe_md)) : "—"}</td>
-                  <td>{r.casing_id || <span className="muted">{t("otomatis")}</span>}</td><td>{presets.find((p) => p.id === r.preset)?.name || <span className="muted">{t("otomatis")}</span>}</td>
+                  <td>{r.casing_id || <span className="muted">{t("otomatis")}</span>}</td><td>{r.preset?.startsWith("tally:") ? t("Tally: {p0}", { p0: r.preset.slice(6) }) : presets.find((p) => p.id === r.preset)?.name || <span className="muted">{t("otomatis")}</span>}</td>
                   <td>{r.pv || "—"}</td><td>{r.yp || "—"}</td><td>{r.pwd_offset_ft || <span className="muted">40</span>}</td><td className="small">{r.since ? r.since.replace("T", " ") : <span className="muted">{t("dari kedalaman")}</span>}</td><td className="muted small">{r.note}</td>
                 </tr>
               ))}

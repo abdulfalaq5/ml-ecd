@@ -20,6 +20,21 @@ const CUT_LABEL: Record<string, string> = {
   collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", break_circ_ft: "Break circulation tiap (ft)",
 };
 const hex = (c: string) => `#${c}`;
+/** 9.625 → 9-5/8" */
+export function fmtIn(x?: number | null) {
+  if (!x) return "";
+  const w = Math.floor(x), fr = x - w;
+  for (const den of [2, 4, 8, 16]) {
+    const k = Math.round(fr * den);
+    if (Math.abs(fr * den - k) < 0.02) {
+      if (k === 0) return `${w}"`;
+      if (k === den) return `${w + 1}"`;
+      let a = k, b = den; while (a % 2 === 0 && b % 2 === 0) { a /= 2; b /= 2; }
+      return `${w}-${a}/${b}"`;
+    }
+  }
+  return `${x}"`;
+}
 
 export default function CasingMap() {
   const { wellId, can } = useApp();
@@ -104,6 +119,7 @@ export default function CasingMap() {
   const setZ = (i: number, k: keyof Zone, v: any) => setZones(zones.map((z, j) => (j === i ? { ...z, [k]: v } : z)));
   const addZ = (z?: any) => zones.length < MAXZ && setZones([...zones, z ? { ...z, rec: "" } : { type: "custom", a: res?.shoe ?? 0, b: res?.td ?? 0, title: t("Zona baru"), color: PALETTE[(zones.length + 4) % PALETTE.length], desc: "", rec: "" }].sort((p, q) => p.a - q.a));
 
+  const ctally = init?.casing_tallies?.find((x: any) => x.name === inp?.casing_tally);
   const heading = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} ${t("Casing Alert Map")}`;
   const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);
   const trkOpt = useMemo(() => res && tracks(res, zones), [res, zones]);
@@ -111,7 +127,7 @@ export default function CasingMap() {
   const pptx = async () => {
     if (!schRef.current || !trkRef.current) return;
     setBusy(t("membuat PowerPoint…"));
-    try { await buildPptx({ heading, team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
+    try { await buildPptx({ heading, sub: ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : "", team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
     catch (e: any) { setErr(e.message || String(e)); }
     setBusy("");
   };
@@ -129,6 +145,10 @@ export default function CasingMap() {
         <div className="card" style={{ marginBottom: 12 }}>
           <div className="row" style={{ alignItems: "flex-end" }}>
             {I("casing", t("Casing yang akan di-RIH"), 80, "text")}
+            {init?.casing_tallies?.length > 0 && <label className="f">{t("Casing tally")}
+              <select value={inp.casing_tally ?? ""} onChange={(e) => { const c = init.casing_tallies.find((x: any) => x.name === e.target.value); setInp({ ...inp, casing_tally: e.target.value, casing: c?.od ? fmtIn(c.od) : inp.casing }); }}>
+                <option value="">{t("(tanpa)")}</option>{init.casing_tallies.map((c: any) => <option key={c.name} value={c.name}>{c.name} · {c.n} {t("baris")} · {ft(c.length_ft)} ft</option>)}
+              </select></label>}
             {I("shoe", t("Shoe casing terakhir (ft MD)"))}
             {I("td", t("TD (ft MD)"))}
             {I("bit", t("Bit / lubang (in)"), 70)}
@@ -156,6 +176,8 @@ export default function CasingMap() {
                 <label key={k} className="f">{t(CUT_LABEL[k])}<input type="number" step="any" style={{ width: 80 }} placeholder={String(v)} value={opt[k] ?? ""} onChange={(e) => setOpt({ ...opt, [k]: e.target.value })} /></label>))}
               {I("vs_az", t("VS azimuth (°, kosong = otomatis)"), 80)}
             </div></details>
+          {ctally && <div className="small" style={{ marginTop: 6 }}>{t("Casing tally {p0}: {p1} baris, panjang total {p2} ft, OD {p3}, ID {p4} in.", { p0: ctally.name, p1: ctally.n, p2: ft(ctally.length_ft), p3: fmtIn(ctally.od), p4: ctally.id ?? "—" })}
+            {inp?.td && Math.abs(ctally.length_ft - Number(inp.td)) < 400 && <> {t("Shoe bila dijalankan penuh ≈ {p0} ft MD (TD {p1}).", { p0: ft(ctally.length_ft), p1: ft(Number(inp.td)) })}</>}</div>}
           {msg && <div className="small" style={{ marginTop: 6 }}>{msg}</div>}
         </div>
       )}
@@ -324,7 +346,7 @@ function tracks(r: any, zones: Zone[]) {
 
 /* ------------------------------------------------------------------ PowerPoint 1 slide */
 
-async function buildPptx(a: { heading: string; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
+async function buildPptx(a: { heading: string; sub: string; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
@@ -333,6 +355,7 @@ async function buildPptx(a: { heading: string; team: string; sch: echarts.EChart
   const TB = { fontFace: "Calibri", margin: 0.04 } as const;
   const img = (c: echarts.ECharts) => c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#FFFFFF" });
   s.addText(a.heading, { ...TB, x: 0.4, y: 0.2, w: 11.2, h: 0.5, fontSize: 22, bold: true, color: NAVY });
+  if (a.sub) s.addText(a.sub, { ...TB, x: 0.4, y: 0.62, w: 8, h: 0.2, fontSize: 9, color: MUTED });
   if (a.team) s.addText(a.team, { ...TB, x: 11.6, y: 0.25, w: 1.4, h: 0.4, fontSize: 9, bold: true, color: TXT, align: "right" });
   // skema
   s.addShape(pres.ShapeType.rect, { x: 0.4, y: 0.8, w: 3.9, h: 4.35, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });

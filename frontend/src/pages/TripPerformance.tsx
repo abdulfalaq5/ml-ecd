@@ -4,6 +4,7 @@ import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, toLocalInput, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, TIP, WellSelect } from "../components/ui";
 import { t } from "../lib/i18n";
+import { TallyEditor } from "../components/Tally";
 
 const DIR_COLOR: Record<string, string> = { TIH: "#2F6FD1", TOH: "#E07A10" };
 const DIR_LABEL: Record<string, string> = { TIH: t("Trip in (TIH)"), TOH: t("Trip out (TOH)") };
@@ -101,74 +102,6 @@ function TargetEditor({ onSaved }: { onSaved: () => void }) {
 const TRACK_H = 620;
 const depthY = (lo: number, hi: number) => ({ type: "value", inverse: true, min: lo, max: hi, ...AX, name: t("MD (ft)"), nameLocation: "start",
   axisLabel: { ...(AX as any).axisLabel, formatter: (v: number) => ft(v) } });
-
-type TRow = { name: string; od: string; id: string; ppf: string; length: string };
-type Tally = { name: string; since: string; note: string; rows: TRow[] };
-const emptyRow = (): TRow => ({ name: "", od: "", id: "", ppf: "", length: "" });
-const COLS: (keyof TRow)[] = ["name", "od", "id", "ppf", "length"];
-
-/** Input pipe tally (urut dari bit). Bisa tempel tabel Excel: Deskripsi, OD, ID, berat, panjang. */
-function TallyEditor({ wellId, onSaved }: { wellId: number; onSaved: () => void }) {
-  const q = useFetch<any>(() => api.get(`/wells/${wellId}/tallies`), [wellId]);
-  const [list, setList] = useState<Tally[] | null>(null);
-  const [sel, setSel] = useState(0);
-  const [msg, setMsg] = useState<string | null>(null); const [ok, setOk] = useState(false);
-  useEffect(() => {
-    if (q.data) setList((q.data.tallies || []).map((x: any) => ({ name: x.name, since: x.since ? toLocalInput(x.since) : "", note: x.note || "",
-      rows: x.components.map((c: any) => ({ name: c.name, od: String(c.od), id: String(c.id), ppf: c.ppf == null ? "" : String(c.ppf), length: c.length == null ? "" : String(c.length) })) })));
-  }, [q.data]);
-  if (!list) return <Err e={q.err} />;
-  const cur = list[sel];
-  const upd = (p: Partial<Tally>) => setList(list.map((x, i) => (i === sel ? { ...x, ...p } : x)));
-  const paste = (e: any, ri: number, ci: number) => {
-    const txt: string = e.clipboardData.getData("text");
-    if (!/[\t\n]/.test(txt.trim())) return;
-    e.preventDefault();
-    const rows = cur.rows.map((r) => ({ ...r }));
-    txt.replace(/\r/g, "").replace(/\n+$/, "").split("\n").forEach((ln, i) => {
-      while (rows.length <= ri + i) rows.push(emptyRow());
-      ln.split("\t").forEach((v, j) => { const k = COLS[ci + j]; if (k) rows[ri + i][k] = v.trim(); });
-    });
-    upd({ rows });
-  };
-  const save = async () => {
-    setMsg(null);
-    try {
-      await api.put(`/wells/${wellId}/tallies`, { tallies: list.map((x) => ({ name: x.name, since: x.since || null, note: x.note,
-        components: x.rows.filter((r) => COLS.some((k) => r[k] !== "")).map((r) => ({ ...r })) })) });
-      setOk(true); setTimeout(() => setOk(false), 2500); setSel(0); q.reload(); onSaved();
-    } catch (e: any) { setMsg(e.message); }
-  };
-  const head: Record<string, string> = { name: t("Komponen"), od: "OD (in)", id: "ID (in)", ppf: t("Berat (lb/ft)"), length: t("Panjang (ft)") };
-  return (
-    <div style={{ border: "1px solid #D8DEE6", borderRadius: 6, padding: 10, marginTop: 8 }}>
-      <div className="row" style={{ flexWrap: "wrap" }}>
-        <b className="small">{t("Pipe tally")}</b>
-        {list.length > 0 && <select value={sel} onChange={(e) => setSel(Number(e.target.value))}>{list.map((x, i) => <option key={i} value={i}>{x.name || t("(tanpa nama)")}</option>)}</select>}
-        <button onClick={() => { setList([...list, { name: `BHA #${list.length + 1}`, since: "", note: "", rows: [emptyRow()] }]); setSel(list.length); }}>{t("+ Tally")}</button>
-        {cur && <button className="danger" onClick={() => { setList(list.filter((_, i) => i !== sel)); setSel(0); }}>{t("Hapus tally")}</button>}
-        <span className="sp" />{ok && <span className="small" style={{ color: "#1E9E5A" }}>{t("tersimpan")}</span>}
-        <button className="pri" onClick={save}>{t("Simpan tally")}</button>
-      </div>
-      <Err e={msg} />
-      {cur && <>
-        <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>
-          <label className="f">{t("Nama")}<input value={cur.name} onChange={(e) => upd({ name: e.target.value })} /></label>
-          <label className="f">{t("Berlaku sejak (WIB, opsional)")}<input type="datetime-local" value={cur.since} onChange={(e) => upd({ since: e.target.value })} /></label>
-          <label className="f" style={{ flex: 1 }}>{t("Keterangan")}<input value={cur.note} onChange={(e) => upd({ note: e.target.value })} /></label>
-        </div>
-        <p className="note">{t("Urut dari bit ke atas. Tempel tabel Excel di sel pertama (Komponen, OD, ID, berat, panjang). Panjang baris terakhir boleh kosong = sampai permukaan. Nama yang memuat HWDP / DP / casing menandai akhir BHA bawah; nama yang memuat Jar diplot sebagai jar.")}</p>
-        <div style={{ overflow: "auto", maxHeight: 360 }}>
-          <table className="plan"><thead><tr>{COLS.map((k) => <th key={k}>{head[k]}</th>)}<th /></tr></thead>
-            <tbody>{cur.rows.map((r, i) => <tr key={i}>{COLS.map((k, j) => <td key={k}><input value={r[k]} style={{ width: k === "name" ? 220 : 80 }} onPaste={(e) => paste(e, i, j)}
-              onChange={(e) => upd({ rows: cur.rows.map((x, m) => (m === i ? { ...x, [k]: e.target.value } : x)) })} /></td>)}
-              <td><button className="danger" onClick={() => upd({ rows: cur.rows.filter((_, m) => m !== i) })}>×</button></td></tr>)}</tbody></table>
-        </div>
-        <button style={{ marginTop: 6 }} onClick={() => upd({ rows: [...cur.rows, emptyRow()] })}>{t("+ Baris")}</button>
-      </>}
-    </div>
-  );
-}
 
 /** Log vs depth format SLB hal. 5: kolom T&D | Bending moment | Kecepatan turun | Deviation (DLS & inklinasi). Kedalaman ke bawah. */
 function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: number; stands: any[]; shoe: number | null; shoeLabel: string; word: string; t0?: string; t1?: string }) {

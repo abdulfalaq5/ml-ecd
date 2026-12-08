@@ -4,13 +4,14 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core import wellbore as wbg
 from ..core import sections as sec
 from ..core import tally as tly
+from ..core import tally_file as tfile
 from ..core import trips as tp
 from ..core.data import load_survey, load_time, time_range
 from ..ingest.parser import min_curvature
@@ -143,6 +144,19 @@ def put_tallies(wid: int, body: TalliesIn, db: Session = Depends(get_db), u: Use
     return {"tallies": rows}
 
 
+@router.post("/wells/{wid}/tallies/parse")
+async def parse_tally_file(wid: int, file: UploadFile = File(...), db: Session = Depends(get_db), _: User = Depends(require("well_edit"))):
+    """Baca file pipe / BHA / casing tally menjadi usulan (belum disimpan; ditinjau di editor lalu Simpan tally)."""
+    _well(db, wid)
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, "File tally maksimal 10 MB")
+    try:
+        return {"tallies": tfile.parse_file(content, file.filename or "tally.xlsx")}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Tally tidak terbaca: {e}") from None
+
+
 SPEED_MAX_FT_MIN = 200.0
 SPEED_POINTS = 2500
 
@@ -176,7 +190,7 @@ def bending(wid: int, tally: str | None = None, t0: str | None = None, t1: str |
         if a < b <= a + MAX_SPAN:
             speed = run_in_speed(db, w.id, a, b)
     ts = w.tallies or []
-    names = [{"name": t["name"], "since": t["since"], "note": t["note"]} for t in ts]
+    names = [{"name": t["name"], "since": t["since"], "note": t["note"], "kind": t.get("kind") or "drill"} for t in ts]
     i = next((k for k, t in enumerate(ts) if t["name"] == tally), None) if tally else tly.pick(ts, _t(t1) or hi)
     out = {"tallies": names, "tally": None, "profile": None, "reason": None, "speed": speed}
     if i is None:

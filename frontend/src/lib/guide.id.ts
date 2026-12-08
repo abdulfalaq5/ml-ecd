@@ -143,6 +143,7 @@ export const MENUS: MenuGuide[] = [
       { name: "Rathole berlaku sejak", desc: "Khusus zona rathole: waktu casing selesai di-set lebih dangkal dari TD section sebelumnya sehingga ada open hole di bawah shoe. Sumur biasa: kosongkan. Bukan waktu bit on bottom.", who: ROLES_NOTE.well_edit },
       { name: "Section & lubang (+ Isi section / Ubah section)", desc: "Satu baris per section: mulai hole depth, hole size, shoe casing yang dilewati, ID casing, string, PV/YP, offset sensor PWD (kosong = 40 ft). Masuk section baru = tambah baris. 'Berlaku sejak' di tabel ini opsional, hanya untuk casing yang di-set lebih dangkal.", who: ROLES_NOTE.well_edit },
       { name: "Simpan / Batal", desc: "Menyimpan atau membatalkan perubahan info sumur." },
+      { name: "Pipe & casing tally (Upload file tally)", desc: "Upload file Excel (.xlsx) / CSV pipe / BHA tally atau casing tally dari lapangan, bisa beberapa file / sheet sekaligus. Kolom dikenali dari judulnya (Description, OD, ID, Weight, Length, Joint No); meter dikonversi ke ft; urutan dibalik otomatis bila bit / shoe ada di baris terakhir; OD / berat casing yang hanya tertulis di judul lembar ikut terisi, ID casing diisi dari tabel API. Hasil baca ditinjau dulu, lalu Simpan tally. Pipe tally bisa dipilih sebagai String di Section & lubang (Ramalan ECD memakai OD tally itu), dipakai kolom Bending di Trip Performance; casing tally dipakai di Persiapan Running Casing dan tombol 'ID casing dari casing tally'. Tally baru = tambah tally dengan 'Berlaku sejak'.", who: ROLES_NOTE.well_edit },
       { name: "Pilih file (upload)", desc: "Upload satu atau beberapa file .las/.csv/.xlsx/.zip/.txt: Navita, time-based SLB / Halliburton, survey (MD, Inc, Azi), atau tabel MW. Jenis data dikenali otomatis dari nama file / kolom; satuan metrik dikonversi bila satuannya tertulis.", who: ROLES_NOTE.upload },
       { name: "append / replace", desc: "Upload harian pakai append: data yang sudah ada dilewati, jam yang belum ada terisi, rentang file boleh tumpang tindih. replace = timpa data pada timestamp yang sama (hanya untuk file koreksi). Catatan: Rec 04 MW dan Rec 07 survey selalu mengganti seluruh tabel sumur, jadi ekspor dari permukaan." },
       { name: "PPFG sudah approved di sumber", desc: "Centang saat upload Rec 03 yang sudah approved oleh Navita / Geomechanics: versi langsung approved dan dipakai untuk margin, versi approved lama jadi superseded.", who: ROLES_NOTE.ppfg_approve },
@@ -218,10 +219,19 @@ export const MENUS: MenuGuide[] = [
       { name: "3 baris KPI", desc: "Kiri: histogram. Tengah: nilai per stand vs measured depth (stand/jam: titik + rolling 5; in-slip & moving: batang per crew AM/PM) dengan garis target merah dan garis shoe. Kanan: target, median, dan selisih % (hijau = lebih baik, kuning = lebih buruk ≤ 10%, merah > 10%)." },
       { name: "Interpretasi", desc: "Hanya muncul bila target diisi manual: moving naik → drag/restriction/surge; in-slip naik → crew/handling/make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang." },
       { name: "Log vs depth (format SLB hal. 5)", desc: "Empat kolom dengan kedalaman ke bawah: T&D (hookload terukur per stand TIH/TOH; kurva model PU/SO/ROT belum tersedia), Bending moment (estimasi dari survey + pipe tally; tanpa tally kosong), Kecepatan turun (ft/mnt), dan Deviation (inklinasi hitam 0–90°, DLS merah °/100 ft dari survey). Garis shoe dan area oranye = open hole. Default rentang = kedalaman trip di periode terpilih; centang 'seluruh sumur' untuk 0–TD." },
-      { name: "Tally", desc: "Isi / tempel pipe tally (urut dari bit: komponen, OD, ID, berat, panjang) untuk kolom Bending. Bisa beberapa tally per sumur dengan waktu mulai berlaku.", who: ROLES_NOTE.well_edit },
+      { name: "Tally", desc: "Isi / tempel / upload file pipe tally (urut dari bit: komponen, OD, ID, berat, panjang) untuk kolom Bending. Editor yang sama dengan Data & Upload → Pipe & casing tally. Bisa beberapa tally per sumur dengan waktu mulai berlaku.", who: ROLES_NOTE.well_edit },
       { name: "Daftar trip", desc: "Tiap trip: dari → ke, jam, jumlah stand, median stand/jam, gross ft/jam, ft/jam saat bergerak, in-slip & moving median, berhenti > 15 menit, % stand sambil memompa." },
     ],
     tips: ["Siklus = out-of-slip → out-of-slip berikutnya; stand/jam = 60 / siklus (menit). Gross speed = kedalaman ditempuh / waktu berlalu termasuk berhenti.", "Butuh data rapat (≤ 10 detik/sampel). Data ±1 menit/sampel (mis. rig LAS PDSI 53.2) ditolak dengan peringatan.", "Crew AM = 06:00–18:00 WIB.", "Sambungan saat drilling (bit di dasar) tidak termasuk."],
+  },
+  {
+    key: "analytics", title: "D · Dashboard Analytics", path: "/analytics",
+    purpose: "Ringkasan satu sumur untuk tiga analisa: 1. Analisis Anomali (jumlah kejadian WARNING / CRITICAL, kejadian kuat ≥ 2 indikator, kejadian terakhir, zona kedalaman berulang), 2. Persiapan Running Casing (open hole shoe → TD, peta tersimpan dan zonanya, ✓ bila rekomendasi sudah diisi, OH log, casing tally), 3. PWD Blackout (jam pompa hidup tanpa ECD terukur, periode ≥ 10 menit terpanjang beserta kedalamannya).",
+    when: "Cek cepat kondisi sumur sebelum membuka halaman detail; tombol Buka → ke halaman masing-masing.",
+    controls: [
+      { name: "Periode 1 / 3 / 7 hari", desc: "N hari terakhir data sumur (bukan hari ini)." },
+      { name: "Tanpa ECD terukur", desc: "Bila 100% dan ada pesan 'ECD terukur terakhir …', biasanya file Rec 02 time-based terbaru belum di-upload, bukan PWD mati." },
+    ],
   },
   {
     key: "anomali", title: "A · Analisis Anomali", path: "/anomali",
