@@ -147,12 +147,12 @@ def put_tallies(wid: int, body: TalliesIn, db: Session = Depends(get_db), u: Use
 @router.post("/wells/{wid}/tallies/parse")
 async def parse_tally_file(wid: int, file: UploadFile = File(...), db: Session = Depends(get_db), _: User = Depends(require("well_edit"))):
     """Baca file pipe / BHA / casing tally menjadi usulan (belum disimpan; ditinjau di editor lalu Simpan tally)."""
-    _well(db, wid)
+    w = _well(db, wid)
     content = await file.read()
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(400, "File tally maksimal 10 MB")
     try:
-        return {"tallies": tfile.parse_file(content, file.filename or "tally.xlsx")}
+        return {"tallies": tfile.parse_file(content, file.filename or "tally.xlsx", w.name)}
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Tally tidak terbaca: {e}") from None
 

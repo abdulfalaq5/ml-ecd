@@ -77,7 +77,7 @@ export function TallyEditor({ wellId, onSaved, kind }: { wellId: number; onSaved
       <div className="row" style={{ flexWrap: "wrap" }}>
         <b className="small">{kind === "casing" ? t("Casing tally") : kind === "drill" ? t("Pipe tally") : t("Pipe & casing tally")}</b>
         {shown.length > 0 && <select value={curIdx} onChange={(e) => setSel(Number(e.target.value))}>{shown.map(([x, i]) => <option key={i} value={i}>{x.name || t("(tanpa nama)")} · {t(KIND_LABEL[x.kind])}</option>)}</select>}
-        <input ref={fileRef} type="file" multiple accept=".xlsx,.xlsm,.csv" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} />
+        <input ref={fileRef} type="file" multiple accept=".xlsx,.xlsm,.xls,.csv" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} />
         <button onClick={() => fileRef.current?.click()} disabled={busy}>{busy ? t("membaca…") : t("Upload file tally")}</button>
         <button onClick={() => { set([...list, { name: kind === "casing" ? `Casing #${list.length + 1}` : `BHA #${list.length + 1}`, kind: kind || "drill", since: "", note: "", rows: [emptyRow()] }]); setSel(list.length); }}>{t("+ Tally manual")}</button>
         {cur && <button className="danger" onClick={() => { set(list.filter((_, i) => i !== curIdx)); setSel(0); }}>{t("Hapus tally")}</button>}
@@ -86,7 +86,7 @@ export function TallyEditor({ wellId, onSaved, kind }: { wellId: number; onSaved
         <button className="pri" onClick={save}>{t("Simpan tally")}</button>
       </div>
       <Err e={msg} />
-      <p className="note">{t("Upload Excel (.xlsx) / CSV dari lapangan: kolom dikenali dari judulnya (Description / Component, OD, ID, Weight, Length, Joint No). Satuan meter dikonversi ke ft; OD/ID casing yang hanya tertulis di judul lembar (mis. 7\" 26 ppf) ikut terisi. Hasil baca masih bisa diubah sebelum disimpan.")}</p>
+      <p className="note">{t("Upload Excel (.xlsx / .xls) / CSV dari lapangan, termasuk format driller's tally (Pipe Data Section + Run / Jnt # / Description / Jnt Length): kolom dikenali dari judulnya, OD / ID / berat diambil dari kolomnya, tabel Pipe Data, atau ukuran di deskripsi. Lembar untuk sumur lain di file yang sama dilewati. Satuan meter dikonversi ke ft. Hasil baca masih bisa diubah sebelum disimpan.")}</p>
       {cur && <>
         {cur.warnings?.length ? <div className="small" style={{ color: "#8A4B00" }}>{cur.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}</div> : null}
         <div className="row" style={{ marginTop: 6, flexWrap: "wrap" }}>

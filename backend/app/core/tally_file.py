@@ -6,6 +6,11 @@ Format lapangan berbeda-beda, jadi pembacaan berdasarkan judul kolom, bukan posi
   * satuan panjang meter (judul memuat "(m)") dikonversi ke ft; OD/ID boleh pecahan ("6 1/2", "9-5/8\"").
 Jenis tally: casing bila nama file / sheet / judul memuat casing / csg / liner, atau tabel berisi nomor joint tanpa
 deskripsi komponen BHA. Urutan disimpan dari bit / shoe ke atas: bila "bit" ada di baris terakhir, urutan dibalik.
+Format driller's tally (Greatwall / PHR "Drillers Running Tally"): OD / ID / berat tidak per baris tetapi di tabel
+"Pipe Data Section" (Item DP / HWDP / DC / XO / Casing Joints, Size OD-ID, Weight) dan tabel OD-ID BHA di kanan; tiap
+komponen dicocokkan lewat nama atau jenisnya (HWDP, DP, collar, X-over, float shoe, …) dan ukuran di deskripsinya
+(mis. 6-3/4" PM Collar). ID yang tidak tertulis diperkirakan dan diberi peringatan. Kolom informasi kumulatif (Weight
+Indicator, Top Depth, Capacity, …) diabaikan. Lembar yang menyebut nama sumur lain diberi tanda dan ditaruh di akhir.
 Hasil adalah usulan untuk ditinjau di editor tally (belum disimpan).
 """
 from __future__ import annotations
@@ -17,16 +22,28 @@ import numpy as np
 import pandas as pd
 
 M2FT = 3.28084
+# kolom informasi / kumulatif yang tidak dibaca (mis. "Weight In-dicator", "Weigth In Air", "Top Depth")
+SKIP = re.compile(r"indicator|in\s*air|in\s*mud|\(\s*lbs?\s*\)|weigth\s*in|weight\s*in|hook\s*load|top\s*depth|stand\s*down|^\s*run\s*#|^\s*std\.?\s*#"
+                  r"|capacity|displ|ann\.?\s*vol|inclination|serial|^\s*s/?n\s*$|rotating|^\s*bf\s*$|^\s*grade", re.I)
 KEYS = {   # urutan penting: kolom kumulatif dikenali dulu supaya tidak terbaca sebagai panjang
     "cum": re.compile(r"cum|kumulatif|total\s*(length|depth|panjang)|running\s*total|\bdepth\b|kedalaman|setting", re.I),
-    "joint": re.compile(r"^\s*(jt|jts|joint|sambungan|no\.?|#|nomor|item\s*no)\b", re.I),
+    "joint": re.compile(r"^\s*(jt|jts|jnt|joint|sambungan|no|#|nomor|item\s*no)\.?\s*(#|no\.?|number|nr\.?)?\s*$", re.I),
     "name": re.compile(r"desc|component|komponen|item|equipment|tool|nama|type", re.I),
     "od": re.compile(r"\bo\.?\s?d\b|outer|outside|max\s*od|body\s*od", re.I),
     "id": re.compile(r"\bi\.?\s?d\b|inner|inside|bore", re.I),
-    "ppf": re.compile(r"weight|lb\s*/\s*ft|ppf|berat|\bwt\b|#/ft", re.I),
+    "ppf": re.compile(r"weight|weigth|lb\s*/\s*ft|ppf|berat|\bwt\b|#/ft", re.I),
     "length": re.compile(r"length|panjang|\blen\b|lgth|\blength\b", re.I),
 }
 CASING_WORD = re.compile(r"casing|csg|liner", re.I)
+NOT_CASING = re.compile(r"casing\s*id|last\s*(float\s*)?shoe|csg\s*id", re.I)   # isian kepala tally BHA, bukan casing tally
+# jenis komponen untuk mencocokkan baris dengan tabel Pipe Data (urutan penting)
+TYPES = (("hwdp", re.compile(r"hwdp|heavy\s*weight", re.I)), ("bitsub", re.compile(r"bit\s*sub", re.I)),
+         ("floatshoe", re.compile(r"float\s*shoe|guide\s*shoe|\bshoe\b", re.I)), ("floatcollar", re.compile(r"float\s*collar|landing\s*collar", re.I)),
+         ("casing", re.compile(r"casing|csg", re.I)), ("dp", re.compile(r"\bdp\b|drill\s*pipe", re.I)),
+         ("xo", re.compile(r"x-?\s*over|cross\s*over|\bxo\b", re.I)), ("dc", re.compile(r"\bdc\b|drill\s*collar|nmdc|\bcollar\b", re.I)))
+UNI_FRAC = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8"}
+SIZE_RX = r"(\d{1,2}(?:\.\d+)?)(?:\s*[- ]\s*(\d{1,2})\s*/\s*(\d{1,2}))?\s*(?:\"|''|'|”|in\b|inch)"
+WELL_LABEL = re.compile(r"^\s*(common\s*well\s*name|legal\s*well\s*name|well\s*name|nama\s*sumur)\s*:?\s*$", re.I)
 BIT_WORD = re.compile(r"\bbit\b|pdc|tricone|rock\s*bit", re.I)
 SHOE_WORD = re.compile(r"shoe", re.I)
 PIPE_TOP = re.compile(r"\b(dp|drill\s*pipe|hwdp)\b", re.I)
@@ -80,6 +97,118 @@ def casing_id(od: float | None, ppf: float | None) -> float | None:
     return CASING_ID[k] if abs(k[0] - od) < 0.05 and abs(k[1] - ppf) < 0.6 else None
 
 
+def _uni(s: str) -> str:
+    for k, v in UNI_FRAC.items():
+        s = re.sub(rf"\s*-?\s*{k}", f"-{v}", s)
+    return s
+
+
+def size_in(desc: str, lead: bool = True) -> float | None:
+    """Ukuran di deskripsi: '6-3/4" PM Collar' -> 6.75, '8-½" PDC Bit' -> 8.5; lead=False: ukuran pertama di mana saja."""
+    s = _uni(str(desc or ""))
+    m = re.match(r"^\s*" + SIZE_RX, s, re.I) if lead else re.search(SIZE_RX, s, re.I)
+    if not m:
+        return None
+    x = float(m.group(1)) + (float(m.group(2)) / float(m.group(3)) if m.group(2) else 0.0)
+    return x if 1 <= x <= 40 else None
+
+
+def kind_of(name: str) -> str | None:
+    for k, rx in TYPES:
+        if rx.search(name or ""):
+            return k
+    return None
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9/]", "", _uni(str(s)).lower())
+
+
+def _cell(v) -> str:
+    s = "" if v is None else str(v).strip()
+    return "" if s.lower() in ("nan", "none", "nat") else s
+
+
+def _lookups(df: pd.DataFrame, upto: int) -> list[dict]:
+    """Tabel OD / ID / berat di kepala lembar: 'Pipe Data Section' (Item, Size/OD, ID, Weight) dan tabel OD-ID BHA."""
+    out: list[dict] = []
+    seen = set()
+    for r in range(min(upto, len(df))):
+        row = [_cell(x) for x in df.iloc[r].tolist()]
+        for c, txt in enumerate(row):
+            if not re.match(r"^(od|size)\b", txt, re.I):
+                continue
+            idc = next((k for k in range(c + 1, min(c + 4, len(row))) if re.match(r"^id\b", row[k], re.I)), None)
+            sub = [_cell(x) for x in df.iloc[r + 1].tolist()] if r + 1 < upto else []
+            if idc is None and sub and re.match(r"^od\b", sub[c] if c < len(sub) else "", re.I):
+                idc = next((k for k in range(c + 1, min(c + 4, len(sub))) if re.match(r"^id\b", sub[k], re.I)), None)
+            wc = next((k for rr in (row, sub) for k in range(c + 1, len(rr)) if re.search(r"weight|lb\s*/\s*ft", rr[k], re.I)), None)
+            for rr in range(r + 1, min(upto, r + 16)):
+                vals = [_cell(x) for x in df.iloc[rr].tolist()]
+                od = num(vals[c]) if c < len(vals) else None
+                if od is None or not 1 <= od <= 40:
+                    continue
+                idd = num(vals[idc]) if idc is not None and idc < len(vals) else None
+                if idd is not None and not 0.5 <= idd < od:
+                    idd = None
+                name = next((vals[k] for k in range(c - 1, -1, -1) if vals[k] and num(vals[k]) is None and vals[k] != ":"
+                             and not re.fullmatch(r"[A-Z]-?\d{2,3}|\(.*\)", vals[k])), "")
+                if not name:
+                    continue
+                ppf = None
+                if wc is not None:
+                    ppf = next((v for v in (num(vals[k]) for k in range(wc, min(wc + 3, len(vals)))) if v is not None and 3 <= v <= 400), None)
+                key = (_norm(name), od, idd)
+                if key not in seen:
+                    seen.add(key)
+                    out.append({"name": name, "norm": _norm(name), "kind": kind_of(name), "od": od, "id": idd, "ppf": ppf})
+    return out
+
+
+def _match(nm: str, od: float | None, look: list[dict]) -> tuple[dict | None, bool]:
+    """(baris tabel, cocok lewat nama?) untuk satu komponen."""
+    n = _norm(nm)
+    named = [x for x in look if len(x["norm"]) >= 5 and (x["norm"] in n or n in x["norm"])]
+    if named:
+        return max(named, key=lambda x: len(x["norm"])), True
+    k = kind_of(nm)
+    same = [x for x in look if k and x["kind"] == k]
+    if same:
+        return min(same, key=lambda x: abs((x["od"] or 0) - (od or x["od"] or 0))), False
+    return None, False
+
+
+def _well_names(df: pd.DataFrame, upto: int) -> list[str]:
+    names = []
+    for r in range(min(upto, len(df))):
+        row = [_cell(x) for x in df.iloc[r].tolist()]
+        for c, txt in enumerate(row):
+            if WELL_LABEL.match(txt) or re.match(r"^\s*(common\s*well\s*name|legal\s*well\s*name|well\s*name)\s*:\s*\S", txt, re.I):
+                inline = re.sub(r"^.*?:\s*", "", txt) if ":" in txt and not WELL_LABEL.match(txt) else ""
+                val = inline or next((v for v in row[c + 1:c + 14] if v and v != ":"), "")
+                if val:
+                    names.append(val)
+    return names
+
+
+def _well_key(s: str) -> tuple[list[str], set[int]]:
+    return re.findall(r"[a-z]+", s.lower()), {int(x) for x in re.findall(r"\d+", s)}
+
+
+def same_well(sheet_names: list[str], well: str) -> bool | None:
+    """None = lembar tidak menyebut nama sumur; True bila salah satu nama cocok (mis. 'SIKLADI 00038' ~ 'SIKL 038')."""
+    if not sheet_names or not well:
+        return None
+    wl, wn = _well_key(well)
+    for s in sheet_names:
+        sl, sn = _well_key(s)
+        if _norm(s) == _norm(well):
+            return True
+        if wl and wn and any(t.startswith(wl[0]) or wl[0].startswith(t) for t in sl if len(t) >= 3) and wn & sn:
+            return True
+    return False
+
+
 def _header(df: pd.DataFrame) -> tuple[int, dict, bool] | None:
     """(indeks baris judul, {kunci: kolom}, panjang dalam meter?)."""
     for r in range(min(len(df), 40)):
@@ -88,7 +217,8 @@ def _header(df: pd.DataFrame) -> tuple[int, dict, bool] | None:
         nxt = [str(x).strip() for x in df.iloc[r + 1].tolist()] if r + 1 < len(df) else [""] * len(cells)
         found: dict[str, int] = {}
         for c, txt in enumerate(cells):
-            if not txt or txt.lower() == "nan" or len(txt) > 60:
+            sub = nxt[c] if c < len(nxt) and nxt[c].lower() != "nan" else ""
+            if not txt or txt.lower() == "nan" or len(txt) > 60 or SKIP.search(txt) or SKIP.search(f"{txt} {sub}"):
                 continue
             for k, rx in KEYS.items():
                 if k not in found and rx.search(txt):
@@ -107,7 +237,7 @@ def _top_text(df: pd.DataFrame, upto: int) -> str:
     return " ".join(v for v in vals if v and v.lower() != "nan")
 
 
-def _sheet(df: pd.DataFrame, label: str, fname: str) -> dict | None:
+def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | None:
     df = df.dropna(how="all").dropna(axis=1, how="all").reset_index(drop=True)
     df.columns = range(df.shape[1])
     h = _header(df)
@@ -116,8 +246,10 @@ def _sheet(df: pd.DataFrame, label: str, fname: str) -> dict | None:
     r0, col, metric = h
     top = _top_text(df, r0)
     body = df.iloc[r0 + 1:]
+    jt_col_is_joint = "joint" in col and bool(re.match(r"^\s*(jt|jts|jnt|joint)", _cell(df.iloc[r0, col["joint"]]), re.I))
     warn: list[str] = []
-    is_casing = bool(CASING_WORD.search(label) or CASING_WORD.search(fname) or CASING_WORD.search(top))
+    look = _lookups(df, r0)
+    is_casing = bool(CASING_WORD.search(label) or CASING_WORD.search(fname) or CASING_WORD.search(NOT_CASING.sub(" ", top)))
     # OD / berat / grade casing sering hanya ditulis di kepala lembar, mis. 'Casing 7" 26 ppf L-80'
     head_od = head_ppf = None
     m = re.search(r"(\d{1,2}(?:\.\d+)?(?:[ -]\d/\d)?)\s*(?:\"|in\b|inch)", top, re.I)
@@ -130,6 +262,8 @@ def _sheet(df: pd.DataFrame, label: str, fname: str) -> dict | None:
     comps = []
     for _, row in body.iterrows():
         g = lambda k: row[col[k]] if k in col and col[k] in row.index else None  # noqa: E731
+        if re.search(r"\b(total|remaining|prepared\s*by|jumlah|grand)\b", " ".join(_cell(x) for x in row.tolist()[:8]), re.I):
+            continue                                    # baris ringkasan di bawah tabel (Total Run Casing, Remaining, …)
         ln = num(g("length"))
         nm = str(g("name") or "").strip()
         if nm.lower() in ("nan", "none"):
@@ -151,6 +285,9 @@ def _sheet(df: pd.DataFrame, label: str, fname: str) -> dict | None:
             nm = jt_s                                   # mis. "Float shoe" di kolom nomor joint
         if not nm:
             nm = (f"Joint {jt_s}" if jt_s else f"Joint {len(comps) + 1}") if (is_casing or "joint" in col) else f"Komponen {len(comps) + 1}"
+        elif jt_col_is_joint and jt_s and num(jt_s) is not None and not re.search(r"\d\s*$", nm) and kind_of(nm) in ("hwdp", "dp", "casing", "dc"):
+            nm = f"{nm} #{jt_s}"                        # 'Casing Joint' + Jnt # 12 -> 'Casing Joint #12'
+        nm = re.sub(r"\s+", " ", nm)
         comps.append({"name": nm[:80], "od": od, "id": idd, "ppf": ppf, "length": None if ln is None else round(ln, 2)})
     if not comps:
         return None
@@ -170,26 +307,64 @@ def _sheet(df: pd.DataFrame, label: str, fname: str) -> dict | None:
     comps = [c for i, c in enumerate(comps) if c["length"] is not None or i == len(comps) - 1]
     if not any(c["length"] for c in comps):
         return None
-    # isi OD / ID / berat yang kosong
+    # isi OD / ID / berat yang kosong: deskripsi, tabel Pipe Data / OD-ID di kepala lembar, kepala casing
+    guess: list[str] = []
+    for c in comps:
+        lead = size_in(c["name"])
+        m, by_name = _match(c["name"], c["od"] or lead, look)
+        if c["od"] is None:
+            c["od"] = lead or (m["od"] if m else None) or (size_in(c["name"], lead=False) if not is_casing else None)
+        if m and c["id"] is None and m["id"] and (by_name or abs(m["od"] - (c["od"] or m["od"])) <= 0.75) and m["id"] < (c["od"] or 99):
+            c["id"] = m["id"]
+        if m and c["ppf"] is None and m["ppf"] and (by_name or abs(m["od"] - (c["od"] or m["od"])) <= 0.75):
+            c["ppf"] = m["ppf"]
+        if c["ppf"] is None and is_casing:
+            w = re.search(r"(\d{2,3}(?:\.\d+)?)\s*(?:#|ppf|lb/ft)", c["name"], re.I)
+            c["ppf"] = float(w.group(1)) if w else None
+    if is_casing:
+        joints = [c for c in comps if kind_of(c["name"]) == "casing" or re.match(r"^joint", c["name"], re.I)]
+        j_od = max((c["od"] for c in joints if c["od"]), key=[c["od"] for c in joints].count, default=None)
+        cj = next((x for x in look if x["kind"] == "casing" and x["ppf"]), None)
+        j_ppf = max((c["ppf"] for c in joints if c["ppf"]), key=[c["ppf"] for c in joints].count, default=None) or (cj["ppf"] if cj else None)
     for c in comps:
         if c["od"] is None and head_od and is_casing:
             c["od"] = head_od
-        if c["ppf"] is None and head_ppf and is_casing:
-            c["ppf"] = head_ppf
+        if c["od"] is None and is_casing:
+            c["od"] = j_od
+        if c["ppf"] is None and is_casing:
+            c["ppf"] = head_ppf or j_ppf
         if c["id"] is None and is_casing:
-            c["id"] = casing_id(c["od"], c["ppf"])
+            c["id"] = casing_id(c["od"], c["ppf"]) or casing_id(c["od"], j_ppf)
+        if c["id"] is None and c["od"] and not is_casing:
+            # tidak tertulis: ID dari baris tabel dengan OD terdekat (±0,75 in), selain itu ID collar / pipa umum
+            near = min((x for x in look if x["id"] and x["id"] < c["od"]), key=lambda x: abs(x["od"] - c["od"]), default=None)
+            c["id"] = near["id"] if near and abs(near["od"] - c["od"]) <= 0.75 else (2.8125 if c["od"] >= 6 else 2.25 if c["od"] >= 4.5 else round(c["od"] * 0.55, 3))
+            guess.append(c["name"])
+    if guess:
+        uniq = list(dict.fromkeys(guess))
+        warn.append(f"ID {len(guess)} komponen diperkirakan (tidak tertulis di tally): " + ", ".join(uniq[:6]) + (" …" if len(uniq) > 6 else "") + " — periksa")
     miss = sum(c["od"] is None or c["id"] is None for c in comps)
     if miss:
         warn.append(f"{miss} baris tanpa OD / ID: lengkapi sebelum disimpan")
     total = sum(c["length"] or 0 for c in comps)
     ods = [c["od"] for c in comps if c["od"]]
     name = (f"Casing {_fmt_in(max(ods, key=ods.count)) if ods else ''}".strip() if is_casing else (label if label and not label.lower().startswith("sheet") else "BHA"))
+    if is_casing and label and not label.lower().startswith("sheet") and not CASING_WORD.fullmatch(label.strip()):
+        name = f"{name} · {label}"
     note = f"file {fname}" + (f" · sheet {label}" if label else "") + (f" · {grade.group(1)}" if is_casing and grade else "")
+    since = None
+    dm = re.search(r"(?:run\s*date|date\s*run|date)\s*:?\s*(20\d\d-\d\d-\d\d)", top, re.I) or re.search(r"\b(20\d\d-\d\d-\d\d)[ T]00:00:00", top)
+    if dm:
+        since = f"{dm.group(1)}T00:00:00"
+    wells = _well_names(df, r0)
+    sw = same_well(wells, well)
+    if sw is False:
+        warn.insert(0, f"lembar ini untuk sumur {wells[0]}, bukan {well}: periksa sebelum disimpan")
     if metric:
         warn.append("panjang dalam meter dikonversi ke ft")
-    return {"name": name[:64], "kind": "casing" if is_casing else "drill", "since": None, "note": note[:200], "components": comps[:400],
+    return {"name": name[:64], "kind": "casing" if is_casing else "drill", "since": since, "note": note[:200], "components": comps[:400],
             "summary": {"n": len(comps), "length_ft": round(total, 1), "od": _fmt_in(max(ods, key=ods.count)) if ods else None},
-            "warnings": warn}
+            "warnings": warn, "other_well": sw is False, "this_well": sw is True}
 
 
 def _fmt_in(x: float | None) -> str:
@@ -209,7 +384,7 @@ def _fmt_in(x: float | None) -> str:
     return f'{x:g}"'
 
 
-def parse_file(content: bytes, filename: str) -> list[dict]:
+def parse_file(content: bytes, filename: str, well: str = "") -> list[dict]:
     fn = filename.lower()
     if fn.endswith((".xlsx", ".xlsm")):
         try:
@@ -221,14 +396,22 @@ def parse_file(content: bytes, filename: str) -> list[dict]:
         sep = ";" if txt.count(";") > txt.count(",") else ("\t" if txt.count("\t") > txt.count(",") else ",")
         sheets = {"": pd.read_csv(io.StringIO(txt), header=None, dtype=object, sep=sep, engine="python", on_bad_lines="skip")}
     elif fn.endswith(".xls"):
-        raise ValueError("format .xls lama belum didukung: simpan ulang sebagai .xlsx")
+        try:
+            sheets = pd.read_excel(io.BytesIO(content), sheet_name=None, header=None, dtype=object, engine="xlrd")
+        except Exception:  # noqa: BLE001
+            raise ValueError("file bukan Excel .xls yang valid") from None
     else:
-        raise ValueError("format file tally: .xlsx, .xlsm, atau .csv")
+        raise ValueError("format file tally: .xlsx, .xlsm, .xls, atau .csv")
     out = []
     for label, df in sheets.items():
-        t = _sheet(df, str(label), filename)
+        t = _sheet(df, str(label), filename, well)
         if t:
             out.append(t)
+    if any(t["this_well"] for t in out):          # ada lembar sumur ini: lembar sumur lain / tanpa nama sumur tidak diusulkan
+        out = [t for t in out if t["this_well"]]
+    out.sort(key=lambda t: t["other_well"])
+    for t in out:
+        t.pop("this_well", None)
     if not out:
         raise ValueError("tabel tally tidak ditemukan: butuh baris judul dengan kolom panjang (Length) dan OD / Joint / Deskripsi")
     names: dict[str, int] = {}

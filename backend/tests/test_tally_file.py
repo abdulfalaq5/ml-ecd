@@ -64,3 +64,54 @@ def test_csv_and_pick_by_kind():
     assert out[0]["components"][-1]["length"] is None
     ts = [{"name": "Csg", "kind": "casing", "since": None}, {"name": "BHA", "kind": "drill", "since": None}]
     assert tly.pick(ts, None) == 1 and tly.pick(ts, None, "casing") == 0
+
+
+def _driller_tally_xlsx(well="SIKLADI 00038") -> bytes:
+    """Format driller's tally (Greatwall / PHR): OD-ID di tabel Pipe Data, kolom kumulatif berat di kanan."""
+    import io as _io
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "BHA#3 - 8,5 BIT"
+    rows = [
+        ["PT. DRILLING"], ["Tally BHA", None, "Run Date :", "2026-12-05 00:00:00"],
+        ["Common Well Name", ":", None, None, None, None, None, well],
+        ["Casing ID", ":", 6.625, None, "Last Float Shoe", ":", 862, "ft"],
+        ["Pipe Data Section"],
+        ["Item", "Grade", "Size (In)", None, "Weight"],
+        [None, None, "OD", "ID", "Tool Jt"],
+        ["DP", "G-105", 5, 4.27, 19.5], ["HWDP", None, 5, 3, 49.3], ["DC", None, 6.75, 3, 98],
+        ["Pipe Information"],
+        ["Run #", "Jnt #", "Description", "Jnt Length", "Cum Length", "Top Depth", "Weight In-"],
+        [None, None, None, "(feet)", "(feet)", "MD (ft)", "dicator (lbs)"],
+        [1, None, '8-½" PDC Bit', 0.8, 0.8, 4782, 18049],
+        [2, None, '6-3/4" PM Collar', 8.99, 9.79, 4773, 21498],
+        [3, 1, '5" HWDP', 30.86, 40.65, 4742, 24277],
+        [4, 1, '5" DRILL PIPE', 31.42, 72.07, 4710, 26000],
+        ["Total", None, None, 72.07],
+    ]
+    for r in rows:
+        ws.append(r)
+    b = _io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def test_driller_tally_pipe_data_lookup():
+    (t,) = tf.parse_file(_driller_tally_xlsx(), "Tally BHA 8,5 inch.xlsx", "SIKL 038")
+    assert t["kind"] == "drill"                                   # 'Casing ID' di kepala bukan casing tally
+    assert t["since"] == "2026-12-05T00:00:00"
+    c = t["components"]
+    assert [x["length"] for x in c] == [0.8, 8.99, 30.86, 31.42]  # baris Total dilewati
+    assert c[0]["od"] == 8.5                                      # 8-½"
+    assert (c[1]["od"], c[1]["id"], c[1]["ppf"]) == (6.75, 3.0, 98.0)   # collar -> DC
+    assert (c[2]["od"], c[2]["id"], c[2]["ppf"]) == (5.0, 3.0, 49.3)    # bukan Weight Indicator
+    assert (c[3]["id"], c[3]["ppf"]) == (4.27, 19.5)
+    assert any("diperkirakan" in w for w in t["warnings"])        # ID bit tidak tertulis
+    assert not any("bukan SIKL" in w for w in t["warnings"])
+
+
+def test_other_well_sheet_flagged():
+    (t,) = tf.parse_file(_driller_tally_xlsx("KOPAR 041"), "tally.xlsx", "SIKL 038")
+    assert t["warnings"][0].startswith("lembar ini untuk sumur KOPAR 041")
+    assert tf.same_well(["P_SIKL26_001", "SIKLADI 00038"], "SIKL 038") is True

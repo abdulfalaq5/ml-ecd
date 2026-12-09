@@ -1199,4 +1199,5 @@ export const EN: Record<string, string> = {
   "{p0} titik glitch (> MW + 3 ppg) tidak dinilai": "{p0} glitch points (> MW + 3 ppg) excluded",
   "DLS ADVISORY ≥ (°/100 ft)": "DLS ADVISORY ≥ (°/100 ft)",
   "DLS WARNING ≥ (°/100 ft)": "DLS WARNING ≥ (°/100 ft)",
+  "Upload Excel (.xlsx / .xls) / CSV dari lapangan, termasuk format driller's tally (Pipe Data Section + Run / Jnt # / Description / Jnt Length): kolom dikenali dari judulnya, OD / ID / berat diambil dari kolomnya, tabel Pipe Data, atau ukuran di deskripsi. Lembar untuk sumur lain di file yang sama dilewati. Satuan meter dikonversi ke ft. Hasil baca masih bisa diubah sebelum disimpan.": "Upload field Excel (.xlsx / .xls) / CSV, including the driller's tally format (Pipe Data Section + Run / Jnt # / Description / Jnt Length): columns are recognised by their headers; OD / ID / weight come from their columns, the Pipe Data table or the size in the description. Sheets for other wells in the same file are skipped. Metre lengths are converted to ft. The result can still be edited before saving.",
 };
