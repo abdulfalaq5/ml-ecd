@@ -274,3 +274,15 @@ class CasingMap(Base):
     notes: Mapped[dict] = mapped_column(JSON, default=dict)    # tight_spot, mud, break_circ
     created_by: Mapped[str] = mapped_column(String(64), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TripBenchCache(Base):
+    """Cache stand/joint hasil Trip Performance per sumur × satuan × jendela 7 hari (acuan historis rig, klien 10 Des).
+    `sig` = tanda section/shoe/versi algoritma: berubah → jendela dihitung ulang; `data_end` < data terbaru → dihitung ulang."""
+    __tablename__ = "trip_bench_cache"
+    well_id: Mapped[int] = mapped_column(Integer, ForeignKey("wells.id", ondelete="CASCADE"), primary_key=True)
+    unit: Mapped[str] = mapped_column(String(8), primary_key=True)
+    w0: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    data_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sig: Mapped[str] = mapped_column(String(64), default="")
+    stands: Mapped[dict] = mapped_column(JSON, default=dict)

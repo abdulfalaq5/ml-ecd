@@ -32,16 +32,19 @@ function histogram(vals: number[], bins = 20, cap?: number) {
   return { x: y.map((_, i) => n(lo + (i + 0.5) * w, 1)), y };
 }
 
-function TargetBox({ title, med, target, manual, pct, unit, higherBetter, kind, scope, onSet }: any) {
+function TargetBox({ title, med, target, source, pct, unit, higherBetter, kind, scope, onSet, mode, rigLabel }: any) {
   const c = vsColor(pct, higherBetter);
+  const label = source === "manual" ? t("Target manual") : source === "rig" ? `${kind} ${rigLabel}` : t("{p0} data periode ini", { p0: kind });
+  const missing = source === "period" && mode !== "period"
+    ? (mode === "rig" ? t("Acuan rig belum cukup data (min 30)") : t("Target manual belum diisi")) : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 130 }}>
       <div style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: "6px 8px", textAlign: "center" }}>
         <div className="mono" style={{ fontSize: 18 }}>{target == null ? "—" : n(target)}</div>
-        <div className="muted small">{manual ? t("Target manual") : t("{p0} data periode ini", { p0: kind })}</div>
+        <div className="muted small">{label}</div>
         {scope && <div className="muted small">{scope}</div>}
-        {!manual && <div className="small" style={{ color: "var(--warn, #B26B00)", marginTop: 4 }}>{t("Target manual belum diisi")}
-          {onSet && <>{" · "}<a href="#" onClick={(e) => { e.preventDefault(); onSet(); }}>{t("Atur target")}</a></>}</div>}
+        {missing && <div className="small" style={{ color: "var(--warn, #B26B00)", marginTop: 4 }}>{missing}
+          {mode === "manual" && onSet && <>{" · "}<a href="#" onClick={(e) => { e.preventDefault(); onSet(); }}>{t("Atur target")}</a></>}</div>}
       </div>
       <div style={{ textAlign: "center" }}>
         <div className="mono" style={{ fontSize: 26, fontWeight: 600 }}>{med == null ? "—" : n(med)}</div>
@@ -220,17 +223,26 @@ export default function TripPerformance() {
   const { wellId } = useApp();
   const [t0, setT0] = useState(""); const [t1, setT1] = useState("");
   const [unit, setUnit] = useState("auto");
-  const [applied, setApplied] = useState({ t0: "", t1: "", unit: "auto" });
+  const [tmode, setTmode] = useState("rig"); const [basis, setBasis] = useState("p75");
+  const [applied, setApplied] = useState({ t0: "", t1: "", unit: "auto", target: "rig", basis: "p75" });
   const [dir, setDir] = useState<"TIH" | "TOH">("TIH");
   const [loc, setLoc] = useState("all");
   const [showTargets, setShowTargets] = useState(false);
   const { data, err, loading, reload } = useFetch<any>(() => (wellId ? api.get(`/wells/${wellId}/trips`, applied) : null), [wellId, applied]);
-  useEffect(() => { setApplied({ t0: "", t1: "", unit }); setT0(""); setT1(""); }, [wellId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setApplied({ t0: "", t1: "", unit, target: tmode, basis }); setT0(""); setT1(""); }, [wellId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (data && !data.empty && !t0) { setT0(toLocalInput(data.t0)); setT1(toLocalInput(data.t1)); } }, [data, t0]);
   useEffect(() => { if (data?.kpi && !data.kpi[dir] && Object.keys(data.kpi).length) setDir(Object.keys(data.kpi)[0] as any); }, [data, dir]);
 
   const word = UNIT_WORD[data?.unit || "stand"];
   const scope = `${data?.unit === "joint" ? t("Single joint") : t("Stand")} · ${loc === "all" ? t("cased + open") : LOC_LABEL[loc]}`;
+  const pctl = (k: string) => (data?.target_mode === "rig" && data?.basis === "p50" ? t("Median") : k);
+  const hole = (h: any) => (h ? `${n(h, 2).replace(/[.,]?0+$/, "")}"` : "");
+  const rigLabel = (kk: any) => {
+    const b = data?.bench || {}; const bb = kk?.bench;
+    const who = b.rig ? t("rig {p0}", { p0: b.rig }) : t("riwayat sumur ini");
+    const sc = bb ? (bb.scope === "section" ? hole(b.hole_size) : t("semua section")) : hole(b.hole_size);
+    return [who, sc, bb ? `n=${bb.n}` : ""].filter(Boolean).join(" · ");
+  };
   const openTargets = () => { setShowTargets(true); setTimeout(() => document.getElementById("trip-targets")?.scrollIntoView({ behavior: "smooth" }), 50); };
   const k = data?.kpi?.[dir]?.[loc] ?? null;
   const locs = Object.keys(data?.kpi?.[dir] || {});
@@ -300,7 +312,18 @@ export default function TripPerformance() {
               <option value="stand">{t("Stand DP / BHA (double ±62 ft)")}</option>
               <option value="joint">{t("Single joint (casing ±40 ft / lay down DP ±31 ft)")}</option>
             </select></label>
-          <button className="pri" onClick={() => setApplied({ t0, t1, unit })} disabled={loading}>{loading ? t("Menghitung…") : t("Hitung")}</button>
+          <label className="f">{t("Acuan target")}
+            <select value={tmode} onChange={(e) => setTmode(e.target.value)}>
+              <option value="rig">{t("Historis rig (seperti SLB)")}</option>
+              <option value="manual">{t("Target manual")}</option>
+              <option value="period">{t("Data periode ini")}</option>
+            </select></label>
+          {tmode === "rig" && <label className="f">{t("Persentil")}
+            <select value={basis} onChange={(e) => setBasis(e.target.value)}>
+              <option value="p75">{t("P75 / P25 (25% terbaik rig)")}</option>
+              <option value="p50">{t("Median rig (performa normal)")}</option>
+            </select></label>}
+          <button className="pri" onClick={() => setApplied({ t0, t1, unit, target: tmode, basis })} disabled={loading}>{loading ? t("Menghitung…") : t("Hitung")}</button>
           <button onClick={() => setShowTargets((x) => !x)}>{showTargets ? t("Tutup target") : t("Atur target")}</button>
           <span className="muted small">{t("Maks 14 hari. Default 7 hari terakhir data.")}{" "}{data && !data.empty ? t("Data sumur: {p0} → {p1}", { p0: wib(data.data_start, true), p1: wib(data.data_end, true) }) : ""}</span>
         </div>
@@ -314,11 +337,15 @@ export default function TripPerformance() {
             {data?.step_s ? t(" Resolusi data ±{p0} detik.", { p0: n(data.step_s, 0) }) : ""}
           </p>
         </details>
+        {data?.target_mode === "rig" && data?.bench && <div className="note" style={{ marginTop: 10 }}>
+          {data.bench.rig
+            ? t("Acuan: semua trip rig {p0} di sistem ({p1}), {p2} {p3} total. Per arah, cased/open, dan ukuran lubang; bila < 30 dipakai semua section.", { p0: data.bench.rig, p1: (data.bench.wells || []).join(", "), p2: data.bench.n_total, p3: word })
+            : t("Rig sumur ini belum diisi: acuan dari riwayat sumur ini saja ({p0} {p1}). Isi rig di Data & Upload supaya acuan memakai semua sumur rig yang sama.", { p0: data.bench.n_total, p1: word })}</div>}
         {data?.auto_from && <div className="note" style={{ marginTop: 10 }}>
           {t("Tidak ada stand double di rentang ini, tetapi tarikan ±20–44 ft terdeteksi: dihitung otomatis sebagai single joint.")}{" "}
-          <button onClick={() => { setUnit("stand"); setApplied({ t0, t1, unit: "stand" }); }}>{t("Hitung sebagai stand")}</button></div>}
+          <button onClick={() => { setUnit("stand"); setApplied({ t0, t1, unit: "stand", target: tmode, basis }); }}>{t("Hitung sebagai stand")}</button></div>}
         {(data?.warnings || []).map((w: string, i: number) => <div key={i} className="err">{w}</div>)}
-        {data?.single_trips > 0 && <button style={{ marginTop: 8 }} onClick={() => { setUnit("joint"); setApplied({ t0, t1, unit: "joint" }); }}>{t("Lihat trip single")}</button>}
+        {data?.single_trips > 0 && <button style={{ marginTop: 8 }} onClick={() => { setUnit("joint"); setApplied({ t0, t1, unit: "joint", target: tmode, basis }); }}>{t("Lihat trip single")}</button>}
       </div>
       {showTargets && <div className="card" id="trip-targets"><h3>{t("Target trip performance")}</h3><TargetEditor onSaved={reload} /></div>}
       <Err e={err} />
@@ -345,15 +372,15 @@ export default function TripPerformance() {
           <KpiRow title={t("{p0} per jam", { p0: word[0].toUpperCase() + word.slice(1) })} unit={`${word}/jam`}
             hist={<EChart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), `${word}/jam`, 40)} height={210} />}
             chart={jphOpt && <EChart option={jphOpt} height={210} />}
-            box={<TargetBox scope={scope} onSet={openTargets} title={`${word}/jam`} unit={`${word}/jam`} med={k.jph_med} target={k.target.jph} manual={k.target.manual.jph} pct={k.vs.jph} higherBetter kind="P75" />} />
+            box={<TargetBox scope={scope} onSet={openTargets} title={`${word}/jam`} unit={`${word}/jam`} med={k.jph_med} target={k.target.jph} source={k.target.source?.jph ?? (k.target.manual.jph ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.jph} higherBetter kind={pctl("P75")} />} />
           <KpiRow title={t("In-slip time")} unit={`menit per ${word}`}
             hist={<EChart option={histOpt(st.map((s: any) => s.in_min).filter((x: any) => x != null), "menit", 15)} height={210} />}
             chart={<EChart option={depthOpt("in_min", "menit", k.target.in_min, 15)} height={210} />}
-            box={<TargetBox scope={scope} onSet={openTargets} title="in-slip" unit="mnt" med={k.in_med} target={k.target.in_min} manual={k.target.manual.in_min} pct={k.vs.in_min} higherBetter={false} kind="P25" />} />
+            box={<TargetBox scope={scope} onSet={openTargets} title="in-slip" unit="mnt" med={k.in_med} target={k.target.in_min} source={k.target.source?.in_min ?? (k.target.manual.in_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.in_min} higherBetter={false} kind={pctl("P25")} />} />
           <KpiRow title={t("Moving time")} unit={`menit per ${word}`}
             hist={<EChart option={histOpt(st.map((s: any) => s.out_min).filter((x: any) => x != null), "menit", 15)} height={210} />}
             chart={<EChart option={depthOpt("out_min", "menit", k.target.move_min, 15)} height={210} />}
-            box={<TargetBox scope={scope} onSet={openTargets} title="moving" unit="mnt" med={k.move_med} target={k.target.move_min} manual={k.target.manual.move_min} pct={k.vs.move_min} higherBetter={false} kind="P25" />} />
+            box={<TargetBox scope={scope} onSet={openTargets} title="moving" unit="mnt" med={k.move_med} target={k.target.move_min} source={k.target.source?.move_min ?? (k.target.manual.move_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.move_min} higherBetter={false} kind={pctl("P25")} />} />
           <div className="muted small" style={{ margin: "0 0 12px" }}>
             {t("Kotak kanan: hijau = lebih baik dari target, kuning = lebih buruk ≤ 10%, merah = lebih buruk > 10%. Moving time naik → drag / restriction / surge; in-slip naik → crew / handling / make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang.")}
           </div>

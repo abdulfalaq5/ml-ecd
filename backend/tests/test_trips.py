@@ -149,3 +149,17 @@ def test_all_target_uses_manual_cased_open():
     out = all_target(by, man)
     assert out["jph"] == round((10.0 * 30 + 12.0 * 10) / 40, 2)   # open tanpa manual → P75 data open
     assert out["in_min"] is None and out["move_min"] is None       # tidak ada manual → P25 data gabungan
+
+
+def test_rig_target_mode_uses_bench_and_falls_back_to_period():
+    """Klien 10 Des: target = acuan historis rig (SLB Rig_Section_P75/P25); tanpa acuan → P75/P25 data periode."""
+    df = synth_trip("TIH", n_stands=20, stand_ft=62.0)
+    bm = {"info": {"rig": "R1"}, "TIH": {"cased": {"jph": 30.0, "in_min": 1.5, "move_min": 0.5, "n": 400, "scope": "section"},
+                                         "open": {"jph": 30.0, "in_min": 1.5, "move_min": 0.5, "n": 400, "scope": "section"}}}
+    r = tp.analyze(df, unit="stand", shoe_md=20000, target_mode="rig", bench=lambda u: bm)
+    k = r["kpi"]["TIH"]["cased"]
+    assert r["kpi"]["TIH"]["all"]["target"]["jph"] == 30.0
+    assert r["bench"]["rig"] == "R1" and k["target"]["jph"] == 30.0 and k["target"]["source"]["jph"] == "rig"
+    r = tp.analyze(df, unit="stand", shoe_md=20000, target_mode="rig", bench=lambda u: {"info": {}})
+    k = r["kpi"]["TIH"]["cased"]
+    assert k["target"]["source"]["jph"] == "period" and k["target"]["jph"] == k["jph_p75_data"]

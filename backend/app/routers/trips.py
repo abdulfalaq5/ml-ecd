@@ -13,6 +13,7 @@ from ..core import sections as sec
 from ..core import tally as tly
 from ..core import tally_file as tfile
 from ..core import trips as tp
+from ..core import trip_bench as tb
 from ..core.data import load_survey, load_time, time_range
 from ..ingest.parser import min_curvature
 from ..db import get_db
@@ -81,7 +82,9 @@ def put_targets(body: TargetsIn, db: Session = Depends(get_db), u: User = Depend
 
 @router.get("/wells/{wid}/trips")
 def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
-                     unit: str = Query("auto", pattern="^(auto|stand|joint)$"), db: Session = Depends(get_db),
+                     unit: str = Query("auto", pattern="^(auto|stand|joint)$"),
+                     target: str = Query("rig", pattern="^(rig|manual|period)$"),
+                     basis: str = Query("p75", pattern="^(p75|p50)$"), db: Session = Depends(get_db),
                      _: User = Depends(current_user)):
     w = _well(db, wid)
     lo, hi = time_range(db, w.id)
@@ -96,10 +99,13 @@ def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
     df = trip_frame(db, w.id, a, b)
     # shoe: section yang aktif di akhir periode (lubang terdalam), selain itu shoe sumur
     hmax = float(df["hole_depth"].max()) if "hole_depth" in df and df["hole_depth"].notna().any() else None
-    shoe = (sec.section_at(w.sections, hmax, b) or {}).get("shoe_md") or w.shoe_md
-    res = tp.analyze(df, shoe_md=shoe, unit=unit, targets=targets(db))
+    row = sec.section_at(w.sections, hmax, b) or {}
+    shoe = row.get("shoe_md") or w.shoe_md
+    bench = lambda u: tb.benchmark(db, w, u, row.get("hole_size"), basis)
+    res = tp.analyze(df, shoe_md=shoe, unit=unit, targets=targets(db), target_mode=target, bench=bench)
     return {"empty": False, "well": w.name, "t0": pd.Timestamp(a).isoformat(), "t1": pd.Timestamp(b).isoformat(),
-            "data_start": pd.Timestamp(lo).isoformat(), "data_end": pd.Timestamp(hi).isoformat(), "shoe_md": shoe, "shoe_label": _shoe_label(w, shoe), **res}
+            "data_start": pd.Timestamp(lo).isoformat(), "data_end": pd.Timestamp(hi).isoformat(), "shoe_md": shoe, "shoe_label": _shoe_label(w, shoe),
+            "target_mode": target, "basis": basis, "hole_size": row.get("hole_size"), **res}
 
 
 @router.get("/wells/{wid}/deviation")

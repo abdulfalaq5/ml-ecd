@@ -244,7 +244,17 @@ def all_target(by_loc: dict, manual: dict) -> dict:
     return out
 
 
-def kpi(s: pd.DataFrame, tgt: dict, gross_target: float | None, p: dict) -> dict:
+def _select_targets(manual: dict, bench_dir: dict, mode: str) -> tuple[dict, str]:
+    """Target per lokasi sesuai mode; None = jatuh ke P75/P25 data periode."""
+    empty = {"jph": None, "in_min": None, "move_min": None}
+    if mode == "period":
+        return {lc: dict(empty) for lc in ("cased", "open")}, "period"
+    if mode == "rig":
+        return {lc: {k: (bench_dir.get(lc) or {}).get(k) for k in empty} for lc in ("cased", "open")}, "rig"
+    return {lc: dict(manual.get(lc) or empty) for lc in ("cased", "open")}, "manual"
+
+
+def kpi(s: pd.DataFrame, tgt: dict, gross_target: float | None, p: dict, source: str = "manual") -> dict:
     """KPI satu kelompok (arah × lokasi): median, target (manual atau P75/P25 data), selisih %, interpretasi."""
     cyc, ins, mov = s["jph"].dropna(), s["in_s"].dropna() / 60, s["out_s"].dropna() / 60
     elapsed = float(s["elapsed_s"].sum())
@@ -257,7 +267,8 @@ def kpi(s: pd.DataFrame, tgt: dict, gross_target: float | None, p: dict) -> dict
     r["target"] = {"jph": tj if tj is not None else r["jph_p75_data"], "in_min": ti if ti is not None else r["in_p25_data"],
                    "move_min": tm if tm is not None else r["move_p25_data"], "gross_ft_h": gross_target,
                    "manual": {"jph": tj is not None, "in_min": ti is not None, "move_min": tm is not None,
-                              "gross_ft_h": gross_target is not None}}
+                              "gross_ft_h": gross_target is not None},
+                   "source": {k: (source if v is not None else "period") for k, v in (("jph", tj), ("in_min", ti), ("move_min", tm))}}
     T = r["target"]
     r["vs"] = {"jph": _pct(r["jph_med"], T["jph"]), "in_min": _pct(r["in_med"], T["in_min"]),
                "move_min": _pct(r["move_med"], T["move_min"]), "gross_ft_h": _pct(gross, gross_target)}
@@ -296,15 +307,17 @@ def by_depth(st: pd.DataFrame, p: dict, shoe_md: float | None = None) -> list[di
 
 
 def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None = None, max_stands: int = 3000,
-            unit: str = "stand", targets: dict | None = None) -> dict:
+            unit: str = "stand", targets: dict | None = None, target_mode: str = "manual", bench=None) -> dict:
+    """target_mode: 'manual' (target isian, kosong → P75/P25 data periode), 'rig' (acuan historis rig `bench(unit)`,
+    tidak ada → data periode), 'period' (P75/P25 data periode). bench: fungsi unit → hasil trip_bench.benchmark."""
     """Ringkasan trip performance untuk satu periode data (indeks waktu UTC)."""
     if unit == "auto":
         # klien 10 Des (GW339, TOH DP 3,5" per single): pilihan stand tidak menghasilkan trip padahal ada tarikan ±31 ft
         # → otomatis dihitung sebagai single joint. Bila stand menghasilkan trip, tetap stand (peringatan single tetap ada).
-        r = analyze(df, params, shoe_md, max_stands, "stand", targets)
+        r = analyze(df, params, shoe_md, max_stands, "stand", targets, target_mode, bench)
         if not r.get("n_singles", 0):
             return r
-        j = analyze(df, params, shoe_md, max_stands, "joint", targets)
+        j = analyze(df, params, shoe_md, max_stands, "joint", targets, target_mode, bench)
         if not j["trips"]:
             return r
         if not r["trips"]:
@@ -357,6 +370,10 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
         res["warnings"].append("Tidak ada stand terdeteksi (tidak ada trip di rentang ini).")
         return res
     st = st.sort_values("t").reset_index(drop=True)
+    bm = {}
+    if target_mode == "rig" and bench is not None:
+        bm = bench(unit) or {}
+        res["bench"] = bm.get("info")
     st["trip"] = trip_groups(st, p)
     # ringkasan hanya dari stand yang termasuk trip (stand lepas, mis. saat reaming/kerja pipa, tidak dihitung)
     sti = add_cycles(st[st["trip"] >= 0], p, shoe_md)
@@ -369,12 +386,15 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
                                  "stands_per_h_med": round(float(np.median([t["stands_per_h"] for t in trs])), 1),
                                  "ft_per_h_med": round(float(np.median([t["ft_per_h"] for t in trs])))}
             res["kpi"][d] = {}
+            sel, src = _select_targets(tg[unit], bm.get(d) or {}, target_mode)
             for loc in ("cased", "open", "all"):
                 ss = s if loc == "all" else s[s["loc"] == loc]
                 if len(ss) == 0:
                     continue
-                tgt = all_target(res["kpi"][d], tg[unit]) if loc == "all" else tg[unit][loc]
-                res["kpi"][d][loc] = kpi(ss, tgt, tg.get("gross_ft_h"), p)
+                tgt = all_target(res["kpi"][d], sel) if loc == "all" else sel[loc]
+                res["kpi"][d][loc] = kpi(ss, tgt, tg.get("gross_ft_h"), p, src)
+                if src == "rig" and loc != "all" and (bm.get(d) or {}).get(loc):
+                    res["kpi"][d][loc]["bench"] = bm[d][loc]
                 if loc == "all":   # target per lokasi untuk garis grafik "Semua" (cased di atas shoe, open di bawah)
                     res["kpi"][d][loc]["target_by_loc"] = {lc: res["kpi"][d][lc]["target"] for lc in ("cased", "open") if lc in res["kpi"][d]}
     res["trips"] = tr
