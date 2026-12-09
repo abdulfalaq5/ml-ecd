@@ -657,6 +657,7 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
             pt.notes.append(("warn", "Satuan DEPTH salah label", f"header menulis DEPTH dalam '{dunit}', tetapi nilainya sama "
                              "dengan kolom MD/TVD berlabel ft → dibaca sebagai ft (tidak dikonversi)"))
             fac = 1.0
+        pt.index_factor = fac           # dipakai service: cek kewajaran terhadap kedalaman sumur yang sudah ada
         df["md"] = _to_num(raw[dcol]) * fac
 
     for canon, col in mapping.items():

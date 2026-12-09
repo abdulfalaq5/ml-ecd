@@ -37,7 +37,19 @@ def well_out(db: Session, w: Well) -> dict:
             "sections": w.sections or [],
             "data_start": r[0].isoformat() if r[0] else None, "data_end": last.isoformat() if last else None,
             "fresh_min": f(fresh, 0), "ecd_points": int(r[2] or 0),
-            "well_type": classify_well(load_survey(db, w.id))}
+            "well_type": classify_well(load_survey(db, w.id)), **_auto_section(w)}
+
+
+def _auto_section(w: Well) -> dict:
+    """Section & shoe terakhir dari tabel Sections & hole / geometri WBG (untuk badge header bila isian sumur kosong)."""
+    secs = sorted((x for x in (w.sections or []) if x.get("from_md") is not None and x.get("hole_size")), key=lambda x: x["from_md"])
+    holes = sorted(((w.geometry or {}).get("holes") or []), key=lambda h: h.get("start_md") or 0)
+    size = secs[-1]["hole_size"] if secs else (holes[-1].get("diameter") if holes else None)
+    shoes = [x["shoe_md"] for x in secs if x.get("shoe_md") is not None]
+    shoes += [c["shoe_md"] for c in ((w.geometry or {}).get("casings") or []) if c.get("shoe_md") is not None]
+    if secs and shoes:
+        shoes = [x for x in shoes if x <= secs[-1]["from_md"] + wbg.SHOE_TOL_FT] or shoes
+    return {"section_auto": f'{size:g}"' if size else None, "shoe_auto": max(shoes) if shoes else None}
 
 
 class SectionsIn(BaseModel):
@@ -266,6 +278,44 @@ def delete_record(wid: int, rec: int, basis: str = "depth", t0: datetime | None 
     audit(db, u.username, "record_delete", f"{w.name}: Rec {rec:02d} {basis}{rng}: {n} baris, {nf} file")
     db.commit()
     return {"rows": n, "files": nf}
+
+
+M_FT = 3.28084
+DEPTH_COLS = {"ts_data": ("bit_depth", "bit_tvd", "hole_depth", "hole_tvd", "block_pos"),
+              "depth_data": ("md", "bit_depth", "bit_tvd", "hole_depth", "hole_tvd", "block_pos"),
+              "ppfg_rows": ("md", "tvd"), "mud_weight": ("md", "tvd"), "survey": ("md", "tvd")}
+
+
+@router.post("/wells/{wid}/records/{rec}/depth-unit")
+def depth_unit(wid: int, rec: int, to: str, basis: str = "depth", confirm: str = "",
+               db: Session = Depends(get_db), u: User = Depends(require("well_delete"))):
+    """Koreksi satuan kedalaman satu Record yang sudah tersimpan (klien 9 Des, BEKA 00257): to=ft → nilai dianggap meter
+    dan dikali 3,28084; to=m → nilai sudah terkonversi padahal aslinya ft (header DEPTH '.m' berisi ft) → dibagi 3,28084.
+    Hanya kolom kedalaman (MD, TVD, bit/hole depth, block position); ROP / DLS tidak diubah."""
+    w = db.get(Well, wid) or _404()
+    if confirm.strip() != w.name:
+        raise HTTPException(400, "Ketik nama sumur persis untuk konfirmasi")
+    if to not in ("ft", "m") or rec not in (1, 2, 3, 4, 7):
+        raise HTTPException(400, "to harus ft atau m; Record 1, 2, 3, 4, atau 7")
+    basis = "depth" if rec in (3, 4, 7) else basis
+    k = M_FT if to == "ft" else 1 / M_FT
+    p = {"w": wid, "r": rec, "k": k}
+    if rec in (1, 2):
+        tbl = "ts_data" if basis == "time" else "depth_data"
+        where = "well_id=:w AND record=:r"
+    elif rec == 3:
+        tbl, where = "ppfg_rows", "version_id IN (SELECT id FROM ppfg_versions WHERE well_id=:w)"
+    elif rec == 4:
+        tbl, where = "mud_weight", "well_id=:w"
+    else:
+        tbl, where = "survey", "well_id=:w"
+    sets = ", ".join(f"{c} = {c} * :k" for c in DEPTH_COLS[tbl])
+    n = db.execute(text(f"UPDATE {tbl} SET {sets} WHERE {where}"), p).rowcount
+    db.execute(text("UPDATE ingest_files SET d_start = d_start * :k, d_end = d_end * :k WHERE well_id=:w AND record=:r AND basis=:b"),
+               {**p, "b": basis})
+    audit(db, u.username, "record_depth_unit", f"{w.name}: Rec {rec:02d} {basis} → {to} (×{k:.5f}): {n} baris")
+    db.commit()
+    return {"rows": n, "factor": round(k, 5)}
 
 
 # ---------------------------------------------------------------- rig

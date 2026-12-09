@@ -71,7 +71,7 @@ export default function DataUpload() {
       {well && (
         <div className="card" style={{ marginBottom: 12 }}>
           <div className="row">
-            {well.rig && <span className="muted">{well.rig} /</span>}<b>{well.name}</b><span className="chip">{t("peran:")}{" "}{well.role}</span><span className="chip" title={t("Dihitung otomatis dari survey Rec 07 (maks inklinasi < 10° Vertical, ≥ 80° Horizontal, drop ≥ 15° S, selain itu J). Sumur yang masih dibor dinilai dari survey sejauh ini.")}>{t("tipe:")}{" "}{well.well_type ?? t("belum ada survey")}</span><span className="chip">{t("section")}{" "}{well.section || "—"}</span><span className="chip">{t("shoe")}{" "}{ft(well.shoe_md)}{" "}{t("ft")}</span>{well.rathole && <span className="chip" style={{ color: "#8A4B00" }}>{t("rathole")}{" "}{ft(well.rathole.top_md)}–{ft(well.rathole.base_md)}{" "}{t("ft")}</span>}
+            {well.rig && <span className="muted">{well.rig} /</span>}<b>{well.name}</b><span className="chip">{t("peran:")}{" "}{well.role}</span><span className="chip" title={t("Dihitung otomatis dari survey Rec 07 (maks inklinasi < 10° Vertical, ≥ 80° Horizontal, drop ≥ 15° S, selain itu J). Sumur yang masih dibor dinilai dari survey sejauh ini.")}>{t("tipe:")}{" "}{well.well_type ?? t("belum ada survey")}</span><span className="chip" title={!well.section && well.section_auto ? t("otomatis dari Sections & hole") : undefined}>{t("section")}{" "}{well.section || well.section_auto || "—"}</span><span className="chip" title={well.shoe_md == null && well.shoe_auto != null ? t("otomatis dari Sections & hole / geometri") : undefined}>{t("shoe")}{" "}{ft(well.shoe_md ?? well.shoe_auto)}{" "}{t("ft")}</span>{well.rathole && <span className="chip" style={{ color: "#8A4B00" }}>{t("rathole")}{" "}{ft(well.rathole.top_md)}–{ft(well.rathole.base_md)}{" "}{t("ft")}</span>}
             {well.aliases?.length > 0 && <span className="muted small">{t("alias WID:")}{" "}{well.aliases.join(", ")}</span>}
             <span className="sp" />{can("well_edit") && <button onClick={() => wellEdit()}>{t("Edit sumur")}</button>}
           </div>
@@ -140,10 +140,11 @@ export default function DataUpload() {
               <Kpi l={t("MW / Survey")} v={`${d?.mud_weight_rows ?? 0} / ${d?.survey_rows ?? 0}`} s={t("baris MW (file / manual) / stasiun survey")} color={d && !d.mud_weight_rows ? "#D63A40" : undefined} />
             </div>
             <table>
-              <thead><tr><th>{t("Record")}</th><th>{t("File")}</th><th>{t("Baris")}</th><th>{t("Rentang")}</th></tr></thead>
+              <thead><tr><th>{t("Record")}</th><th>{t("File")}</th><th>{t("Baris")}</th><th>{t("Rentang")}</th>{can("well_delete") && <th>{t("Aksi (Admin)")}</th>}</tr></thead>
               <tbody>{RECS.map(([k, l]) => { const c = d?.completeness?.[k]; return (
                 <tr key={k}><td>{l}</td><td className="mono">{c?.files ?? "—"}</td><td className="mono">{c?.rows?.toLocaleString() ?? "—"}</td>
-                  <td className="small">{c ? (c.t0 ? `${wib(c.t0, true)} → ${wib(c.t1, true)}` : t("{p0} → {p1} ft", { p0: ft(c.d0), p1: ft(c.d1) })) : <span style={{ color: "#E07A10" }}>{t("belum ada")}</span>}</td></tr>); })}</tbody>
+                  <td className="small">{c ? (c.t0 ? `${wib(c.t0, true)} → ${wib(c.t1, true)}` : t("{p0} → {p1} ft", { p0: ft(c.d0), p1: ft(c.d1) })) : <span style={{ color: "#E07A10" }}>{t("belum ada")}</span>}</td>
+                  {can("well_delete") && <td>{c?.rows ? <RecordActions well={well} rec={k} label={l} onDone={() => { q.reload(); files.reload(); reloadWells(); }} /> : null}</td>}</tr>); })}</tbody>
             </table>
           </div>
           <div className="card" style={{ gridColumn: "1 / -1" }}>
@@ -177,6 +178,37 @@ export default function DataUpload() {
         </div>
       )}
     </>
+  );
+}
+
+/** Aksi per baris Record (klien 9 Des): hapus seluruh data record, atau koreksi satuan kedalaman yang sudah tersimpan. */
+function RecordActions({ well, rec, label, onDone }: { well: any; rec: string; label: string; onDone: () => void }) {
+  const [r, basis] = rec.split("_");
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<any>, ok: (x: any) => string) => {
+    setBusy(true);
+    try { const x = await fn(); alert(ok(x)); onDone(); } catch (e: any) { alert(e.message); }
+    setBusy(false);
+  };
+  const del = () => {
+    const c = prompt(t("Hapus SELURUH data {p0} sumur {p1}? Catatan file record itu ikut dihapus supaya file bisa di-upload ulang. Tidak bisa dibatalkan. Ketik nama sumur untuk konfirmasi:", { p0: label, p1: well.name }));
+    if (c === null) return;
+    run(() => api.del(`/wells/${well.id}/records/${r}?${new URLSearchParams({ basis, confirm: c })}`), (x) => t("Terhapus {p0} baris, {p1} catatan file.", { p0: x.rows.toLocaleString(), p1: x.files }));
+  };
+  const unit = (to: "ft" | "m") => {
+    const c = prompt((to === "ft"
+      ? t("Kedalaman {p0} tersimpan dalam meter? Semua MD / TVD / bit & hole depth record ini akan DIKALI 3,28084 (m → ft).", { p0: label })
+      : t("Kedalaman {p0} terkonversi padahal aslinya sudah ft (header DEPTH '.m' berisi ft)? Semua MD / TVD / bit & hole depth record ini akan DIBAGI 3,28084.", { p0: label }))
+      + " " + t("Ketik nama sumur untuk konfirmasi:"));
+    if (c === null) return;
+    run(() => api.post(`/wells/${well.id}/records/${r}/depth-unit?${new URLSearchParams({ to, basis, confirm: c })}`, {}), (x) => t("{p0} baris dikoreksi (×{p1}).", { p0: x.rows.toLocaleString(), p1: x.factor }));
+  };
+  return (
+    <span className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+      <button className="small" disabled={busy} onClick={() => unit("ft")} title={t("Nilai kedalaman tersimpan dalam meter: kalikan 3,28084")}>m → ft</button>
+      <button className="small" disabled={busy} onClick={() => unit("m")} title={t("Nilai sudah dikali 3,28 padahal aslinya ft: bagi 3,28084")}>{t("batal ×3,28")}</button>
+      <button className="small danger" disabled={busy} onClick={del}>{t("Hapus")}</button>
+    </span>
   );
 }
 

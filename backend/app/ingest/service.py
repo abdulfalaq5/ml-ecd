@@ -267,6 +267,7 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             pt = canonicalize(parse_bytes(name, b), source_tz or settings.source_tz)
             if not allow_other_well:
                 check_well(db, well, pt)
+            _depth_label_check(db, well, pt)
             rec = store(db, well, pt, sha, user, mode, ppfg_approved)
             if allow_other_well:
                 db.add(AuditLog(username=user, action="ingest_other_well", detail=f"{well.name}: {name} · {', '.join(_file_ids(pt))}"))
@@ -286,6 +287,25 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             log.exception("ingest gagal %s", name)
             results.append({"file": name, "status": "error", "message": str(e)})
     return results
+
+
+def _depth_label_check(db: Session, well: Well, pt: ParsedTable) -> None:
+    """Rec 04 / 07 berbasis depth dengan DEPTH '.m' yang dikonversi ×3,28: bila nilai mentahnya justru cocok dengan
+    kedalaman sumur yang sudah ada (hole depth realtime / survey), header salah label → dibaca sebagai ft.
+    (BEKA 00257, 9 Des: MW Rec 04 DEPTH '.m' 0–1.780,5 = hole depth 1.798 ft & survey CP 1.781 ft → tadinya jadi 5.842.)
+    PPFG (Rec 03) tidak dicek: profilnya memang bisa jauh lebih dalam dari lubang saat ini."""
+    fac = getattr(pt, "index_factor", 1.0)
+    if pt.basis != "depth" or pt.record not in (4, 7) or fac == 1.0 or "md" not in pt.data or pt.data["md"].dropna().empty:
+        return
+    ref = db.execute(text("SELECT greatest((SELECT max(hole_depth) FROM ts_data WHERE well_id=:w AND hole_depth < 40000),"
+                          " (SELECT max(md) FROM survey WHERE well_id=:w))"), {"w": well.id}).scalar()
+    if not ref or ref < 100:
+        return
+    raw_max = float(pt.data["md"].max()) / fac
+    if 0.8 * ref <= raw_max <= 1.25 * ref and float(pt.data["md"].max()) > 2 * ref:
+        pt.data["md"] = pt.data["md"] / fac
+        pt.notes.append(("warn", "Satuan DEPTH salah label", f"header menulis DEPTH dalam meter, tetapi kedalaman maks {raw_max:,.0f} "
+                         f"cocok dengan kedalaman sumur ini ({ref:,.0f} ft) → dibaca sebagai ft (tidak dikonversi)"))
 
 
 def get_or_create_well(db: Session, name: str) -> Well:
