@@ -81,7 +81,7 @@ def put_targets(body: TargetsIn, db: Session = Depends(get_db), u: User = Depend
 
 @router.get("/wells/{wid}/trips")
 def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
-                     unit: str = Query("stand", pattern="^(stand|joint)$"), db: Session = Depends(get_db),
+                     unit: str = Query("auto", pattern="^(auto|stand|joint)$"), db: Session = Depends(get_db),
                      _: User = Depends(current_user)):
     w = _well(db, wid)
     lo, hi = time_range(db, w.id)

@@ -298,6 +298,28 @@ def by_depth(st: pd.DataFrame, p: dict, shoe_md: float | None = None) -> list[di
 def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None = None, max_stands: int = 3000,
             unit: str = "stand", targets: dict | None = None) -> dict:
     """Ringkasan trip performance untuk satu periode data (indeks waktu UTC)."""
+    if unit == "auto":
+        # klien 10 Des (GW339, TOH DP 3,5" per single): pilihan stand tidak menghasilkan trip padahal ada tarikan ±31 ft
+        # → otomatis dihitung sebagai single joint. Bila stand menghasilkan trip, tetap stand (peringatan single tetap ada).
+        r = analyze(df, params, shoe_md, max_stands, "stand", targets)
+        if not r.get("n_singles", 0):
+            return r
+        j = analyze(df, params, shoe_md, max_stands, "joint", targets)
+        if not j["trips"]:
+            return r
+        if not r["trips"]:
+            j["auto_from"] = "stand"
+            return j
+        # rentang berisi trip stand DAN single (mis. 7 hari default): tetap stand, sebutkan trip single yang terlewat
+        wib = lambda x: pd.Timestamp(x).tz_convert("Asia/Jakarta").strftime("%d/%m %H:%M")
+        lst = "; ".join(f"{t['dir']} {wib(t['start'])}–{wib(t['end'])} WIB, {t['md_from']:,.0f}→{t['md_to']:,.0f} ft ({t['stands']} joint)"
+                        for t in j["trips"][:5])
+        more = f" dan {len(j['trips']) - 5} lainnya" if len(j["trips"]) > 5 else ""
+        r["warnings"] = [w for w in r["warnings"] if "single joint" not in w]
+        r["warnings"].append(f"Trip single joint juga terdeteksi (tidak masuk hitungan stand): {lst}{more}. "
+                             "Klik 'Lihat trip single' atau persempit rentang waktu ke trip tersebut.")
+        r["single_trips"] = len(j["trips"])
+        return r
     if unit not in UNITS:
         raise ValueError(f"unit harus salah satu dari {list(UNITS)}")
     p = {**DEFAULTS, **UNITS[unit], **(params or {})}
@@ -328,6 +350,7 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
         mv = seg[~seg["ins"] & seg["off"]]["dbit"].abs()
         singles = int(mv.between(*UNITS["joint"].values()).sum())
         if singles >= p["trip_min_stands"] and singles > 0.3 * max(len(st), 1):
+            res["n_singles"] = singles
             res["warnings"].append(f"Terdeteksi {singles} tarikan ±20–44 ft (single joint, mis. lay down / pick up DP) yang tidak "
                                    "dihitung sebagai stand. Pilih String: Joint (single) untuk menghitung trip tersebut.")
     if st.empty:

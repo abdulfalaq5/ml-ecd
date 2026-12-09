@@ -118,6 +118,14 @@ def test_single_joint_laydown_needs_joint_mode_and_warns():
     assert not r["trips"] and any("single joint" in w for w in r["warnings"])
     r = tp.analyze(df, unit="joint")
     assert r["trips"][0]["stands"] == 20
+    r = tp.analyze(df, unit="auto")                       # klien 10 Des: otomatis jadi single
+    assert r["unit"] == "joint" and r["auto_from"] == "stand" and r["trips"][0]["stands"] == 20 and not r["warnings"]
+    r = tp.analyze(synth_trip("TIH", n_stands=20, stand_ft=62.0), unit="auto")
+    assert r["unit"] == "stand" and "auto_from" not in r and r["trips"][0]["stands"] == 20
+    mixed = pd.concat([synth_trip("TIH", n_stands=20, stand_ft=62.0),
+                       synth_trip("TOH", n_stands=20, stand_ft=31.0).pipe(lambda d: d.set_axis(d.index + pd.Timedelta(days=1)))])
+    r = tp.analyze(mixed, unit="auto")                    # campuran: tetap stand, trip single disebut
+    assert r["unit"] == "stand" and r["single_trips"] == 1 and any("Trip single joint juga" in w for w in r["warnings"])
 
 
 def test_double_stand_with_late_hookload_rise_counted():
