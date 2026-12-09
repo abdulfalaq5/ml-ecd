@@ -155,11 +155,11 @@ def test_depth_index_labelled_m_but_ft():
     from app.ingest.parser import canonicalize, parse_bytes
     rows = [(30.0 + i, 30.0 + i, 8.8) for i in range(10)]
     pt = canonicalize(parse_bytes("export_las_record_04.las", _rec04_las("m", rows)), "Asia/Jakarta")
-    assert pt.data["md"].iloc[0] == 30.0 and any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
-    # memang meter: TVD ft = 3,28 × DEPTH m → tetap dikonversi
+    assert pt.data["md"].iloc[0] == 30.0
+    # klien 10 Des: export Navita basis depth selalu dibaca apa adanya, walau kolom lain menunjukkan meter
     rows_m = [(10.0 + i, round((10.0 + i) * 3.28084, 2), 8.8) for i in range(10)]
     pt = canonicalize(parse_bytes("export_las_record_04.las", _rec04_las("m", rows_m)), "Asia/Jakarta")
-    assert abs(pt.data["md"].iloc[0] - 32.8084) < 0.01 and not any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
+    assert pt.data["md"].iloc[0] == 10.0 and any(n[1] == "Satuan DEPTH" for n in pt.notes)
 
 
 def test_rec01_depth_index_labelled_m_but_ft_vs_hole_depth():
@@ -187,10 +187,7 @@ SPP   .psi   :Standpipe Pressure (psi)
     rows = [(d, d + 0.2, d + 0.2) for d in [0.0, 0.25, 0.5] + [10.0 + 0.25 * i for i in range(3600)]]
     pt = canonicalize(parse_bytes("export_las_record_01_30-11-2026.LAS", las(rows)), "Asia/Jakarta")
     assert pt.record == 1 and pt.basis == "depth"
-    assert abs(pt.data["md"].max() - 909.75) < 1e-6 and any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
-    rows_m = [(d, round(d * 3.28084, 2), round(d * 3.28084, 2)) for d in [10.0 + 0.25 * i for i in range(100)]]
-    pt = canonicalize(parse_bytes("export_las_record_01_30-11-2026.LAS", las(rows_m)), "Asia/Jakarta")
-    assert abs(pt.data["md"].min() - 32.8084) < 0.01
+    assert abs(pt.data["md"].max() - 909.75) < 1e-6
 
 
 def _las_wid(is_time):
@@ -234,4 +231,24 @@ SAZC  .deg   :Svy Azimuth (corrected)
     rows = [(3204.5, 3204.63, 2285.92), (3267.5, 3267.6, 2286.09), (3327.0, 3327.19, 2286.45), (4330.0, 4330.06, 2283.55)]
     las = (head + "\n".join(f" {d} {m} {v} 90.0 283.0" for d, m, v in rows) + "\n").encode()
     pt = canonicalize(parse_bytes("export_las_record_07.las", las), "Asia/Jakarta")
-    assert pt.data["md"].max() == 4330.06 and any(n[1] == "Satuan DEPTH salah label" for n in pt.notes)
+    assert pt.data["md"].max() == 4330.06
+
+
+def test_navita_depth_m_label_read_as_is():
+    """Klien 10 Des: Rec 03/04/07 Navita basis depth berlabel 'm' tanpa kolom pembanding ft → tetap apa adanya."""
+    from app.ingest.parser import canonicalize, parse_bytes
+    head = """~VERSION INFORMATION
+ VERS.   2.0 :CWLS
+ WRAP.   NO  :One line
+~WELL INFORMATION
+ NULL .   -999.25 :NULL VALUE
+ WELL .   TEST-1  :WELL
+~CURVE INFORMATION
+DEPTH     .m     :depth
+TVD       .m     :TVD PPFG
+MUDWEIGHT .ppg   :Mud Weight (ppg)
+~A
+"""
+    las = (head + "\n".join(f" {d} {d} 9.0" for d in (500.0, 1000.0, 1780.5)) + "\n").encode()
+    pt = canonicalize(parse_bytes("export_las_record_04.las", las), "Asia/Jakarta")
+    assert pt.data["md"].max() == 1780.5 and pt.data["tvd"].max() == 1780.5

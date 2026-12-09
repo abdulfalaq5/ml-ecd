@@ -643,6 +643,9 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
             mapping["bit_depth"] = col
             pt.notes.append(("info", "Bit depth", f"kolom '{col}' dibaca sebagai bit depth (format Halliburton)"))
     df = pd.DataFrame(index=raw.index)
+    # Klien 10 Des: export Navita basis depth (Rec 01/02/03/04/07) menulis satuan kedalaman 'm' padahal nilainya ft
+    # (sama seperti Rec 01/02 basis waktu) → kolom kedalaman dibaca apa adanya, tanpa ×3,28.
+    as_is = pt.basis == "depth" and pt.fmt in ("las-navita", "csv-navita")
 
     if pt.basis == "time":
         df["ts"] = parse_time(pt, raw, source_tz)
@@ -653,6 +656,10 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
         dcol = raw.columns[0]
         dunit = _unit_of(pt, raw, dcol)
         fac = _unit_factor("md", dunit)
+        if fac != 1.0 and as_is:
+            pt.notes.append(("info", "Satuan DEPTH", f"export Navita basis depth: header menulis '{dunit}', nilai dibaca apa "
+                             "adanya sebagai ft (tidak dikonversi)"))
+            fac = 1.0
         if fac != 1.0 and _index_is_ft(pt, raw, dcol, mapping):
             pt.notes.append(("warn", "Satuan DEPTH salah label", f"header menulis DEPTH dalam '{dunit}', tetapi nilainya sama "
                              "dengan kolom MD/TVD berlabel ft → dibaca sebagai ft (tidak dikonversi)"))
@@ -670,7 +677,7 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
             df[canon] = v.where(~v.isin(NULLS), None)
         else:
             unit = _unit_of(pt, raw, col)
-            fac = _unit_factor(canon, unit)
+            fac = 1.0 if as_is and UNIT_FACTORS.get(canon) is _LEN else _unit_factor(canon, unit)
             df[canon] = _to_num(raw[col]) * fac
             if fac != 1.0:
                 pt.notes.append(("info", f"Satuan {canon}", f"{unit} → satuan lapangan (×{fac:g})"))
@@ -721,7 +728,7 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
         if mcol == raw.columns[0]:
             mcol = next((n for c, n in zip(pt.curves, raw.columns) if _norm(c.mnem) == "DSVM"), None)
         if mcol is not None:
-            alt = _to_num(raw[mcol]) * _unit_factor("md", _unit_of(pt, raw, mcol))
+            alt = _to_num(raw[mcol]) * (1.0 if as_is else _unit_factor("md", _unit_of(pt, raw, mcol)))
             df["md"] = alt.fillna(df["md"])
         # Baris proyeksi ("Projected to TD", "Proj to 8.5in CP", "Proj. to TD"): proyeksi di bit (stasiun terdalam file)
         # DIPERTAHANKAN untuk TVD/inklinasi di bit (ECD ⓥ) — klien 28 Nov; tergantikan otomatis saat survey baru di-upload
