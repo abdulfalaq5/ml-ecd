@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, wib } from "../lib/fmt";
-import { Err, Kpi, Level } from "../components/ui";
+import { AX, EChart, Err, Kpi, Level, TIP } from "../components/ui";
 import { t } from "../lib/i18n";
 import { Logo } from "../components/Logo";
 
@@ -120,6 +120,7 @@ export default function Laporan() {
               <div className="small muted">{t("Detail harian fase 1 & 2 ada di file Excel dan di halaman Studi Kasus Rathole.")}</div>
             </>)}
             {sel.kind === "blackout" && <BlackoutReport s={s} />}
+            {sel.kind === "ecd_test" && <EcdTestReport s={s} />}
             {sel.kind === "model" && s.model && (
               <div className="small"><b>{s.model.name}</b> ({s.model.status}{t(") · train")}{" "}{s.model.train_wells?.join(", ")}{" "}{t("· blind")}{" "}{s.model.blind_wells?.join(", ") || "—"}
                 <pre className="mono small" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(s.model.metrics?.experiments?.[s.model.metrics?.chosen]?.blind || s.model.metrics?.experiments?.[s.model.metrics?.chosen]?.lowo, null, 2)}</pre></div>
@@ -241,4 +242,56 @@ function DetTable({ det }: { det: any[] }) {
     <table><thead><tr><th>{t("Waktu")}</th><th>{t("Level")}</th><th>{t("Indikator")}</th><th>{t("MD")}</th></tr></thead>
       <tbody>{det.map((d: any, i: number) => <tr key={i}><td className="mono">{wib(d.start, true)}</td><td><Level v={d.level} /></td><td>{t(d.label)}</td><td className="mono">{d.md ? Math.round(d.md) : "—"}</td></tr>)}</tbody></table>
   );
+}
+
+/** Uji regresi ECD prediksi vs terukur (klien 10 Des, "seperti T&D"): R², MAE, bias; scatter & tren. */
+function EcdTestReport({ s }: { s: any }) {
+  if (s.empty) return <p className="small">{s.message}</p>;
+  const m = s.metrics || {}, a = m.model || {}, l = m.live || {};
+  const tol = s.tol ?? 0.2;
+  const sc: number[][] = s.scatter || [];
+  const lo = Math.floor(Math.min(...sc.flatMap((x) => [x[0], x[1]])) * 10) / 10, hi = Math.ceil(Math.max(...sc.flatMap((x) => [x[0], x[1]])) * 10) / 10;
+  const fit = (k: any) => (k.slope != null ? [[lo, k.slope * lo + k.intercept], [hi, k.slope * hi + k.intercept]] : []);
+  const scOpt = {
+    animation: false, grid: { left: 52, right: 16, top: 30, bottom: 44 }, legend: { top: 0, textStyle: { fontSize: 10 } },
+    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => `${p.seriesName}<br/>${t("prediksi")} ${n(p.value[0], 2)} · ${t("terukur")} ${n(p.value[1], 2)} ppg` },
+    xAxis: { type: "value", min: lo, max: hi, name: t("ECD prediksi (ppg)"), nameLocation: "middle", nameGap: 26, ...AX },
+    yAxis: { type: "value", min: lo, max: hi, name: t("ECD terukur (ppg)"), nameLocation: "middle", nameGap: 36, ...AX },
+    series: [
+      { name: t("model murni"), type: "scatter", symbolSize: 3, itemStyle: { color: "#7C4DD8", opacity: 0.45 }, data: sc.map((x) => [x[0], x[1]]) },
+      { name: t("live (kalibrasi PWD)"), type: "scatter", symbolSize: 3, itemStyle: { color: "#E8710A", opacity: 0.45 }, data: sc.map((x) => [x[2], x[1]]) },
+      { name: "1:1", type: "line", showSymbol: false, data: [[lo, lo], [hi, hi]], lineStyle: { color: "#1B2430", type: "dashed", width: 1 } },
+      { name: t("regresi model murni"), type: "line", showSymbol: false, data: fit(a), lineStyle: { color: "#7C4DD8", width: 1.5 } },
+    ],
+  };
+  const se = s.series || {};
+  const ts = (k: string) => (se.t || []).map((x: string, i: number) => [x, se[k]?.[i] ?? null]);
+  const tsOpt = {
+    animation: false, grid: { left: 52, right: 16, top: 30, bottom: 40 }, legend: { top: 0, textStyle: { fontSize: 10 } },
+    tooltip: { ...TIP, valueFormatter: (v: any) => (v == null ? "—" : n(v, 2)) }, dataZoom: [{ type: "inside" }],
+    xAxis: { type: "time", ...AX, axisLabel: { ...AX.axisLabel, formatter: (v: number) => wib(new Date(v).toISOString(), true) } },
+    yAxis: { type: "value", scale: true, name: "ppg", ...AX },
+    series: [["ecd", t("ECD terukur"), "#1B2430"], ["model", t("model murni"), "#7C4DD8"], ["live", t("live (kalibrasi PWD)"), "#E8710A"], ["mw", "MW", "#2F6FD1"]]
+      .filter(([k]) => se[k]).map(([k, name, color]) => ({ name, type: "line", showSymbol: false, connectNulls: false, data: ts(k), lineStyle: { width: k === "ecd" ? 1.6 : 1.1, color }, itemStyle: { color } })),
+  };
+  const row = (x: any) => <><td className="mono">{x.n}</td><td className="mono"><b>{n(x.r2, 3)}</b></td><td className="mono">{n(x.mae, 3)}</td><td className="mono">{n(x.rmse, 3)}</td><td className="mono">{n(x.bias, 3)}</td><td className="mono">{n(x.within_tol_pct, 1)}%</td></>;
+  return (<>
+    <div className="small" style={{ marginBottom: 8 }}>{t("Model")} {s.model} · {t("{p0} titik ECD terukur valid (pompa hidup)", { p0: s.n_points })}{s.n_glitch ? <> · {t("{p0} titik glitch (> MW + 3 ppg) tidak dinilai", { p0: s.n_glitch })}</> : null}</div>
+    <div className="kpis">
+      <Kpi l={t("R² model murni")} v={n(a.r2, 3)} s={t("korelasi r² {p0}", { p0: n(a.r2_corr, 3) })} color="#7C4DD8" />
+      <Kpi l={t("R² live (kalibrasi PWD)")} v={n(l.r2, 3)} s={t("korelasi r² {p0}", { p0: n(l.r2_corr, 3) })} color="#E8710A" />
+      <Kpi l={t("MAE model / live")} v={`${n(a.mae, 3)} / ${n(l.mae, 3)}`} s={t("bias {p0} / {p1} ppg", { p0: n(a.bias, 3), p1: n(l.bias, 3) })} />
+      <Kpi l={t("Dalam ±{p0} ppg", { p0: tol })} v={`${n(a.within_tol_pct, 1)}% / ${n(l.within_tol_pct, 1)}%`} s={t("ECD terukur {p0}–{p1} ppg, sd {p2}", { p0: n(s.y_range?.[0], 2), p1: n(s.y_range?.[1], 2), p2: n(s.y_std, 3) })} />
+    </div>
+    <div className="grid" style={{ gridTemplateColumns: "minmax(280px, 1fr) 2fr" }}>
+      <EChart option={scOpt} height={340} /><EChart option={tsOpt} height={340} />
+    </div>
+    <table style={{ marginTop: 8 }}><thead><tr><th>{t("Metode")}</th><th>n</th><th>R²</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>±{tol}</th><th>{t("Regresi terukur = a·prediksi + b")}</th></tr></thead>
+      <tbody>{(s.metrics_table || []).map((x: any) => <tr key={x.metode}><td>{x.metode}</td>{row(x)}<td className="mono">{x.slope != null ? `${n(x.slope, 3)} · ${n(x.intercept, 3)}` : "—"}</td></tr>)}</tbody></table>
+    {[["by_day", t("Per hari (model murni)"), "hari"], ["by_depth", t("Per interval kedalaman bit (model murni)"), "md"], ["by_state", t("Per state operasi (model murni)"), "state"]].map(([k, title, c]) => s[k]?.length > 0 && (
+      <div key={k}><h3 style={{ marginTop: 12 }}>{title}</h3>
+        <table><thead><tr><th>{c === "md" ? t("Interval (ft)") : c === "hari" ? t("Hari (WIB)") : t("State")}</th><th>n</th><th>R²</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>±{tol}</th></tr></thead>
+          <tbody>{s[k].map((x: any, i: number) => <tr key={i}><td>{c === "md" ? `${ft(x.md_dari)}–${ft(x.md_sampai)}` : x[c]}</td>{row(x)}</tr>)}</tbody></table></div>))}
+    <p className="note">{t("R² = 1 − SSE/SST: seberapa baik prediksi mengikuti naik-turun ECD terukur (1 = sempurna, 0 = sama dengan rata-rata, negatif = lebih buruk dari rata-rata, biasanya karena bias). Bila ECD hampir konstan, R² bisa rendah walau MAE kecil. Model murni = kemampuan model tanpa PWD; live = yang tampil di Live Monitor (dikalibrasi ke PWD terakhir).")}</p>
+  </>);
 }

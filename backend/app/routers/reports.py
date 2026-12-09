@@ -55,7 +55,7 @@ def create(body: ReportIn, db: Session = Depends(get_db), u: User = Depends(requ
     if body.kind not in KINDS:
         raise HTTPException(400, "Jenis laporan tidak dikenal")
     w = _well(db, body.well_id)
-    if body.kind in ("daily", "event", "rathole", "blackout") and not w:
+    if body.kind in ("daily", "event", "rathole", "blackout", "ecd_test") and not w:
         raise HTTPException(400, "Pilih sumur")
     t0, t1 = _t(body.t0), _t(body.t1)
     try:
@@ -113,6 +113,12 @@ def xlsx(rid: int, db: Session = Depends(get_db), _: User = Depends(current_user
     elif r.kind == "blackout" and w and (r.summary or {}).get("mode") != "sweep":
         try:
             _, frame = build_summary(db, r.kind, w, r.period_start, r.period_end, (r.summary or {}).get("params"))
+        except ValueError:
+            frame = None
+    elif r.kind == "ecd_test" and w:
+        per = (r.summary or {}).get("period") or [None, None]
+        try:
+            _, frame = build_summary(db, r.kind, w, _t(per[0]), _t(per[1]), {"tol": (r.summary or {}).get("tol")})
         except ValueError:
             frame = None
     data = to_excel({**r.summary, "narrative": r.narrative}, frame)

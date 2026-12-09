@@ -6,18 +6,21 @@ import { ft, n, wib } from "../lib/fmt";
 import { AX, EChart, Err, TIP, WellSelect } from "../components/ui";
 import { t } from "../lib/i18n";
 
-/** Casing Alert Map (persiapan RIH casing di lubang yang sudah dibor) — klien 9 Des, pengganti Studi Kasus Rathole.
- *  Mengikuti tool HTML RTO PASOPATI (OH log & PP/FG): zona bahaya otomatis (maks 4) → diedit + rekomendasi → disimpan,
- *  diunduh sebagai PowerPoint 1 slide / PNG untuk dikirim ke grup rig sebelum RIH casing. */
+/** Casing Alert Map (persiapan RIH casing di lubang yang sudah dibor) — klien 9–10 Des, pengganti Studi Kasus Rathole.
+ *  Alert per interval kedalaman dari data saat bor (PPFG vs MW, survey DLS, ECD terukur, ROP Navita, kejadian saat bor,
+ *  overpull wiper trip, GR / caliper bila ada), masing-masing dengan rekomendasi otomatis yang bisa diedit → disimpan,
+ *  diunduh sebagai PowerPoint untuk dikirim ke grup rig sebelum RIH casing. */
 
-type Zone = { type: string; a: number; b: number; title: string; color: string; desc: string; rec: string };
+type Zone = { type: string; a: number; b: number; title: string; color: string; desc: string; rec: string; level: string };
 type Notes = { tight_spot: string; mud: string; break_circ: string };
 const PALETTE = ["5B7A99", "8A6D3B", "7E57C2", "E53935", "1AA39A", "D9822B", "C62828"];
-const MAXZ = 4;
+const LVL: Record<string, string> = { WARNING: "#D63A40", ADVISORY: "#E0A100" };
 const CUT_LABEL: Record<string, string> = {
   sand_gr: "Sand: GR < (API)", shale_gr: "Shale: GR > (API)", ug_margin: "Undergauge: bit − (in)", wo_margin: "Washout: bit + (in)",
-  invalid_cal: "Caliper invalid ≤ (in)", slow_rop: "IROP lambat < (ft/jam)", dp_limit: "Depleted: ΔP > (psi)",
-  collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", break_circ_ft: "Break circulation tiap (ft)",
+  invalid_cal: "Caliper invalid ≤ (in)", slow_rop: "Garis ROP lambat (info, ft/jam)", dp_limit: "Depleted: ΔP > (psi)",
+  collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", ecd_fg_margin: "ECD saat bor: FG − ECD < (ppg)",
+  dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)",
+  hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
 };
 const hex = (c: string) => `#${c}`;
 /** 9.625 → 9-5/8" */
@@ -77,7 +80,7 @@ export default function CasingMap() {
         log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o,
       });
       setRes(d);
-      setZones(keep ? keep.zones : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: "" })));
+      setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level })));
       setNotes(keep ? keep.notes : { tight_spot: d.suggest.tight_spot, mud: d.suggest.mud, break_circ: d.suggest.break_circ });
     } catch (e: any) { setErr(e.message); }
     setBusy("");
@@ -117,7 +120,7 @@ export default function CasingMap() {
   };
 
   const setZ = (i: number, k: keyof Zone, v: any) => setZones(zones.map((z, j) => (j === i ? { ...z, [k]: v } : z)));
-  const addZ = (z?: any) => zones.length < MAXZ && setZones([...zones, z ? { ...z, rec: "" } : { type: "custom", a: res?.shoe ?? 0, b: res?.td ?? 0, title: t("Zona baru"), color: PALETTE[(zones.length + 4) % PALETTE.length], desc: "", rec: "" }].sort((p, q) => p.a - q.a));
+  const addZ = () => setZones([...zones, { type: "custom", a: res?.shoe ?? 0, b: res?.td ?? 0, title: t("Alert baru"), color: PALETTE[(zones.length + 4) % PALETTE.length], desc: "", rec: "", level: "ADVISORY" }]);
 
   const ctally = init?.casing_tallies?.find((x: any) => x.name === inp?.casing_tally);
   const heading = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} ${t("Casing Alert Map")}`;
@@ -168,7 +171,7 @@ export default function CasingMap() {
             {t("Otomatis dari geometry/section dan data sumur: open hole = shoe terakhir → TD.")}{" "}
             {init?.ppfg ? t("PPFG v{p0} approved dipakai untuk depleted / collapse / loss.", { p0: init.ppfg.version }) : t("Belum ada PPFG approved: zona depleted / collapse / loss tidak dihitung.")}{" "}
             {!init?.has_survey && t("Belum ada survey: skema sumur kosong.")}{" "}
-            {t("IROP dari data Rec 01/02 berbasis depth (pengganti steering sheet). Indikasi pack-off / torque / overpull / tag dari sistem ini.")}
+            {t("ROP dan ECD per kedalaman dihitung dari data time-based Navita saat mengebor (bit di dasar, pompa hidup, hole depth bertambah). Kejadian pack-off / torque / overpull dari sistem ini; tag saat bor tidak dijadikan alert.")}
           </div>
           <details style={{ marginTop: 6 }}><summary className="small" style={{ cursor: "pointer" }}>{t("Ambang deteksi")}</summary>
             <div className="row" style={{ marginTop: 6 }}>
@@ -192,33 +195,33 @@ export default function CasingMap() {
             </div>
             <div className="small muted">{[res.stats.pp_min != null && t("PP min {p0} ppg", { p0: n(res.stats.pp_min, 1) }), res.stats.dp_max != null && t("ΔP maks {p0} psi", { p0: ft(res.stats.dp_max) }),
               res.stats.fg_min != null && t("FG min {p0} ppg", { p0: n(res.stats.fg_min, 1) }), res.stats.sfg_max != null && t("SFG maks {p0} ppg", { p0: n(res.stats.sfg_max, 1) }),
+              res.stats.ecd_max != null && t("ECD saat bor maks {p0} ppg", { p0: n(res.stats.ecd_max, 2) }), res.stats.dls_max != null && t("DLS maks {p0}°/100 ft", { p0: n(res.stats.dls_max, 1) }),
+              res.stats.rop_med != null && t("ROP median {p0} ft/jam", { p0: ft(res.stats.rop_med) }),
               t("{p0} indikasi kondisi lubang saat bor", { p0: res.tracks.events?.length ?? 0 })].filter(Boolean).join(" · ")}</div>
           </div>
 
           <div className="card" style={{ marginBottom: 12 }}>
-            <div className="row"><h3 style={{ margin: 0 }}>{t("Zona bahaya")}</h3><span className="muted small">{t("Terdeteksi otomatis, maksimal {p0}. Ubah judul, kedalaman, deskripsi, dan isi rekomendasi.", { p0: MAXZ })}</span><span className="sp" />
-              {zones.length < MAXZ && <button onClick={() => addZ()}>{t("+ Zona")}</button>}</div>
-            <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.max(zones.length, 1)}, minmax(220px, 1fr))`, marginTop: 8 }}>
-              {zones.map((z, i) => (
-                <div key={i} style={{ border: `2px solid ${hex(z.color)}`, borderRadius: 8, padding: 8 }}>
-                  <div className="row" style={{ gap: 6 }}>
-                    <span style={{ background: hex(z.color), color: "#fff", borderRadius: 12, padding: "0 8px", fontWeight: 700 }}>{i + 1}</span>
-                    <input value={z.title} onChange={(e) => setZ(i, "title", e.target.value)} style={{ flex: 1, fontWeight: 600 }} />
-                    <select value={z.color} onChange={(e) => setZ(i, "color", e.target.value)} style={{ width: 44, background: hex(z.color), color: "#fff" }}>{PALETTE.map((c) => <option key={c} value={c} style={{ background: hex(c) }}>■</option>)}</select>
-                    <button onClick={() => setZones(zones.filter((_, j) => j !== i))} title={t("Hapus zona")}>×</button>
-                  </div>
-                  <div className="row" style={{ gap: 6, marginTop: 6 }}>
-                    <input type="number" value={z.a} onChange={(e) => setZ(i, "a", Number(e.target.value))} style={{ width: 80 }} /><span>–</span>
-                    <input type="number" value={z.b} onChange={(e) => setZ(i, "b", Number(e.target.value))} style={{ width: 80 }} /><span className="small muted">ft MD</span>
-                  </div>
-                  <textarea value={z.desc} onChange={(e) => setZ(i, "desc", e.target.value)} rows={3} style={{ width: "100%", marginTop: 6 }} />
-                  <div className="small" style={{ fontWeight: 600, marginTop: 4 }}>{t("Rekomendasi:")}</div>
-                  <textarea value={z.rec} placeholder={t("Ketik rekomendasi…")} onChange={(e) => setZ(i, "rec", e.target.value)} rows={3} style={{ width: "100%", borderStyle: "dashed" }} />
-                </div>))}
-            </div>
-            {res.other_zones?.length > 0 && zones.length < MAXZ && (
-              <div className="small" style={{ marginTop: 8 }}>{t("Kandidat lain:")}{" "}
-                {res.other_zones.map((z: any, i: number) => <button key={i} className="chip" onClick={() => addZ(z)} title={z.desc}>+ {z.title} {ft(z.a)}–{ft(z.b)}</button>)}</div>)}
+            <div className="row"><h3 style={{ margin: 0 }}>{t("Alert persiapan running casing")}</h3>
+              <span className="lvl" style={{ background: LVL.WARNING + "22", color: LVL.WARNING }}>{zones.filter((z) => z.level === "WARNING").length} WARNING</span>
+              <span className="lvl" style={{ background: LVL.ADVISORY + "22", color: "#8A6500" }}>{zones.filter((z) => z.level !== "WARNING").length} ADVISORY</span>
+              <span className="muted small">{t("Dari data saat bor; rekomendasi terisi otomatis dan bisa diedit. Hapus alert yang tidak relevan.")}</span><span className="sp" />
+              <button onClick={() => addZ()}>{t("+ Alert")}</button></div>
+            {zones.length === 0 ? <p className="muted small">{t("Tidak ada alert dari data yang tersedia.")}</p> : (
+              <div style={{ overflowX: "auto", marginTop: 8 }}>
+                <table className="plan" style={{ width: "100%" }}>
+                  <thead><tr><th>#</th><th>{t("Level")}</th><th>{t("Alert")}</th><th>{t("Interval (ft MD)")}</th><th>{t("Bukti dari data")}</th><th>{t("Rekomendasi")}</th><th /></tr></thead>
+                  <tbody>{zones.map((z, i) => (
+                    <tr key={i} style={{ verticalAlign: "top" }}>
+                      <td><span style={{ background: hex(z.color), color: "#fff", borderRadius: 10, padding: "0 7px", fontWeight: 700 }}>{i + 1}</span></td>
+                      <td><select value={z.level} onChange={(e) => setZ(i, "level", e.target.value)} style={{ color: LVL[z.level] || "#8A6500", fontWeight: 600 }}><option value="WARNING">WARNING</option><option value="ADVISORY">ADVISORY</option></select></td>
+                      <td><input value={z.title} onChange={(e) => setZ(i, "title", e.target.value)} style={{ width: 200, fontWeight: 600, color: hex(z.color) }} /></td>
+                      <td style={{ whiteSpace: "nowrap" }}><input type="number" value={z.a} onChange={(e) => setZ(i, "a", Number(e.target.value))} style={{ width: 70 }} />–<input type="number" value={z.b} onChange={(e) => setZ(i, "b", Number(e.target.value))} style={{ width: 70 }} /></td>
+                      <td><textarea value={z.desc} onChange={(e) => setZ(i, "desc", e.target.value)} rows={3} style={{ width: 260 }} /></td>
+                      <td><textarea value={z.rec} placeholder={t("Ketik rekomendasi…")} onChange={(e) => setZ(i, "rec", e.target.value)} rows={3} style={{ width: 340 }} /></td>
+                      <td><button onClick={() => setZones(zones.filter((_, j) => j !== i))} title={t("Hapus alert")}>×</button></td>
+                    </tr>))}</tbody>
+                </table>
+              </div>)}
           </div>
 
           <div className="card" style={{ marginBottom: 12 }}>
@@ -235,9 +238,9 @@ export default function CasingMap() {
               <span className="sp" />
               <button className="pri" onClick={pptx} disabled={!!busy}>{t("⬇ Download PowerPoint")}</button>
             </div>
-            <div className="small muted" style={{ marginTop: 6 }}>{t("PowerPoint 1 slide (format Casing Alert Map): teks zona, rekomendasi, dan catatan bisa diedit di PowerPoint, lalu simpan sebagai PDF untuk grup rig.")}</div>
+            <div className="small muted" style={{ marginTop: 6 }}>{t("PowerPoint: slide peta (skema + track + catatan) dan tabel alert dengan rekomendasi (berlanjut ke slide berikutnya bila panjang). Teks bisa diedit di PowerPoint, lalu simpan sebagai PDF untuk grup rig.")}</div>
           </div>
-          <p className="note">{t("Zona adalah usulan dari data (PPFG, OH log, ROP, indikasi sistem) untuk ditinjau RTO, bukan keputusan operasi.")}{" "}<a href="/rathole">{t("Studi kasus rathole (lama)")}</a></p>
+          <p className="note">{t("Alert dan rekomendasi adalah usulan dari data (PPFG, survey, ECD, ROP, kejadian saat bor, OH log) untuk ditinjau RTO, bukan keputusan operasi.")}{" "}<a href="/rathole">{t("Studi kasus rathole (lama)")}</a></p>
         </>
       )}
     </>
@@ -276,12 +279,16 @@ function tracks(r: any, zones: Zone[]) {
   const T = r.tracks;
   const lg = T.log && T.log.md?.length ? T.log : null;
   const hasPP = T.pp && T.pp.some((v: any) => v != null);
-  const hasRop = T.rop && T.rop.md?.length;
+  const dr = T.drill && T.drill.md?.length ? T.drill : null;
+  const hasRop = dr && dr.rop.some((v: any) => v != null);
+  const hasEcd = dr && dr.ecd.some((v: any) => v != null);
+  const sv = T.survey && T.survey.md?.length ? T.survey : null;
   const rows: { key: string; name: string; h: number }[] = [];
   if (lg && lg.gr.some((v: any) => v != null)) rows.push({ key: "gr", name: "GR (API)", h: 1 });
   if (lg && lg.cal.some((v: any) => v != null)) rows.push({ key: "cal", name: t("Caliper (in)"), h: 1 });
-  if (hasPP) rows.push({ key: "pp", name: "ppg", h: 1.2 });
-  if (hasRop) rows.push({ key: "rop", name: "IROP (ft/jam)", h: 1 });
+  if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
+  if (hasRop) rows.push({ key: "rop", name: "ROP (ft/jam)", h: 0.9 });
+  if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.7 });
   rows.push({ key: "ev", name: t("Indikasi"), h: 0.45 });
   const top0 = 44, bottom = 40, H = 430 - top0 - bottom, gap = 10;
   const unit = (H - gap * (rows.length - 1)) / rows.reduce((a, x) => a + x.h, 0);
@@ -289,8 +296,8 @@ function tracks(r: any, zones: Zone[]) {
   const grids = rows.map((x) => { const g = { left: 56, right: 14, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   const x0 = r.shoe, x1 = r.td;
   const zoneArea = (gi: number) => ({
-    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: 0.13 },
-      label: gi === 0 ? { show: true, position: "top", formatter: `${i + 1} ${z.title}`, color: hex(z.color), fontWeight: 600, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
+    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: z.level === "WARNING" ? 0.16 : 0.08 },
+      label: gi === 0 ? { show: true, position: "insideTop", formatter: `${i + 1}`, color: hex(z.color), fontWeight: 700, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
   });
   const series: any[] = [];
   const line = (gi: number, name: string, data: any[], color: string, o: any = {}) => series.push({ name, type: "line", xAxisIndex: gi, yAxisIndex: gi, data, showSymbol: false, connectNulls: false, lineStyle: { width: 1.2, color }, itemStyle: { color }, ...o });
@@ -309,14 +316,21 @@ function tracks(r: any, zones: Zone[]) {
         markArea: { silent: true, itemStyle: { color: "#D5DCE4", opacity: 0.6 }, data: (lg.invalid || []).map(([a, b]: number[]) => [{ xAxis: a, name: t("caliper invalid") }, { xAxis: b }]) } });
     }
     if (row.key === "pp") {
-      line(gi, "PP", zip(T.md, T.pp), "#7C4DD8");
-      line(gi, "FG", zip(T.md, T.fg), "#D63A40");
-      if (T.sfg?.some((v: any) => v != null)) line(gi, "SFG", zip(T.md, T.sfg), "#8A6D3B", { lineStyle: { width: 1.2, type: "dashed", color: "#8A6D3B" } });
+      if (hasPP) {
+        line(gi, "PP", zip(T.md, T.pp), "#7C4DD8");
+        line(gi, "FG", zip(T.md, T.fg), "#D63A40");
+        if (T.sfg?.some((v: any) => v != null)) line(gi, "SFG", zip(T.md, T.sfg), "#8A6D3B", { lineStyle: { width: 1.2, type: "dashed", color: "#8A6D3B" } });
+      }
+      if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.4, color: "#E8710A" } });
       if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
     }
     if (row.key === "rop") {
-      line(gi, "IROP", zip(T.rop.md, T.rop.rop), "#5B7A99", { step: "middle", areaStyle: { color: "#5B7A99", opacity: 0.25 },
-        markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.slow_rop, lineStyle: { color: "#E53935" }, label: { formatter: `<${r.opt.slow_rop}`, color: "#E53935", fontSize: 10 } }] } });
+      line(gi, "ROP", zip(dr.md, dr.rop), "#5B7A99", { step: "middle", areaStyle: { color: "#5B7A99", opacity: 0.25 },
+        markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.slow_rop, lineStyle: { color: "#9AA5B1", type: "dashed" }, label: { formatter: `${r.opt.slow_rop}`, color: "#5B6775", fontSize: 10 } }] } });
+    }
+    if (row.key === "dls") {
+      series.push({ name: "DLS", type: "bar", xAxisIndex: gi, yAxisIndex: gi, barWidth: 4, data: zip(sv.md, sv.dls).map(([m, v]) => ({ value: [m, v], itemStyle: { color: v >= r.opt.dls_warn ? "#D63A40" : v >= r.opt.dls_adv ? "#E0A100" : "#2E75B6" } })),
+        markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.dls_adv, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.dls_adv}`, fontSize: 10 } }] } });
     }
     if (row.key === "ev") {
       const col: Record<string, string> = { packoff: "#E07A10", torque: "#D63A7A", overpull: "#1E9E5A", tag: "#5B6775" };
@@ -339,7 +353,7 @@ function tracks(r: any, zones: Zone[]) {
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
     yAxis: rows.map((row, gi) => row.key === "ev"
       ? { type: "value", gridIndex: gi, min: -0.5, max: 3.5, show: false }
-      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: row.key !== "rop", min: row.key === "rop" ? 0 : undefined, ...AX, splitNumber: 3 }),
+      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined, ...AX, splitNumber: 3 }),
     series,
   };
 }
@@ -351,7 +365,7 @@ async function buildPptx(a: { heading: string; sub: string; team: string; sch: e
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
   const s = pres.addSlide();
-  const NAVY = "1F3B5B", TXT = "333333", MUTED = "6B7480", BORDER = "B8C0CA", HINT = "9AA3AD";
+  const NAVY = "1F3B5B", TXT = "333333", MUTED = "6B7480", BORDER = "B8C0CA";
   const TB = { fontFace: "Calibri", margin: 0.04 } as const;
   const img = (c: echarts.ECharts) => c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#FFFFFF" });
   s.addText(a.heading, { ...TB, x: 0.4, y: 0.2, w: 11.2, h: 0.5, fontSize: 22, bold: true, color: NAVY });
@@ -363,20 +377,13 @@ async function buildPptx(a: { heading: string; sub: string; team: string; sch: e
   s.addImage({ data: img(a.sch), x: 0.45, y: 1.15, w: 3.8, h: 3.95, sizing: { type: "contain", w: 3.8, h: 3.95 } });
   // track
   s.addImage({ data: img(a.trk), x: 4.5, y: 0.75, w: 8.45, h: 4.1, sizing: { type: "contain", w: 8.45, h: 4.1 } });
-  // zona + rekomendasi
-  const N = Math.max(a.zones.length, 1), gap = 0.12, W = (8.45 - gap * (N - 1)) / N;
-  a.zones.forEach((z, i) => {
-    const x = 4.5 + i * (W + gap);
-    s.addText([
-      { text: `${i + 1}   ${z.title}`, options: { bold: true, color: z.color, fontSize: 11, breakLine: true } },
-      { text: `${z.a.toLocaleString("en-US")}–${z.b.toLocaleString("en-US")}' MD`, options: { bold: true, color: TXT, fontSize: 9, breakLine: true } },
-      { text: z.desc || "", options: { color: TXT, fontSize: 9 } },
-    ], { ...TB, x, y: 4.95, w: W, h: 1.0, valign: "top", line: { color: z.color, width: 1.25 }, fill: { color: "FFFFFF" }, rectRadius: 0.05 });
-    s.addText([
-      { text: "Recommendation:", options: { bold: true, color: z.color, fontSize: 9, breakLine: true } },
-      { text: z.rec || "Type here...", options: { color: z.rec ? TXT : HINT, fontSize: 9, italic: !z.rec } },
-    ], { ...TB, x, y: 6.05, w: W, h: 1.2, valign: "top", line: { color: z.color, width: 1, dashType: "dash" } });
-  });
+  // ringkasan alert di slide peta
+  const ns = a.zones.length;
+  s.addText([
+    { text: `${ns} alert`, options: { bold: true, fontSize: 12, color: NAVY, breakLine: true } },
+    ...a.zones.slice(0, 9).map((z, i) => ({ text: `${i + 1}. ${z.level === "WARNING" ? "▲" : "△"} ${z.title} — ${z.a.toLocaleString("en-US")}–${z.b.toLocaleString("en-US")}'`, options: { fontSize: 8.5, color: z.color, bold: z.level === "WARNING", breakLine: true } })),
+    ...(ns > 9 ? [{ text: `… +${ns - 9} (see table)`, options: { fontSize: 8.5, color: MUTED } }] : []),
+  ], { ...TB, x: 4.5, y: 4.95, w: 8.45, h: 2.3, valign: "top", line: { color: BORDER, width: 0.75 } });
   // catatan kiri bawah
   const nb = (v: string) => (v && v.trim() ? v.trim() : "Type here...");
   s.addText([
@@ -389,5 +396,19 @@ async function buildPptx(a: { heading: string; sub: string; team: string; sch: e
     ...nb(a.notes.break_circ).split("\n").filter(Boolean).map((l) => ({ text: l, options: { bullet: true, fontSize: 8.5, color: TXT, italic: true, breakLine: true } })),
   ], { ...TB, x: 0.4, y: 6.3, w: 3.9, h: 0.95, valign: "top", line: { color: BORDER, width: 0.75 } });
   s.addText(`Paningal · ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB`, { ...TB, x: 4.5, y: 7.28, w: 8.45, h: 0.18, fontSize: 7, color: MUTED, align: "right" });
+  if (a.zones.length) {
+    const hdr = ["#", "Level", "Alert", "Interval (ft MD)", "Evidence", "Recommendation"].map((h) => ({ text: h, options: { bold: true, color: "FFFFFF", fill: { color: NAVY }, fontSize: 9 } }));
+    const rows = a.zones.map((z, i) => [
+      { text: String(i + 1), options: { bold: true, color: z.color } },
+      { text: z.level, options: { bold: true, color: z.level === "WARNING" ? "D63A40" : "8A6500" } },
+      { text: z.title, options: { bold: true, color: z.color } },
+      { text: `${z.a.toLocaleString("en-US")}–${z.b.toLocaleString("en-US")}` },
+      { text: z.desc || "" }, { text: z.rec || "" },
+    ]);
+    const s2 = pres.addSlide();
+    s2.addText(`${a.heading} — alerts & recommendations`, { ...TB, x: 0.4, y: 0.2, w: 12.5, h: 0.45, fontSize: 18, bold: true, color: NAVY });
+    s2.addTable([hdr, ...rows] as any, { x: 0.4, y: 0.75, w: 12.5, colW: [0.35, 0.85, 2.0, 1.25, 3.4, 4.65], fontFace: "Calibri", fontSize: 8.5, color: TXT,
+      border: { type: "solid", pt: 0.5, color: BORDER }, valign: "top", autoPage: true, autoPageRepeatHeader: true, autoPageSlideStartY: 0.6, newSlideStartY: 0.6 } as any);
+  }
   await pres.writeFile({ fileName: `${a.file.replace(/[^\w.-]+/g, "_")}.pptx` });
 }

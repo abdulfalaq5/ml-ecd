@@ -161,13 +161,19 @@ function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: n
     series: [bline("bha_max", t("BHA bawah maks"), "#C0362C"), bline("bha_avg", t("BHA bawah rata-rata"), "#2F6FD1", 1.2), ...(prof?.jar_from != null ? [bline("jar", t("Jar"), "#8A4B00", 1.2)] : []),
       { name: "shoe", type: "line", data: [], markLine: shoeMark, markArea: openArea, silent: true }],
   };
-  const sp: any[] = bnd.data?.speed || [];
+  // Kecepatan turun per stand (klien 10 Des: titik per menit bergerombol): panjang stand / waktu bergerak (out-of-slip → in-slip)
+  const sps = stands.filter((x) => x.dir === "TIH" && x.out_min > 0 && x.ft > 0).map((x) => ({ md: x.md, v: x.ft / x.out_min, t: x.t, pumping: x.pumping }))
+    .sort((a, b) => a.md - b.md);
+  const roll = sps.map((_, i) => { const w = sps.slice(Math.max(0, i - 2), i + 3).map((x) => x.v).sort((a, b) => a - b); return [w[Math.floor(w.length / 2)], sps[i].md]; });
   const spOpt = {
     animation: false, grid, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 10 },
-    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => `${p.seriesName}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} ft/mnt<br/>${wib(p.value[2], true)}` },
+    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => p.value[2] ? `${p.seriesName}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} ft/mnt<br/>${wib(p.value[2], true)}` : `${ft(p.value[1])} ft · ${n(p.value[0], 1)} ft/mnt` },
     xAxis: { type: "value", position: "top", min: 0, name: t("turun (ft/mnt)"), nameLocation: "middle", nameGap: 22, ...AX }, yAxis: depthY(lo, hi),
-    series: [[false, t("dengan pompa / rotasi"), "#AAB4C0"], [true, t("tanpa pompa & rotasi"), "#1E9E5A"]].map(([dry, name, color]: any) => ({ name, type: "scatter", symbolSize: dry ? 4 : 3, itemStyle: { color, opacity: 0.7 },
-      data: sp.filter((x) => x.dry === dry).map((x) => [x.v, x.md, x.t]) })),
+    series: [
+      ...[[false, t("per stand, tanpa pompa"), "#1E9E5A"], [true, t("per stand, sambil memompa"), "#AAB4C0"]].map(([pump, name, color]: any) => ({ name, type: "scatter", symbolSize: 5, itemStyle: { color, opacity: 0.85 },
+        data: sps.filter((x) => !!x.pumping === pump).map((x) => [x.v, x.md, x.t]) })),
+      { name: t("median 5 stand"), type: "line", data: roll, showSymbol: false, lineStyle: { width: 1.5, color: "#2F6FD1" } },
+    ],
   };
   const cell = (title: string, sub: string, body: any) => (
     <div style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: 6, minWidth: 0 }}>
@@ -197,7 +203,7 @@ function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: n
           <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16, background: "#F7F9FB", borderRadius: 4 }}>
             {bnd.data?.reason === "no_survey" ? t("Belum ada survey (MD, Inc, Azi) untuk menghitung bending.") : bnd.data?.reason === "no_tally" ? t("Belum ada pipe tally. Isi lewat tombol Tally.") : "…"}
           </div>))}
-        {cell(t("Kecepatan turun"), t("dari perubahan bit depth per menit"), <EChart option={spOpt} height={TRACK_H} />)}
+        {cell(t("Kecepatan turun"), t("per stand: panjang stand / waktu bergerak (TIH)"), <EChart option={spOpt} height={TRACK_H} />)}
         {cell(t("Deviation data"), sv.length ? t("{p0} stasiun survey · Inc maks {p1}° · DLS maks {p2}°/100 ft{p3}", { p0: sv.length, p1: n(dev.data?.inc_max, 1), p2: n(dev.data?.dls_max, 1), p3: dev.data?.dls_computed ? " · DLS dihitung" : "" }) : "", sv.length
           ? <EChart option={devOpt} height={TRACK_H} />
           : <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16 }}>{t("Belum ada survey. Upload survey (Navita Rec 07 atau CSV / Excel MD, Inc, Azi) di Data & Upload.")}</div>)}

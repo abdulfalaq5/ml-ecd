@@ -19,7 +19,8 @@ log = logging.getLogger("report")
 APP_NAME = "Paningal Sense"
 KINDS = {"daily": "Laporan Harian ECD", "event": "Laporan Event / Studi Kasus",
          "model": "Laporan Evaluasi Model", "qc": "Laporan QC Data",
-         "rathole": "Studi Kasus Rathole (H1–H3)", "blackout": "Uji Metrik ECD ⓥ — Simulasi PWD Blackout"}
+         "rathole": "Studi Kasus Rathole (H1–H3)", "blackout": "Uji Metrik ECD ⓥ — Simulasi PWD Blackout",
+         "ecd_test": "Uji ECD Prediksi vs Terukur (R²)"}
 
 
 # Aturan state (app/core/features.derive_state), ditulis untuk pembaca laporan. Ambang dari konfigurasi sistem.
@@ -195,6 +196,12 @@ def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None
             "phase1_daily": p1.get("daily"), "phase2_daily": p2.get("daily"),
             "zone_table": a.get("zone_table"), "events": a.get("events"), "caveats": a.get("caveats"),
         })
+    elif kind == "ecd_test" and well:
+        from ..core import ecd_test
+        r = ecd_test.run(db, well, t0, t1, float((params or {}).get("tol") or 0.2))
+        frame = r.pop("_frame", None)
+        s.update({k: v for k, v in r.items() if k not in ("t0", "t1")})
+        s["period"] = [r["t0"], r["t1"]]
     elif kind == "model":
         m = db.scalar(select(MLModel).where(MLModel.status.in_(["production", "shadow", "candidate"])).order_by(MLModel.id.desc()))
         if m:
@@ -370,9 +377,34 @@ def template_narrative(s: dict) -> str:
         lines.append("Perlu diverifikasi engineer: kecocokan indikasi dengan laporan harian (DDR) dan kondisi lubang aktual.")
     elif kind == "blackout":
         lines += blackout_narrative(s)
+    elif kind == "ecd_test":
+        lines += ecd_test_narrative(s)
     else:
         return ""
     return "\n".join(lines)
+
+
+def ecd_test_narrative(s: dict) -> list[str]:
+    per = s.get("period") or [None, None]
+    out = [f"Uji ECD prediksi vs ECD terukur sumur {s.get('well') or '—'}, {_wib(per[0])} – {_wib(per[1])} WIB, model {s.get('model') or '—'}: "
+           f"{s.get('n_points', 0)} titik ECD terukur valid (pompa hidup)."]
+    if s.get("empty"):
+        return out + [s.get("message") or "Tidak cukup data untuk diuji."]
+    tol = s.get("tol") or 0.2
+    for k, name in (("model", "ECD ⓥ model murni"), ("live", "ECD ⓥ live (dengan kalibrasi PWD)")):
+        m = (s.get("metrics") or {}).get(k) or {}
+        out.append(f"{name}: R² {_n(m.get('r2'), 3)} (korelasi r² {_n(m.get('r2_corr'), 3)}), MAE {_n(m.get('mae'), 3)} ppg, RMSE {_n(m.get('rmse'), 3)}, "
+                   f"bias {_n(m.get('bias'), 3)} ppg, {_n(m.get('within_tol_pct'), 1)}% titik dalam ±{tol:g} ppg; garis regresi terukur = "
+                   f"{_n(m.get('slope'), 3)} × prediksi + {_n(m.get('intercept'), 3)}.")
+    yr = s.get("y_range") or [None, None]
+    out.append(f"ECD terukur di periode ini {_n(yr[0])}–{_n(yr[1])} ppg (simpangan baku {_n(s.get('y_std'), 3)} ppg)"
+               + (f"; {s['n_glitch']} titik ECD terukur > MW + 3 ppg dianggap glitch sensor dan tidak dinilai" if s.get("n_glitch") else "") + ". "
+               "R² mengukur seberapa baik prediksi mengikuti naik-turun ECD; bila ECD hampir konstan, R² bisa rendah walau MAE kecil, jadi baca bersama MAE dan bias.")
+    d = sorted((x for x in s.get("by_depth") or [] if (x.get("n") or 0) >= 30), key=lambda x: -(x.get("mae") or 0))[:2]
+    if d:
+        out.append("Interval kedalaman dengan error terbesar: " + "; ".join(f"{x['md_dari']:,}–{x['md_sampai']:,} ft MAE {_n(x.get('mae'), 3)} (bias {_n(x.get('bias'), 3)})" for x in d) + ".")
+    out.append("Perlu diverifikasi engineer: titik error besar dicek terhadap kondisi lubang (loss, pack-off, perubahan MW) dan kualitas data PWD.")
+    return out
 
 
 def blackout_narrative(s: dict) -> list[str]:
@@ -431,7 +463,7 @@ def narrate(summary: dict, use_ai: bool = True) -> tuple[str, str, str | None]:
     return template_narrative(summary), "template", None if use_ai else "AI dimatikan untuk laporan ini"
 
 
-SHEET_KEYS = {"detections", "alert_types", "alert_criteria"}   # punya sheet sendiri, tidak diulang di Ringkasan
+SHEET_KEYS = {"detections", "alert_types", "alert_criteria", "scatter", "series", "by_day", "by_depth", "by_state", "metrics_table", "metrics", "methods"}   # punya sheet sendiri, tidak diulang di Ringkasan
 
 
 def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
@@ -456,7 +488,7 @@ def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
             pd.DataFrame(summary["events"]).to_excel(xw, "Event", index=False)
         for key, sheet in (("metrics_table", "Metrik per metode"), ("by_elapsed", "Per lama blackout"), ("by_state", "Per state operasi"),
                            ("windows", "Jendela uji massal"), ("detections_with_pwd", "Deteksi dengan PWD"), ("detections_blackout", "Deteksi tanpa PWD"),
-                           ("state_table", "Jam per state operasi"), ("phase1_daily", "Fase 1 harian (ECD terukur)"), ("phase2_daily", "Fase 2 harian (rathole)"),
+                           ("state_table", "Jam per state operasi"), ("by_day", "Per hari"), ("by_depth", "Per interval kedalaman"), ("phase1_daily", "Fase 1 harian (ECD terukur)"), ("phase2_daily", "Fase 2 harian (rathole)"),
                            ("zone_table", "Indikasi per zona"), ("caveats", "Catatan")):
             if summary.get(key):
                 v = summary[key]

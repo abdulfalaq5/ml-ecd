@@ -31,24 +31,39 @@ def test_parse_oh_log_ft_and_m():
     assert abs(a["md_min"] - 3100) < 1 and abs(b["md_max"] - a["md_max"]) < 1
 
 
-def test_analyze_zones_from_log_ppfg_rop():
+def _drill():
+    md = np.arange(3182.5, 4400, 5.0)
+    return pd.DataFrame({"md": md, "rop": np.where((md > 4200) & (md < 4280), 25.0, 120.0),
+                         "ecd": np.where((md > 3600) & (md < 3700), 12.85, 10.0)})
+
+
+def test_analyze_alerts_from_drilling_data():
     log = cm.parse_oh_log(_las(), "x.las")
     md = np.arange(3000, 4500, 10.0)
     ppfg = pd.DataFrame({"md": md, "tvd": md * 0.6, "pp": np.where((md > 3600) & (md < 3800), 3.0, 8.6),
-                         "sfg": 8.0, "fg_min": 13.0, "fg_max": 15.0})
-    rmd = np.arange(3182.5, 4400, 5.0)
-    rop = pd.DataFrame({"md": rmd, "rop": np.where((rmd > 4200) & (rmd < 4280), 25.0, 120.0)})
-    r = cm.analyze(shoe=3180, td=4400, bit=8.5, mw=9.0, survey=_survey(), ppfg=ppfg, rop=rop, log=log,
-                   detections=[], wiper=[])
-    types = {z["type"]: z for z in r["zones"] + r["other_zones"]}
-    assert len(r["zones"]) <= cm.MAX_ZONES
+                         "sfg": np.where((md > 4000) & (md < 4100), 9.8, 8.0), "fg_min": 13.0, "fg_max": 15.0})
+    sv = _survey()
+    sv["dls"] = np.where((sv["md"] >= 3800) & (sv["md"] <= 3900), 6.0, 1.0)
+    dets = [{"md": 3450 + i * 5, "detector": "packoff", "label": "Pack-off", "level": "ADVISORY", "start": "2026-12-01T00:00:00+00:00"} for i in range(3)]
+    dets += [{"md": 3300 + i * 3, "detector": "tag", "label": "Tag", "level": "ADVISORY", "start": "2026-12-01T00:00:00+00:00"} for i in range(5)]
+    wiper = [{"md": 4250, "detector": "overpull", "label": "Overpull", "value": 230, "baseline": 200, "start": "2026-12-02T00:00:00+00:00"}]
+    r = cm.analyze(shoe=3180, td=4400, bit=8.5, mw=9.0, survey=sv, ppfg=ppfg, drill=_drill(), log=log,
+                   detections=dets, wiper=wiper)
+    by = {}
+    for z in r["zones"]:
+        by.setdefault(z["type"], []).append(z)
     assert [z["a"] for z in r["zones"]] == sorted(z["a"] for z in r["zones"])
-    assert types["washout"]["title"] == "Washed-out shale" and 3290 <= types["washout"]["a"] <= 3310
-    assert types["undergauge"]["title"] == "Undergauge sands"
-    assert "diff" in types and 3590 <= types["diff"]["a"] <= 3620   # ΔP = 0.052·6·~3600 ft TVD ≈ 1.100 psi > 1000
-    assert "slow" in types
-    assert "collapse" not in types and "loss" not in types
-    assert r["tracks"]["log"]["invalid"]                              # caliper 5.5 in = pad tertutup
+    assert all(z["rec"] and z["desc"] and z["level"] in ("WARNING", "ADVISORY") for z in r["zones"])   # rekomendasi otomatis
+    assert by["washout"][0]["title"] == "Washed-out shale" and 3290 <= by["washout"][0]["a"] <= 3310
+    assert any(z["title"] == "Undergauge sands" for z in by["undergauge"])
+    assert 3590 <= by["diff"][0]["a"] <= 3620                       # ΔP = 0.052·6·~3600 ft TVD ≈ 1.100 psi > 1000
+    assert by["collapse"][0]["a"] >= 3990                           # SFG 9.8 > MW 9.0
+    assert by["ecd_fg"][0]["level"] == "WARNING"                    # ECD 12.85 vs FG 13.0 (margin < 0.2)
+    assert by["dls"][0]["level"] == "WARNING"
+    assert len(by["hole"]) == 1 and by["hole"][0]["a"] < 3460       # 3 pack-off; tag saat bor tidak jadi alert
+    assert by["wiper"][0]["level"] == "WARNING"                     # 30 klb ≥ 25
+    assert "slow" not in by and "loss" not in by                    # ROP lambat bukan alert
+    assert r["tracks"]["log"]["invalid"] and r["tracks"]["drill"]["rop"]
     assert r["schematic"]["callouts"]["td"]["md"] == 4400
 
 

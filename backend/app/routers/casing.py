@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..core import casing_map as cm
+from ..core import drilldepth as dd
 from ..core import tally as tly
 from ..core import wellbore as wbg
 from ..core.analysis import compute, f
@@ -64,14 +65,19 @@ def defaults(db: Session, w: Well) -> dict:
             "hole_reached": f(reached, 0), "rig": None}
 
 
-def _rop(db: Session, wid: int, a: float, b: float, step: float = 5.0) -> pd.DataFrame:
+def _drill(db: Session, wid: int, a: float, b: float) -> pd.DataFrame:
+    """ROP & ECD per kedalaman dari data time-based Navita (core/drilldepth); cadangan: data depth-based Rec 01/02."""
+    df = dd.profile(db, wid, a, b)
+    if len(df) > 10:
+        return df
     for rec in (1, 2):
-        q = text("SELECT floor(md / :s) * :s + :s / 2 AS md, percentile_cont(0.5) WITHIN GROUP (ORDER BY rop) AS rop "
-                 "FROM depth_data WHERE well_id=:w AND record=:r AND md > :a AND md <= :b AND rop > 0 AND rop < 2000 GROUP BY 1 ORDER BY 1")
-        df = pd.read_sql(q, db.connection(), params={"w": wid, "r": rec, "a": a, "b": b, "s": step})
-        if len(df) > 10:
-            return df
-    return pd.DataFrame(columns=["md", "rop"])
+        q = text("SELECT floor(md / 5) * 5 + 2.5 AS md, percentile_cont(0.5) WITHIN GROUP (ORDER BY rop) AS rop, "
+                 "percentile_cont(0.5) WITHIN GROUP (ORDER BY ecd) AS ecd FROM depth_data WHERE well_id=:w AND record=:r "
+                 "AND md > :a AND md <= :b AND rop > 0 AND rop < 2000 GROUP BY 1 ORDER BY 1")
+        x = pd.read_sql(q, db.connection(), params={"w": wid, "r": rec, "a": a, "b": b})
+        if len(x) > 10:
+            return x
+    return df
 
 
 def _detections(db: Session, w: Well, shoe: float, td: float) -> tuple[list[dict], list[dict]]:
@@ -175,7 +181,7 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
     _v, ppfg = active_ppfg(db, wid)
     drilling, wiper = _detections(db, w, body.shoe, body.td) if body.events else ([], [])
     return cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
-                      rop=_rop(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
+                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                       vs_az=body.vs_az)
 
 
@@ -188,7 +194,7 @@ class MapIn(BaseModel):
 
 def _clean_zones(z: list[dict]) -> list[dict]:
     out = []
-    for i, x in enumerate(z[: cm.MAX_ZONES + 2]):
+    for i, x in enumerate(z[: cm.MAX_ALERTS]):
         try:
             a, b = float(x["a"]), float(x["b"])
         except (KeyError, TypeError, ValueError):
@@ -197,7 +203,7 @@ def _clean_zones(z: list[dict]) -> list[dict]:
             raise HTTPException(400, f"Zona {i + 1}: To harus lebih dalam dari From")
         out.append({"type": str(x.get("type") or "custom"), "a": round(a), "b": round(b), "title": str(x.get("title") or "")[:80],
                     "color": str(x.get("color") or "1AA39A")[:6], "desc": str(x.get("desc") or "")[:400],
-                    "rec": str(x.get("rec") or "")[:600]})
+                    "rec": str(x.get("rec") or "")[:800], "level": x.get("level") if x.get("level") in cm.LEVEL_W else "ADVISORY"})
     return out
 
 

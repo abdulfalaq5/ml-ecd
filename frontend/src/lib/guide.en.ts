@@ -214,7 +214,7 @@ export const MENUS: MenuGuide[] = [
       { name: "TIH / TOH · All / Cased / Open", desc: "Scope of all charts and KPIs. Cased / open hole from the active section shoe (or the well shoe)." },
       { name: "3 KPI rows", desc: "Left: histogram. Middle: value per stand vs measured depth (stands/h: points + rolling 5; in-slip & moving: bars per AM/PM crew) with the red target line and the shoe line. Right: target, median and % difference (green = better, yellow = worse ≤ 10%, red > 10%)." },
       { name: "Interpretation", desc: "Shown only when targets are set manually: moving up → drag/restriction/surge; in-slip up → crew/handling/make-up; gross down but moving normal → connections; gross down and moving up → hole condition." },
-      { name: "Log vs depth (SLB format p. 5)", desc: "Four columns with depth downward: T&D (measured hookload per stand TIH/TOH; PU/SO/ROT model curves are not available yet), Bending moment (estimate from survey + pipe tally; empty without a tally), Running-in speed (ft/min), and Deviation (black inclination 0–90°, red DLS °/100 ft from the survey). Shoe line and orange area = open hole. Default range = trip depths in the selected period; tick 'all wells' for 0–TD." },
+      { name: "Log vs depth (SLB format p. 5)", desc: "Four columns with depth downward: T&D (measured hookload per stand TIH/TOH; PU/SO/ROT model curves are not available yet), Bending moment (estimate from survey + pipe tally; empty without a tally), Running-in speed (ft/min per stand = stand length / moving time, with a 5-stand median), and Deviation (black inclination 0–90°, red DLS °/100 ft from the survey). Shoe line and orange area = open hole. Default range = trip depths in the selected period; tick 'all wells' for 0–TD." },
       { name: "Tally", desc: "Enter / paste / upload a pipe tally file (from the bit up: component, OD, ID, weight, length) for the Bending column. Same editor as Data & Upload → Pipe & casing tally. Several tallies per well with an effective time.", who: ROLES_NOTE.well_edit },
       { name: "Trip list", desc: "Per trip: from → to, hours, number of stands, median stands/h, gross ft/h, ft/h while moving, median in-slip & moving, stops > 15 min, % stands while pumping." },
     ],
@@ -245,17 +245,19 @@ export const MENUS: MenuGuide[] = [
   },
   {
     key: "casing", title: "C · Casing Running Prep (Casing Alert Map)", path: "/casing",
-    purpose: "Open-hole hazard map before running casing (RTO Casing Alert Map format): well schematic, GR / caliper tracks (when an OH log is uploaded), PP / FG / SFG vs MW, IROP, and pack-off / torque / overpull / tag indications while the section was drilled. Up to 4 hazard zones are detected automatically: depleted sands (ΔP > 1,000 psi), undergauge, washout, shale collapse (SFG > MW), loss risk (FG − MW < 1.5 ppg), hard formation (IROP < 40 ft/hr), and hole problems while drilling.",
-    when: "After section TD, before running casing: review zones, add recommendations, download the PowerPoint, save as PDF and send to the rig group.",
+    purpose: "Casing running alerts per open-hole depth interval (last shoe → TD) from the data we have while drilling that section: PPFG vs MW (shale collapse SFG > MW, depleted sand ΔP > 1,000 psi, loss FG − MW < 1.5 ppg), measured ECD while drilling close to FG, survey doglegs (DLS ≥ 3 / ≥ 5 °/100 ft), pack-off / torque / overpull while drilling (≥ 3 nearby indications), overpull / set-down after TD (wiper trip), and washout / undergauge from the caliper when an OH log is uploaded. Each alert has a level (WARNING / ADVISORY), evidence from the data and an automatic recommendation. Not limited to 4 zones; slow ROP (hard formation) is shown as information only.",
+    when: "After section TD, before running casing: review the alerts and recommendations, remove irrelevant ones, download the PowerPoint, save as PDF and send to the rig group.",
     controls: [
       { name: "Inputs (casing, shoe, TD, bit, MW)", desc: "Filled from geometry / sections, hole depth data and the latest MW; editable. Open hole = last shoe → TD." },
-      { name: "OH log (Upload LAS)", desc: "Wireline log with GR and caliper (common curve names such as GR, GRC, CALI, HCAL are recognised; metre depth is converted to ft). Optional: without a log, zones come from PPFG, IROP and system indications only.", who: ROLES_NOTE.upload },
-      { name: "Detection thresholds", desc: "Sand GR cut-off, undergauge / washout vs bit, slow IROP, depleted ΔP, collapse / loss margins, break circulation spacing. Defaults match the RTO Casing Alert Map tool." },
-      { name: "Hazard zones", desc: "Edit title, depth range, colour, description; add recommendations. Other candidates can be added; zones can be removed or created manually." },
-      { name: "Wiper trip, conditioning & break circulation", desc: "Pre-filled suggestions: overpull / tag after TD from the data, MW, and break circulation depths every ±1,000 ft avoiding depleted / undergauge zones. Editable." },
-      { name: "Save map / Download PowerPoint", desc: "Maps are saved per well and can be reopened. 1-slide PowerPoint with editable text.", who: ROLES_NOTE.report },
+      { name: "ROP & ECD per depth", desc: "Computed from time-based Navita data while drilling (bit on bottom, pumps on, hole depth increasing), per 5 ft: ROP = median Navita ROP channel, ECD = median measured ECD. No depth-based file needed." },
+      { name: "OH log (Upload LAS)", desc: "Optional: wireline GR and caliper log for washout / undergauge alerts.", who: ROLES_NOTE.upload },
+      { name: "Casing tally", desc: "Select a well casing tally (Data & Upload → Pipe & casing tally) for casing size, joint count and total length." },
+      { name: "Detection thresholds", desc: "Every alert rule limit can be changed per analysis (ΔP, collapse / loss margins, ECD-to-FG margin, DLS, wiper overpull, hole-problem indication count, break circulation spacing)." },
+      { name: "Alert table", desc: "Edit level, title, interval, evidence and recommendation; delete or add alerts manually. Alert numbers show on the chart." },
+      { name: "Save map / Download PowerPoint", desc: "Maps are saved per well. PowerPoint: map slide + alert and recommendation table (continues automatically when long).", who: ROLES_NOTE.report },
     ],
   },
+
   {
     key: "rathole", title: "K · Rathole Case Study", path: "/rathole",
     purpose: "For wells with a rathole zone (open hole below the shoe, e.g. casing set early). Phase 1 tests ECD ⓥ against measured ECD while PWD/APWD was still available; phase 2 monitors the rathole zone afterwards: pump hours in the rathole, SPP per 100 gpm, torque, hookload, ECD ⓥ and indications per zone; plus an event timeline and interpretation notes.",
@@ -288,6 +290,7 @@ export const MENUS: MenuGuide[] = [
     when: "End of shift, after an event, model evaluation, or reporting to management.",
     controls: [
       { name: "Type / Well / From / To", desc: "Report parameters. Model reports need no well." },
+      { name: "Predicted vs Measured ECD Test (R²)", desc: "Like the T&D report: ECD ⓥ compared with measured ECD on valid pumps-on points. Two versions: pure model (no PWD) and live (calibrated to the last PWD, as in Live Monitor). Contents: R², correlation r² and regression line, MAE, RMSE, bias, % within ±0.2 ppg, predicted-vs-measured scatter, time trend, and breakdowns per day / depth interval / state. Measured ECD > MW + 3 ppg is treated as a glitch. Empty From / To = last 3 days with measured ECD (max 14 days)." },
       { name: "AI-assisted narrative (tick)", desc: "Shown only when an AI API key is set on the server. Ticked = narrative written by AI from numeric summaries; unticked = automatic narrative without AI. Without an API key the narrative is always generated without AI." },
       { name: "Create report", desc: "Computes the summary, generates the narrative (AI or not) and saves it to the archive.", who: ROLES_NOTE.report },
       { name: "Narrative source label", desc: "AI-assisted / Automatic without AI / Written manually. If AI fails (wrong key, connection, limit), the automatic narrative is used and the reason is shown." },

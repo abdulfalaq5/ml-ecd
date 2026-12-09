@@ -218,7 +218,7 @@ export const MENUS: MenuGuide[] = [
       { name: "TIH / TOH · Semua / Cased / Open", desc: "Lingkup semua grafik dan KPI. Cased / open hole dari shoe section yang aktif (atau shoe sumur)." },
       { name: "3 baris KPI", desc: "Kiri: histogram. Tengah: nilai per stand vs measured depth (stand/jam: titik + rolling 5; in-slip & moving: batang per crew AM/PM) dengan garis target merah dan garis shoe. Kanan: target, median, dan selisih % (hijau = lebih baik, kuning = lebih buruk ≤ 10%, merah > 10%)." },
       { name: "Interpretasi", desc: "Hanya muncul bila target diisi manual: moving naik → drag/restriction/surge; in-slip naik → crew/handling/make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang." },
-      { name: "Log vs depth (format SLB hal. 5)", desc: "Empat kolom dengan kedalaman ke bawah: T&D (hookload terukur per stand TIH/TOH; kurva model PU/SO/ROT belum tersedia), Bending moment (estimasi dari survey + pipe tally; tanpa tally kosong), Kecepatan turun (ft/mnt), dan Deviation (inklinasi hitam 0–90°, DLS merah °/100 ft dari survey). Garis shoe dan area oranye = open hole. Default rentang = kedalaman trip di periode terpilih; centang 'seluruh sumur' untuk 0–TD." },
+      { name: "Log vs depth (format SLB hal. 5)", desc: "Empat kolom dengan kedalaman ke bawah: T&D (hookload terukur per stand TIH/TOH; kurva model PU/SO/ROT belum tersedia), Bending moment (estimasi dari survey + pipe tally; tanpa tally kosong), Kecepatan turun (ft/mnt per stand = panjang stand / waktu bergerak, dengan median 5 stand), dan Deviation (inklinasi hitam 0–90°, DLS merah °/100 ft dari survey). Garis shoe dan area oranye = open hole. Default rentang = kedalaman trip di periode terpilih; centang 'seluruh sumur' untuk 0–TD." },
       { name: "Tally", desc: "Isi / tempel / upload file pipe tally (urut dari bit: komponen, OD, ID, berat, panjang) untuk kolom Bending. Editor yang sama dengan Data & Upload → Pipe & casing tally. Bisa beberapa tally per sumur dengan waktu mulai berlaku.", who: ROLES_NOTE.well_edit },
       { name: "Daftar trip", desc: "Tiap trip: dari → ke, jam, jumlah stand, median stand/jam, gross ft/jam, ft/jam saat bergerak, in-slip & moving median, berhenti > 15 menit, % stand sambil memompa." },
     ],
@@ -249,17 +249,19 @@ export const MENUS: MenuGuide[] = [
   },
   {
     key: "casing", title: "C · Persiapan Running Casing (Casing Alert Map)", path: "/casing",
-    purpose: "Peta bahaya open hole sebelum RIH casing (format Casing Alert Map RTO): skema sumur, track GR / caliper (bila OH log di-upload), PP / FG / SFG vs MW, IROP, dan indikasi pack-off / torque / overpull / tag saat section dibor. Maksimal 4 zona bahaya terdeteksi otomatis: depleted sands (ΔP > 1.000 psi), undergauge, washout, shale collapse (SFG > MW), loss risk (FG − MW < 1,5 ppg), hard formation (IROP < 40 ft/jam), dan masalah lubang saat bor.",
-    when: "Setelah TD section tercapai, sebelum running casing: tinjau zona, isi rekomendasi, unduh PowerPoint, simpan sebagai PDF, kirim ke grup rig.",
+    purpose: "Alert persiapan RIH casing per interval kedalaman open hole (shoe terakhir → TD), dari data yang kita punya saat mengebor section itu: PPFG vs MW (shale collapse SFG > MW, depleted sand ΔP > 1.000 psi, loss FG − MW < 1,5 ppg), ECD terukur saat bor dekat FG, dogleg survey (DLS ≥ 3 / ≥ 5 °/100 ft), pack-off / torque / overpull saat bor (≥ 3 indikasi berdekatan), overpull / set-down setelah TD (wiper trip), dan washout / undergauge dari caliper bila OH log di-upload. Tiap alert punya level (WARNING / ADVISORY), bukti dari data, dan rekomendasi otomatis. Tidak dibatasi 4 zona; ROP lambat (formasi keras) hanya ditampilkan sebagai informasi.",
+    when: "Setelah TD section tercapai, sebelum running casing: tinjau alert dan rekomendasinya, hapus yang tidak relevan, unduh PowerPoint, simpan sebagai PDF, kirim ke grup rig.",
     controls: [
       { name: "Input (casing, shoe, TD, bit, MW)", desc: "Terisi otomatis dari geometry / section, data hole depth, dan MW terakhir; bisa diubah. Open hole = shoe terakhir → TD." },
-      { name: "OH log (Upload LAS)", desc: "Log wireline berisi GR dan caliper (nama kurva umum seperti GR, GRC, CALI, HCAL dikenali; depth meter dikonversi ke ft). Opsional: tanpa log, zona dari PPFG, IROP, dan indikasi sistem saja.", who: ROLES_NOTE.upload },
-      { name: "Ambang deteksi", desc: "Batas sand GR, undergauge / washout terhadap bit, IROP lambat, ΔP depleted, margin collapse / loss, jarak break circulation. Default sama dengan tool Casing Alert Map RTO." },
-      { name: "Zona bahaya", desc: "Ubah judul, rentang kedalaman, warna, deskripsi; isi rekomendasi. Kandidat lain bisa ditambahkan; zona bisa dihapus atau dibuat manual." },
-      { name: "Wiper trip, conditioning & break circulation", desc: "Terisi usulan: overpull / tag setelah TD dari data, MW, dan kedalaman break circulation tiap ±1.000 ft yang menghindari zona depleted / undergauge. Bisa diedit." },
-      { name: "Simpan peta / Download PowerPoint", desc: "Peta tersimpan per sumur (bisa dibuka lagi). PowerPoint 1 slide dengan teks yang tetap bisa diedit.", who: ROLES_NOTE.report },
+      { name: "ROP & ECD per kedalaman", desc: "Dihitung dari data time-based Navita saat mengebor (bit di dasar, pompa hidup, hole depth bertambah), per 5 ft: ROP = median kanal ROP Navita, ECD = median ECD terukur. Tidak perlu file depth-based." },
+      { name: "OH log (Upload LAS)", desc: "Opsional: log wireline GR dan caliper untuk alert washout / undergauge.", who: ROLES_NOTE.upload },
+      { name: "Casing tally", desc: "Pilih casing tally sumur (Data & Upload → Pipe & casing tally) untuk ukuran casing, jumlah joint, dan panjang total." },
+      { name: "Ambang deteksi", desc: "Semua batas aturan alert bisa diubah per analisa (ΔP, margin collapse / loss, margin ECD ke FG, DLS, overpull wiper, jumlah indikasi masalah lubang, jarak break circulation)." },
+      { name: "Tabel alert", desc: "Ubah level, judul, interval, bukti, rekomendasi; hapus atau tambah alert manual. Nomor alert tampil di grafik." },
+      { name: "Simpan peta / Download PowerPoint", desc: "Peta tersimpan per sumur. PowerPoint: slide peta + tabel alert dan rekomendasi (berlanjut otomatis bila panjang).", who: ROLES_NOTE.report },
     ],
   },
+
   {
     key: "rathole", title: "K · Studi Kasus Rathole", path: "/rathole",
     purpose: "Untuk sumur yang punya zona rathole (open hole di bawah shoe, mis. casing di-set lebih awal). Fase 1 menguji ECD ⓥ terhadap ECD terukur selagi PWD/APWD masih ada; fase 2 memantau zona rathole sesudahnya: jam pompa di rathole, SPP per 100 gpm, torque, hookload, ECD ⓥ, dan indikasi per zona; ditambah timeline event dan catatan interpretasi.",
@@ -292,6 +294,7 @@ export const MENUS: MenuGuide[] = [
     when: "Akhir shift, setelah kejadian, evaluasi model, atau pelaporan ke manajemen.",
     controls: [
       { name: "Jenis / Sumur / Dari / Sampai", desc: "Parameter laporan. Laporan model tidak memerlukan sumur." },
+      { name: "Uji ECD Prediksi vs Terukur (R²)", desc: "Seperti laporan T&D: ECD ⓥ dibandingkan dengan ECD terukur pada titik pompa hidup yang valid. Dua versi: model murni (tanpa PWD) dan live (dikalibrasi ke PWD terakhir, seperti Live Monitor). Isi: R², korelasi r² dan garis regresi, MAE, RMSE, bias, % dalam ±0,2 ppg, scatter prediksi vs terukur, tren waktu, dan rincian per hari / interval kedalaman / state. ECD terukur > MW + 3 ppg dianggap glitch. Dari / Sampai kosong = 3 hari terakhir yang punya ECD terukur (maks 14 hari)." },
       { name: "Narasi dibantu AI (centang)", desc: "Hanya muncul bila API key AI diisi di server. Dicentang = narasi ditulis AI dari ringkasan angka; tidak dicentang = narasi otomatis tanpa AI. Bila API key kosong, narasi selalu dibuat otomatis tanpa AI." },
       { name: "Buat laporan", desc: "Menghitung ringkasan, membuat narasi otomatis (AI atau tanpa AI), lalu menyimpannya di arsip.", who: ROLES_NOTE.report },
       { name: "Label sumber narasi", desc: "Dibantu AI / Otomatis tanpa AI / Ditulis manual. Bila AI gagal (key salah, koneksi, limit), narasi otomatis tanpa AI dipakai dan alasannya ditampilkan." },
