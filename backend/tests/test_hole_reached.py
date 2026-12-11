@@ -86,3 +86,22 @@ def test_depth_shift_without_data_gap_not_confirmed():
     gap = pd.Series(hole.to_numpy(), index=idx)
     r2 = hole_reached_robust(gap, bit=gap, flow=pd.Series(300.0, index=idx))
     assert r2.iloc[-1] == 9909
+
+
+def test_drilled_footage_unlocks_stuck_filter():
+    """KOTABATAK / MINA-2223: satu penolakan sesudah jeda data mengunci filter; footage yang nyata dibor membukanya lagi."""
+    idx = pd.date_range("2026-12-06", periods=460, freq="1min", tz="UTC")
+    idx = idx[:60].append(idx[60:] + pd.Timedelta("19h"))
+    hole = pd.Series(np.concatenate([np.full(60, 142.0), np.linspace(1784, 2126, 400)]), index=idx)
+    flow = pd.Series(np.concatenate([np.full(61, 0.0), np.full(399, 600.0)]), index=idx)
+    r = hole_reached_robust(hole, bit=hole, flow=flow, drilled_ft=50)
+    assert r.iloc[-1] == 2126 and r.iloc[60] == 142
+    assert hole_reached_robust(hole, bit=hole, flow=flow).max() == 142      # default: aturan belum diaktifkan
+
+
+def test_drilled_footage_keeps_rejecting_depth_shift():
+    """GW339: 9.909 ft datar dengan pompa sempat hidup bukan footage."""
+    idx = pd.date_range("2026-11-14", periods=600, freq="1min", tz="UTC")
+    hole = pd.Series(np.concatenate([np.linspace(5500, 5652, 300), np.full(300, 9909.0)]), index=idx)
+    r = hole_reached_robust(hole, bit=hole, flow=pd.Series(600.0, index=idx), drilled_ft=50)
+    assert r.max() == 5652

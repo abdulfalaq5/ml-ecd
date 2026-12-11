@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { useApp } from "../lib/ctx";
 import { C, ft, LEVEL_COLOR, n, toLocalInput, wib } from "../lib/fmt";
@@ -8,7 +9,7 @@ import { t } from "../lib/i18n";
 type Row = { op: string; hours: string; to_md: string; flow: string; rpm: string; wob: string; rop: string; mw: string };
 const KEYS = ["hours", "to_md", "flow", "rpm", "wob", "rop", "mw"] as const;
 const CARRY = ["flow", "rpm", "wob", "mw"] as const;          // kosong = nilai segmen sebelumnya
-const OPS: Record<string, string> = { drill: "Bor", circ: "Sirkulasi", static: t("Pompa mati / diam") };
+const OPS: Record<string, string> = { drill: t("Bor"), circ: t("Sirkulasi"), static: t("Pompa mati / diam") };
 const blank = (op = "drill"): Row => ({ op, hours: "", to_md: "", flow: "", rpm: "", wob: "", rop: "", mw: "" });
 const toRow = (s: any): Row => ({ ...blank(s.op), ...Object.fromEntries(KEYS.map((k) => [k, s[k] == null ? "" : String(s[k])])) });
 const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
@@ -16,7 +17,7 @@ const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
 const fromLocal = (v: string) => (v ? new Date(v + ":00+07:00").toISOString() : undefined);
 
 export default function Ramalan() {
-  const { wellId } = useApp();
+  const { wellId, can } = useApp();
   const [tCut, setTCut] = useState("");
   const [hours, setHours] = useState(6);
   const [init, setInit] = useState<any>(null);
@@ -31,6 +32,7 @@ export default function Ramalan() {
   const [res, setRes] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
+  const [sent, setSent] = useState<any>(null); const [saved, setSaved] = useState("");
 
   // klien 9 Des: PV/YP/casing ID dll. diingat per sumur (browser ini) agar tidak diisi ulang tiap pindah menu
   const KEEP = `ecd_forecast_inputs_${wellId}`;
@@ -78,27 +80,36 @@ export default function Ramalan() {
 
   const run = async (reveal: boolean) => {
     if (!wellId || !init) return;
+    setSaved("");
     setBusy(reveal ? t("membuka data asli…") : t("menghitung ramalan…")); setErr(null);
     try {
       const plan = rows.map((r) => ({ op: r.op, ...Object.fromEntries(KEYS.map((k) => [k, num(r[k])]).filter(([, v]) => v !== undefined)) }));
-      const d = await api.post(`/wells/${wellId}/forecast`, {
+      const body = {
         t_cut: init.t_cut, plan, connections: conn, reveal,
         every_ft: num(everyFt), off_min: num(offMin), hole_size: num(hole), ppfg_version: ppfgV ? Number(ppfgV) : undefined,
         pv: num(pv), yp: num(yp), casing_id: num(casingId), base, preset: init.section?.preset || undefined,
-      });
-      setRes(d);
+      };
+      const d = await api.post(`/wells/${wellId}/forecast`, body);
+      setRes(d); setSent(body);
     } catch (e: any) { setErr(e.message); }
     setBusy("");
   };
 
-  const option = useMemo(() => res && chart(res), [res]);
+  /** Laporan dari hitungan yang sedang tampil (bukan isian yang sudah diubah tapi belum dihitung) */
+  const saveReport = async () => {
+    setBusy(t("menyimpan laporan…")); setErr(null);
+    try { const r = await api.post("/reports", { kind: "forecast", well_id: wellId, params: sent }); setSaved(r.title); }
+    catch (e: any) { setErr(e.message); }
+    setBusy("");
+  };
+  const option = useMemo(() => res && forecastChart(res), [res]);
   const s = res?.summary;
   const m = res?.metrics;
   const totalH = rows.reduce((a, r) => a + (num(r.hours) || 0), 0);
 
   return (
     <>
-      <div className="top"><h1>{t("Ramalan ECD")}</h1><WellSelect /><span className="sp" />{init?.model && <span className="chip">{t("Model:")}{" "}{init.model.name} ({init.model.status})</span>}</div>
+      <div className="top"><h1>{t("Ramalan ECD")}</h1><WellSelect /><Link to="/data" state={{ openWell: wellId }}>{t("Data & Upload sumur ini →")}</Link><span className="sp" />{init?.model && <span className="chip">{t("Model:")}{" "}{init.model.name} ({init.model.status})</span>}</div>
       <Err e={err} />
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="row">
@@ -190,6 +201,8 @@ export default function Ramalan() {
             <span className="sp" />
             <button className="pri" onClick={() => run(false)} disabled={!!busy}>{t("Hitung ramalan")}</button>
             {res && init.has_actual && <button onClick={() => run(true)} disabled={!!busy}>{t("Buka data asli")}</button>}
+            {res && can("report") && <button onClick={saveReport} disabled={!!busy || !!saved}>{t("Simpan sebagai laporan")}</button>}
+            {saved && <span className="small"><Link to="/laporan">{t("Tersimpan di Laporan: {p0}", { p0: saved })}</Link></span>}
           </div>
         </div>
       )}
@@ -249,6 +262,7 @@ export default function Ramalan() {
                     {t("Kedalaman akhir: ramalan")}{" "}{ft(m.md_end_fc)}{" "}{t("· asli")}{" "}{ft(m.md_end_actual)}{" "}{t("ft")}<br />
                     {t("Titik dibandingkan:")}{" "}{m.n}{" "}{t("(pompa hidup, ECD terukur tidak beku)")}
                   </div>
+                  {res.regression && <ForecastScatter g={res.regression} />}
                 </div>
               )}
             </div>
@@ -277,19 +291,47 @@ const sparse = (sr: any, k: string) => {
   return out;
 };
 
-function chart(r: any) {
+/** Scatter ramalan vs ECD terukur + garis regresi dan R² (klien d, e). Dipakai halaman ini dan Laporan. */
+export function ForecastScatter({ g, height = 260 }: { g: any; height?: number }) {
+  const sc: number[][] = g.scatter || [];
+  const all = sc.flat();
+  const lo = Math.floor((Math.min(...all) - 0.02) * 10) / 10, hi = Math.ceil((Math.max(...all) + 0.02) * 10) / 10;
+  const opt = useMemo(() => ({
+    animation: false, grid: { left: 48, right: 12, top: 28, bottom: 40 }, legend: { top: 0, textStyle: { fontSize: 10 } },
+    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => `${t("ramalan")} ${n(p.value[0], 2)} · ${t("terukur")} ${n(p.value[1], 2)} ppg` },
+    xAxis: { type: "value", min: lo, max: hi, name: t("ECD ramalan (ppg)"), nameLocation: "middle", nameGap: 24, ...AX },
+    yAxis: { type: "value", min: lo, max: hi, name: t("ECD terukur (ppg)"), nameLocation: "middle", nameGap: 34, ...AX },
+    series: [
+      { name: t("titik"), type: "scatter", symbolSize: 4, itemStyle: { color: C.ecd, opacity: 0.5 }, data: sc },
+      { name: "1:1", type: "line", showSymbol: false, silent: true, data: [[lo, lo], [hi, hi]], lineStyle: { color: "#1B2430", type: "dashed", width: 1 }, itemStyle: { color: "#1B2430" } },
+      ...(g.slope != null ? [{ name: t("regresi"), type: "line", showSymbol: false, silent: true, clip: true, data: [[lo, g.slope * lo + g.intercept], [hi, g.slope * hi + g.intercept]], lineStyle: { color: "#7C4DD8", width: 1.5 }, itemStyle: { color: "#7C4DD8" } }] : []),
+    ],
+  }), [g]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div>
+      <EChart option={opt} height={height} />
+      <div className="small mono">R² {n(g.r2, 3)} · {t("korelasi r² {p0}", { p0: n(g.r2_corr, 3) })}{g.slope != null && <><br />{t("terukur = {p0} × ramalan + {p1}", { p0: n(g.slope, 3), p1: n(g.intercept, 3) })}</>}</div>
+      <p className="note">{t("R² bisa rendah walau meleset kecil bila ECD hampir konstan: baca bersama rata-rata meleset dan bias.")}</p>
+    </div>
+  );
+}
+
+export function forecastChart(r: any) {
   const tl = r.timeline, h = r.history, a = r.actual, c = r.continuous;
   const vals = [...(tl.ecd || []), ...(h.ecd_ok || []), ...(a?.ecd_ok || []), ...(tl.mw || []), ...(tl.fg_bit || []), ...(tl.fg_oh || [])].filter((v: any) => v != null);
   const lo = Math.floor((Math.min(...vals) - 0.2) * 5) / 5, hi = Math.ceil((Math.max(...vals) + 0.2) * 5) / 5;
   const alert = firstAlert(r.summary);
+  // rentang waktu sama di ketiga panel: tanpa ini panel margin (hanya jam ramalan) tidak sejajar dengan panel ECD
+  const ts = [h?.t?.[0], tl.t[0], tl.t[tl.t.length - 1], a?.t?.[a.t.length - 1]].filter(Boolean).map((x: string) => new Date(x).getTime());
+  const x0 = Math.min(...ts), x1 = Math.max(...ts);
   const line = (name: string, data: any[], color: string, o: any = {}) =>
     ({ name, type: "line", data, showSymbol: false, connectNulls: false, lineStyle: { width: 1.6, color }, itemStyle: { color }, ...o });
   return {
     animation: false, tooltip: { ...TIP, valueFormatter: (v: any) => (v == null ? "—" : Number(v).toFixed(2)) },
     legend: { top: 0, textStyle: { fontSize: 11 } },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
-    grid: [{ left: 56, right: 18, top: 40, height: "46%" }, { left: 56, right: 18, top: "60%", height: "15%" }, { left: 56, right: 18, top: "80%", height: "14%" }],
-    xAxis: [0, 1, 2].map((i) => ({ type: "time", gridIndex: i, ...AX, axisLabel: { ...AX.axisLabel, show: i === 2, formatter: (v: number) => wib(new Date(v).toISOString()) } })),
+    grid: [{ left: 56, right: 18, top: 78, height: "41%" }, { left: 56, right: 18, top: "60%", height: "15%" }, { left: 56, right: 18, top: "80%", height: "14%" }],
+    xAxis: [0, 1, 2].map((i) => ({ type: "time", gridIndex: i, min: x0, max: x1, ...AX, axisLabel: { ...AX.axisLabel, show: i === 2, formatter: (v: number) => wib(new Date(v).toISOString()) } })),
     yAxis: [
       { type: "value", gridIndex: 0, min: lo, max: hi, name: "ppg", ...AX },
       { type: "value", gridIndex: 1, name: t("margin ppg"), scale: true, ...AX },

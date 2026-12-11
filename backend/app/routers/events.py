@@ -1,7 +1,7 @@
 """Riwayat Event: katalog event + review workflow (Draft -> Menunggu review -> Dikonfirmasi / Ditolak)."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -77,6 +77,45 @@ def create(body: EventIn, db: Session = Depends(get_db), u: User = Depends(requi
     audit(db, u.username, "event_create", f"{body.category} {body.onset}")
     db.commit()
     return out(e, {w.id: w.name for w in db.scalars(select(Well))})
+
+
+@router.post("/ddr")
+def import_ddr(well_id: int = Form(...), force: bool = Form(False), files: list[UploadFile] = File(...),
+               db: Session = Depends(get_db), u: User = Depends(require("event_label"))):
+    """DDR PDF → event Draft. Event yang sudah pernah dibuat dari DDR (waktu, kategori, depth sama; mis. revisi DDR) dilewati."""
+    from ..ingest import ddr
+    w = db.get(Well, well_id)
+    if not w:
+        raise HTTPException(404, "Sumur tidak ada")
+    key = lambda t, c, md, ev: (t, c, None if md is None else round(md), " ".join(ev.lower().split())[:40])
+    seen = {key(e.onset, e.category, e.md, e.evidence) for e in db.scalars(select(Event).where(Event.well_id == well_id, Event.source.like("DDR%")))}
+    now, res = datetime.now(timezone.utc).isoformat(), []
+    for fl in files:
+        name = (fl.filename or "ddr.pdf").split("/")[-1]
+        try:
+            d = ddr.parse_ddr(fl.file.read())
+        except Exception as e:  # noqa: BLE001  laporkan per file
+            res.append({"file": name, "status": "error", "message": str(e) if isinstance(e, ddr.NotDDR) else "PDF tidak terbaca"})
+            continue
+        if not force and not ddr.same_well(d["header"], w.name):
+            res.append({"file": name, "status": "other_well", "message": f"Sumur di DDR berbeda dengan {w.name}: {d['header'][:120]}"})
+            continue
+        n = dup = 0
+        for x in d["events"]:
+            k = key(_ts(x["onset"].isoformat()), x["category"], x["md"], x["evidence"])
+            if k in seen:
+                dup += 1
+                continue
+            seen.add(k)
+            db.add(Event(well_id=well_id, onset=k[0], end=_ts(x["end"].isoformat()) if x["end"] else None, md=x["md"], level=x["level"],
+                         category=x["category"], confidence="Sedang", evidence=x["evidence"], mode=x["mode"], review_status="Draft",
+                         detail="Usulan dari catatan Time Log DDR; waktu = jam aktivitas, bukan jam kejadian persis.",
+                         source=f"DDR {d['date']}", created_by=u.username, history=[{"at": now, "by": u.username, "action": "dibuat", "note": name}]))
+            n += 1
+        res.append({"file": name, "status": "ok", "date": d["date"], "events": n, "duplicates": dup})
+    audit(db, u.username, "event_ddr", f"{w.name}: {len(files)} DDR, {sum(r.get('events', 0) for r in res)} event draft")
+    db.commit()
+    return {"files": res, "events": sum(r.get("events", 0) for r in res)}
 
 
 class ReviewIn(BaseModel):

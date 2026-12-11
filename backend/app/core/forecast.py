@@ -381,6 +381,38 @@ def _summary(tl: pd.DataFrame, ref: Reference) -> dict:
     return s
 
 
+LEVELS = ("NORMAL", "ADVISORY", "WARNING", "CRITICAL")
+
+
+def hourly_table(tl: pd.DataFrame) -> list[dict]:
+    """Ringkasan per jam rencana untuk laporan: kedalaman, ECD sirkulasi maks, MW, margin terkecil, level tertinggi."""
+    if not len(tl):
+        return []
+    r = lambda v, d=2: None if v is None or pd.isna(v) else round(float(v), d)  # noqa: E731
+    hour = ((tl.index - tl.index[0]).total_seconds() // 3600).astype(int)
+    rows = []
+    for h, g in tl.groupby(hour):
+        lv = [x for x in LEVELS if (g["level"] == x).any()]
+        i = g["margin"].idxmin() if g["margin"].notna().any() else None
+        rows.append({"jam_ke": int(h) + 1, "mulai": g.index[0].isoformat(), "md_akhir": r(g["hole_depth"].iloc[-1], 0),
+                     "ecd_maks": r(g["ecd_circ"].max()), "mw": r(g["mw"].iloc[-1]), "fg_min_oh": r(g["fg_oh"].min()) if "fg_oh" in g else None,
+                     "margin_min": r(g.at[i, "margin"]) if i is not None else None,
+                     "margin_ke": g.at[i, "margin_kind"] if i is not None else None, "level": lv[-1] if lv else None})
+    return rows
+
+
+def regression(y: pd.Series, p: pd.Series, tol: float = 0.2, n_scatter: int = 800) -> dict | None:
+    """Regresi ECD terukur terhadap ramalan (uji coba): R², r² korelasi, garis terukur = a·ramalan + b, dan titik scatter."""
+    from .blackout import metrics
+    from .ecd_test import _fit
+    if len(y) < 10:
+        return None
+    yv, pv = y.to_numpy(float), p.to_numpy(float)
+    k = max(1, -(-len(yv) // n_scatter))
+    return {**metrics(yv, pv, tol=tol), **_fit(yv, pv),
+            "scatter": [[round(float(a), 3), round(float(b), 3)] for a, b in zip(pv[::k], yv[::k])]}
+
+
 def _hyd_setup(cfg: dict, ref: Reference, survey: pd.DataFrame | None, shoe_md: float | None, predict) -> dict:
     """Siapkan reologi, geometri, dan faktor kalibrasi c = APL terukur / APL hidraulika (di kondisi acuan)."""
     pv, yp = cfg.get("pv"), cfg.get("yp")

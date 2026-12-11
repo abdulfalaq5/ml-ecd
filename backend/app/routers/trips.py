@@ -1,11 +1,12 @@
 """Trip performance: in-slip / out-of-slip per stand, per trip, per interval kedalaman (halaman 'Trip Performance')."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core import wellbore as wbg
@@ -17,7 +18,7 @@ from ..core import trip_bench as tb
 from ..core.data import load_survey, load_time, time_range
 from ..ingest.parser import min_curvature
 from ..db import get_db
-from ..models import Setting, User
+from ..models import Setting, TripLabel, User
 from ..security import audit, current_user, require
 from .monitor import _t, _well
 
@@ -80,6 +81,37 @@ def put_targets(body: TargetsIn, db: Session = Depends(get_db), u: User = Depend
     return get_targets(db, u)
 
 
+def _labels(db: Session, wid: int) -> list[dict]:
+    return [{"id": x.id, "dir": x.dir, "start": x.start, "end": x.end, "label": x.label}
+            for x in db.scalars(select(TripLabel).where(TripLabel.well_id == wid).order_by(TripLabel.id.desc()))]
+
+
+class TripLabelIn(BaseModel):
+    dir: str
+    start: datetime
+    end: datetime
+    label: str | None = None      # kosong = kembali ke label otomatis
+
+
+@router.put("/wells/{wid}/trip-label")
+def put_trip_label(wid: int, body: TripLabelIn, db: Session = Depends(get_db), u: User = Depends(require("event_label"))):
+    """Label jenis trip manual (mengganti label lama untuk trip yang sama)."""
+    w = _well(db, wid)
+    if body.dir not in ("TIH", "TOH") or body.start.tzinfo is None or body.end.tzinfo is None or body.end <= body.start:
+        raise HTTPException(400, "Trip tidak valid")
+    if body.label and body.label not in tp.TRIP_LABELS:
+        raise HTTPException(400, "Label trip tidak dikenal")
+    trip = {"dir": body.dir, "start": body.start, "end": body.end}
+    for x in _labels(db, wid):
+        if tp.same_trip(trip, x):
+            db.delete(db.get(TripLabel, x["id"]))
+    if body.label:
+        db.add(TripLabel(well_id=wid, label=body.label, created_by=u.username, **trip))
+    audit(db, u.username, "trip_label", f"{w.name}: {body.dir} {body.start.isoformat()} → {body.label or 'otomatis'}")
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/wells/{wid}/trips")
 def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
                      unit: str = Query("auto", pattern="^(auto|stand|joint)$"),
@@ -103,6 +135,8 @@ def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
     shoe = row.get("shoe_md") or w.shoe_md
     bench = lambda u: tb.benchmark(db, w, u, row.get("hole_size"), basis)
     res = tp.analyze(df, shoe_md=shoe, unit=unit, targets=targets(db), target_mode=target, bench=bench)
+    tp.apply_labels(res["trips"], _labels(db, w.id))
+    res["trip_labels"] = tp.TRIP_LABELS
     return {"empty": False, "well": w.name, "t0": pd.Timestamp(a).isoformat(), "t1": pd.Timestamp(b).isoformat(),
             "data_start": pd.Timestamp(lo).isoformat(), "data_end": pd.Timestamp(hi).isoformat(), "shoe_md": shoe, "shoe_label": _shoe_label(w, shoe),
             "target_mode": target, "basis": basis, "hole_size": row.get("hole_size"), **res}

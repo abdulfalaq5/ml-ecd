@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, Level, TIP } from "../components/ui";
 import { t } from "../lib/i18n";
+import { forecastChart, ForecastScatter } from "./Ramalan";
 import { Logo } from "../components/Logo";
 
 export default function Laporan() {
@@ -34,8 +35,8 @@ export default function Laporan() {
         <div className="grid">
           <div className="card">
             <h3>{t("Buat laporan")}</h3>
-            <div className="grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
-              <label className="f">{t("Jenis")}<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(kinds).map(([k, l]: any) => <option key={k} value={k}>{l}</option>)}</select></label>
+            <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)" }}>
+              <label className="f">{t("Jenis")}<select style={{ minWidth: 0, width: "100%" }} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(kinds).filter(([k]) => k !== "forecast").map(([k, l]: any) => <option key={k} value={k}>{l}</option>)}</select></label>
               <label className="f">{t("Sumur")}<select value={f.well_id ?? ""} disabled={f.kind === "model"} onChange={(e) => setF({ ...f, well_id: Number(e.target.value) })}>{wells.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
               <label className="f">{t("Dari (WIB)")}<input type="datetime-local" value={f.t0} onChange={(e) => setF({ ...f, t0: e.target.value })} /></label>
               <label className="f">{t("Sampai (WIB)")}<input type="datetime-local" value={f.t1} onChange={(e) => setF({ ...f, t1: e.target.value })} /></label>
@@ -120,6 +121,7 @@ export default function Laporan() {
               <div className="small muted">{t("Detail harian fase 1 & 2 ada di file Excel dan di halaman Studi Kasus Rathole.")}</div>
             </>)}
             {sel.kind === "blackout" && <BlackoutReport s={s} />}
+            {sel.kind === "forecast" && <ForecastReport s={s} />}
             {sel.kind === "ecd_test" && <EcdTestReport s={s} />}
             {sel.kind === "model" && s.model && (
               <div className="small"><b>{s.model.name}</b> ({s.model.status}{t(") · train")}{" "}{s.model.train_wells?.join(", ")}{" "}{t("· blind")}{" "}{s.model.blind_wells?.join(", ") || "—"}
@@ -242,6 +244,35 @@ function DetTable({ det }: { det: any[] }) {
     <table><thead><tr><th>{t("Waktu")}</th><th>{t("Level")}</th><th>{t("Indikator")}</th><th>{t("MD")}</th></tr></thead>
       <tbody>{det.map((d: any, i: number) => <tr key={i}><td className="mono">{wib(d.start, true)}</td><td><Level v={d.level} /></td><td>{t(d.label)}</td><td className="mono">{d.md ? Math.round(d.md) : "—"}</td></tr>)}</tbody></table>
   );
+}
+
+/** Laporan ECD Forecast (klien d, e): rencana, grafik, margin per jam, regresi ramalan vs terukur. Dibuat dari halaman ECD Forecast. */
+function ForecastReport({ s }: { s: any }) {
+  const fc = s.forecast || {}, g = s.regression, m = s.metrics;
+  const opt = useMemo(() => s.chart && forecastChart(s.chart), [s]);
+  const v = (x: any, d = 0) => (x == null ? <span className="muted">—</span> : n(x, d));
+  return (<>
+    <div className="small" style={{ marginBottom: 8 }}>{t("Jam mulai")} <b>{wib(s.t_cut, true)}</b> · {t("Model:")} {s.model || "—"} · PPFG {s.ppfg ? `v${s.ppfg.version} (${s.ppfg.status})` : "—"}{s.hydraulics && <> · {t("String:")} {s.hydraulics.preset}</>}</div>
+    {s.ppfg && s.ppfg.status !== "approved" && <div className="note">{t("PPFG belum approved: margin hanya untuk uji coba.")}</div>}
+    {(s.warnings || []).map((w: string, i: number) => <div key={i} className="note">⚠ {w}</div>)}
+    <div className="kpis">
+      <Kpi l={t("ECD sirkulasi tertinggi")} v={n(fc.ecd_circ_max?.ecd)} s={fc.ecd_circ_max && t("{p0} · {p1} ft", { p0: wib(fc.ecd_circ_max.time), p1: ft(fc.ecd_circ_max.md) })} color="#E8710A" />
+      <Kpi l={t("Margin terkecil")} v={n(fc.margin_min?.margin)} s={fc.margin_min && t("{p0} · {p1} · {p2} ft", { p0: t(fc.margin_min.kind), p1: wib(fc.margin_min.time), p2: ft(fc.margin_min.md) })} />
+      <Kpi l={t("Akhir rencana")} v={`${ft(fc.md_end)} ft`} s={t("{p0} · {p1} sambung pipa{p2}", { p0: wib(fc.end, true), p1: fc.connections, p2: "" })} />
+      {g && <Kpi l={t("R² ramalan vs terukur")} v={n(g.r2, 3)} s={t("MAE {p0} · \"ECD tetap\" {p1} ppg", { p0: n(m?.mae, 3), p1: n(m?.mae_persist, 3) })} color="#7C4DD8" />}
+    </div>
+    <h3>{t("Rencana operasi")}</h3>
+    <table><thead><tr><th>#</th><th>{t("Operasi")}</th><th>{t("Jam")}</th><th>{t("Target MD (ft)")}</th><th>{t("Flow (gpm)")}</th><th>{t("RPM")}</th><th>{t("WOB (klb)")}</th><th>{t("ROP (ft/jam)")}</th><th>{t("MW (ppg)")}</th></tr></thead>
+      <tbody>{(s.plan_table || []).map((r: any) => <tr key={r.no}><td>{r.no}</td><td>{t(r.operasi)}</td><td className="mono">{v(r.jam, 1)}</td><td className="mono">{v(r.target_md_ft)}</td><td className="mono">{v(r.flow_gpm)}</td><td className="mono">{v(r.rpm)}</td><td className="mono">{v(r.wob_klb, 1)}</td><td className="mono">{v(r.rop_ft_jam)}</td><td className="mono">{v(r.mw_ppg, 2)}</td></tr>)}</tbody></table>
+    <div className="small muted">{t("Kosong = nilai segmen sebelumnya; awal = acuan 1 jam terakhir (flow {p0} gpm, RPM {p1}, WOB {p2} klb, MW {p3} ppg).", { p0: n(s.reference?.flow, 0), p1: n(s.reference?.rpm, 0), p2: n(s.reference?.wob, 1), p3: n(s.reference?.mw) })}</div>
+    <h3 style={{ marginTop: 12 }}>{t("Grafik ramalan")}</h3>
+    {opt && <EChart option={opt} height={620} />}
+    <h3 style={{ marginTop: 12 }}>{t("Margin per jam")}</h3>
+    <table><thead><tr><th>{t("Jam ke-")}</th><th>{t("Mulai (WIB)")}</th><th>{t("MD akhir (ft)")}</th><th>{t("ECD maks")}</th><th>MW</th><th>{t("FG min open hole")}</th><th>{t("Margin terkecil")}</th><th>{t("Level")}</th></tr></thead>
+      <tbody>{(s.hourly || []).map((r: any) => <tr key={r.jam_ke}><td>{r.jam_ke}</td><td className="mono small">{wib(r.mulai, true)}</td><td className="mono">{ft(r.md_akhir)}</td><td className="mono">{v(r.ecd_maks, 2)}</td><td className="mono">{v(r.mw, 2)}</td><td className="mono">{v(r.fg_min_oh, 2)}</td><td className="mono">{v(r.margin_min, 2)}{r.margin_ke && <span className="muted small"> {t(r.margin_ke)}</span>}</td><td>{r.level && <Level v={r.level} />}</td></tr>)}</tbody></table>
+    {g ? <><h3 style={{ marginTop: 12 }}>{t("Regresi ramalan vs ECD terukur")}</h3><div style={{ maxWidth: 520 }}><ForecastScatter g={g} height={360} /></div></>
+      : <p className="note">{t("Regresi R² muncul bila ramalan dibuat di jam yang sudah punya data sesudahnya dan \"Buka data asli\" sudah diklik sebelum menyimpan laporan.")}</p>}
+  </>);
 }
 
 /** Uji regresi ECD prediksi vs terukur (klien 10 Des, "seperti T&D"): R², MAE, bias; scatter & tren. */

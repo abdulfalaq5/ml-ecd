@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { dateOnly, ft, n, wib , toLocalInput } from "../lib/fmt";
@@ -16,8 +17,10 @@ const RECS: [string, string][] = [["1_time", "01 IDS Rig · time"], ["1_depth", 
 
 export default function DataUpload() {
   const { wellId, well, can, reloadWells, setWellId } = useApp();
-  // klien 5 Des: masuk Data & Upload selalu lewat halaman transit Rig & Sumur, bukan langsung ke sumur terakhir
-  const [picked, setPicked] = useState(false);
+  // klien 5 Des: masuk Data & Upload selalu lewat halaman transit Rig & Sumur, bukan langsung ke sumur terakhir.
+  // Pengecualian (klien p): datang dari ECD Forecast (state.openWell) = langsung sumur yang sama.
+  const openWell = (useLocation().state as any)?.openWell;
+  const [picked, setPicked] = useState(!!openWell && openWell === wellId);
   const rigs = useFetch<any[]>(() => api.get("/rigs"), [picked]);
   const q = useFetch<any>(() => (wellId ? api.get(`/wells/${wellId}/quality`) : null), [wellId]);
   const files = useFetch<any[]>(() => (wellId ? api.get(`/wells/${wellId}/files`) : null), [wellId]);
@@ -274,6 +277,12 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
   const presets: any[] = q.data?.presets || [];
   const drillTallies: any[] = (q.data?.tallies || []).filter((x: any) => x.kind !== "casing");
   const casingTallies: any[] = (q.data?.tallies || []).filter((x: any) => x.kind === "casing");
+  const autoTally = (r: Sec, i: number): string | undefined => editing
+    ? [...drillTallies].filter((x) => x.bit_size != null && Math.abs(x.bit_size - Number(r.hole_size)) <= 0.26)
+      .sort((a, b) => (b.since ? new Date(b.since).getTime() : 0) - (a.since ? new Date(a.since).getTime() : 0))[0]?.name
+    : q.data?.auto_tally?.[i];
+  const pwdOf = (r: Sec, i: number): number | null => { const nm = r.preset.startsWith("tally:") ? r.preset.slice(6) : r.preset ? null : autoTally(r, i);
+    return drillTallies.find((x) => x.name === nm)?.pwd_offset_ft ?? null; };
   const cid = q.data?.casing_id_default || {};
   return (
     <div style={{ marginTop: 12, borderTop: "1px solid #E3E8EE", paddingTop: 10 }}>
@@ -297,13 +306,14 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
                   <td><input list="holes" value={r.hole_size} onChange={(e) => set(i, "hole_size", e.target.value)} style={{ width: 70 }} /></td>
                   <td><input type="number" value={r.shoe_md} onChange={(e) => set(i, "shoe_md", e.target.value)} style={{ width: 90 }} /></td>
                   <td><input type="number" step="any" value={r.casing_id} placeholder={cid[r.hole_size] ? t("otomatis {p0}", { p0: cid[r.hole_size] }) : "otomatis"} onChange={(e) => set(i, "casing_id", e.target.value)} style={{ width: 100 }} /></td>
-                  <td><select value={r.preset} onChange={(e) => set(i, "preset", e.target.value)}><option value="">{t("otomatis per ukuran lubang")}</option>
+                  <td><select value={r.preset} onChange={(e) => set(i, "preset", e.target.value)}><option value="">{autoTally(r, i) ? t("otomatis → tally {p0}", { p0: autoTally(r, i)! }) : t("otomatis per ukuran lubang")}</option>
                     {drillTallies.length > 0 && <optgroup label={t("Pipe tally sumur")}>{drillTallies.map((x) => <option key={x.name} value={`tally:${x.name}`}>{t("Tally: {p0}", { p0: x.name })}</option>)}</optgroup>}
                     <optgroup label={t("Katalog")}>{presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup></select>
                     {casingTallies.length > 0 && !r.casing_id && <div className="small"><a href="#" onClick={(e) => { e.preventDefault(); const c = casingTallies.find((x) => x.id); if (c) set(i, "casing_id", String(c.id)); }}>{t("ID casing dari casing tally")}</a></div>}</td>
                   <td><input type="number" step="any" value={r.pv} onChange={(e) => set(i, "pv", e.target.value)} style={{ width: 60 }} /></td>
                   <td><input type="number" step="any" value={r.yp} onChange={(e) => set(i, "yp", e.target.value)} style={{ width: 60 }} /></td>
-                  <td><input type="number" step="any" value={r.pwd_offset_ft} placeholder="40" onChange={(e) => set(i, "pwd_offset_ft", e.target.value)} style={{ width: 70 }} /></td>
+                  <td><input type="number" step="any" value={r.pwd_offset_ft} placeholder="40" onChange={(e) => set(i, "pwd_offset_ft", e.target.value)} style={{ width: 70 }} />
+                    {!r.pwd_offset_ft && pwdOf(r, i) != null && <div className="small"><a href="#" onClick={(e) => { e.preventDefault(); set(i, "pwd_offset_ft", String(pwdOf(r, i))); }}>{t("dari tally: {p0} ft", { p0: pwdOf(r, i)! })}</a></div>}</td>
                   <td><input type="datetime-local" value={r.since} onChange={(e) => set(i, "since", e.target.value)} /></td>
                   <td><input value={r.note} onChange={(e) => set(i, "note", e.target.value)} placeholder={t("mis. DDR / mud report")} /></td>
                   <td><button className="danger" onClick={() => setRows(cur.filter((_, j) => j !== i))}>×</button></td>
@@ -311,7 +321,7 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
               ) : (
                 <tr key={i}>
                   <td className="mono">{ft(Number(r.from_md))}</td><td>{r.hole_size}"</td><td className="mono">{r.shoe_md ? ft(Number(r.shoe_md)) : "—"}</td>
-                  <td>{r.casing_id || <span className="muted">{t("otomatis")}</span>}</td><td>{r.preset?.startsWith("tally:") ? t("Tally: {p0}", { p0: r.preset.slice(6) }) : presets.find((p) => p.id === r.preset)?.name || <span className="muted">{t("otomatis")}</span>}</td>
+                  <td>{r.casing_id || <span className="muted">{t("otomatis")}</span>}</td><td>{r.preset?.startsWith("tally:") ? t("Tally: {p0}", { p0: r.preset.slice(6) }) : presets.find((p) => p.id === r.preset)?.name || <span className="muted">{autoTally(r, i) ? t("otomatis → tally {p0}", { p0: autoTally(r, i)! }) : t("otomatis")}</span>}</td>
                   <td>{r.pv || "—"}</td><td>{r.yp || "—"}</td><td>{r.pwd_offset_ft || <span className="muted">40</span>}</td><td className="small">{r.since ? r.since.replace("T", " ") : <span className="muted">{t("dari kedalaman")}</span>}</td><td className="muted small">{r.note}</td>
                 </tr>
               ))}

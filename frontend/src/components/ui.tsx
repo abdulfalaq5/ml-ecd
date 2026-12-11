@@ -32,9 +32,11 @@ async function changeMyPassword() {
 }
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { user, logout, can } = useApp();
+  const { user, logout, can, wellId } = useApp();
+  // klien (p): dari ECD Forecast, Data & Upload langsung membuka sumur yang sama (menu lain tetap lewat Rig & Sumur)
+  const fromForecast = useLocation().pathname === "/ramalan";
   const item = ([k, l, h]: string[]) => (
-    <NavLink key={k} to={h} end={h === "/"} className={({ isActive }) => "it" + (isActive ? " on" : "")}>
+    <NavLink key={k} to={h} state={h === "/data" && fromForecast ? { openWell: wellId } : undefined} end={h === "/"} className={({ isActive }) => "it" + (isActive ? " on" : "")}>
       <span className="k">{k}</span>{l}
     </NavLink>
   );

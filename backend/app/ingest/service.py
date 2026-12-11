@@ -13,6 +13,8 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from ..core import depth_ref
+from ..core.data import load_survey
 from ..db import engine
 from ..models import CHANNELS, AuditLog, IngestFile, MudWeight, PPFGRow, PPFGVersion, Survey, Well
 from .parser import EmptyFile, ParsedTable, canonicalize, iter_files, mnemonics, parse_bytes
@@ -184,6 +186,10 @@ def store(db: Session, well: Well, pt: ParsedTable, sha: str, user: str, mode: s
         keep = [c for c in ("md", "tvd", "inc", "azi", "dls") if c in df]
         rows = df[keep].replace({np.nan: None}).to_dict("records")
         db.bulk_insert_mappings(Survey, [{**r, "well_id": well.id, "file_id": rec.id} for r in rows])
+        moved = remap_tvd(db, well.id, df)
+        if moved:
+            rec.qc = [*rec.qc, {"level": "info", "title": "MW / PPFG dipetakan ulang TVD → MD",
+                                "text": "memakai survey ini: " + ", ".join(moved)}]
     else:
         rec.status = "skipped"
     # simpan alias WID
@@ -268,6 +274,7 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             if not allow_other_well:
                 check_well(db, well, pt)
             _depth_label_check(db, well, pt)
+            _depth_ref_check(db, well, pt)
             rec = store(db, well, pt, sha, user, mode, ppfg_approved)
             if allow_other_well:
                 db.add(AuditLog(username=user, action="ingest_other_well", detail=f"{well.name}: {name} · {', '.join(_file_ids(pt))}"))
@@ -306,6 +313,72 @@ def _depth_label_check(db: Session, well: Well, pt: ParsedTable) -> None:
         pt.data["md"] = pt.data["md"] / fac
         pt.notes.append(("warn", "Satuan DEPTH salah label", f"header menulis DEPTH dalam meter, tetapi kedalaman maks {raw_max:,.0f} "
                          f"cocok dengan kedalaman sumur ini ({ref:,.0f} ft) → dibaca sebagai ft (tidak dikonversi)"))
+
+
+def _has_md_col(pt: ParsedTable) -> bool:
+    """Kolom MD terpisah (MDPPFG / MD PPFG) ada dan terisi: DEPTH tidak perlu ditebak."""
+    for c, n in zip(pt.curves[1:], pt.raw.columns[1:]):
+        if re.sub(r"[^A-Z]", "", c.mnem.upper()) in ("MDPPFG", "MD", "MEASUREDDEPTH"):
+            v = pd.to_numeric(pt.raw[n], errors="coerce")
+            if (v > -999).any():
+                return True
+    return False
+
+
+def _depth_ref_check(db: Session, well: Well, pt: ParsedTable) -> None:
+    """Rec 03 / 04 yang kolom DEPTH-nya berisi TVD dipetakan ke MD lewat survey (lihat core/depth_ref.py)."""
+    if pt.basis != "depth" or pt.record not in (3, 4) or "md" not in pt.data or pt.data.empty:
+        return
+    sv = load_survey(db, well.id)
+    ref = depth_ref.detect(pt.record, pt.data, sv, _has_md_col(pt))
+    if ref == "MD":
+        return
+    pt.mapped = {**pt.mapped, "depth_ref": ref}
+    if ref == "?":
+        pt.notes.append(("warn", "DEPTH mungkin TVD", "kolom TVD sama dengan DEPTH dan MD kosong, survey sumur belum ada: sementara "
+                         "dibaca sebagai MD. Diperiksa ulang otomatis saat survey di-upload."))
+        return
+    top, end = float(pt.data["md"].max()), float(sv["md"].max())
+    pt.data = depth_ref.to_md(pt.record, pt.data, sv)
+    extra = (f" Di bawah survey terakhir ({end:,.0f} ft MD) posisi MD adalah perkiraan dari inklinasi terakhir."
+             if pt.data["md"].max() > end + 1 else "")
+    pt.notes.append(("warn", "DEPTH berisi TVD", f"kolom DEPTH berisi TVD (maks {top:,.0f} ft), bukan MD → dipetakan ke MD lewat survey "
+                     f"(maks {pt.data['md'].max():,.0f} ft MD).{extra}"))
+
+
+def remap_tvd(db: Session, well_id: int, sv: pd.DataFrame) -> list[str]:
+    """Survey baru: petakan ulang MW / PPFG yang sumbernya TVD, dan periksa file yang tadinya belum bisa diputuskan.
+    Baris yang sudah diubah manual (tanpa file_id) tidak disentuh. Tidak commit."""
+    out = []
+    files = db.scalars(select(IngestFile).where(IngestFile.well_id == well_id, IngestFile.record.in_((3, 4)),
+                                                IngestFile.basis == "depth")).all()
+    for fl in files:
+        ref = (fl.mapped or {}).get("depth_ref")
+        if ref not in ("TVD", "?"):
+            continue
+        if fl.record == 4:
+            sets = [(MudWeight, MudWeight.file_id == fl.id, {"well_id": well_id, "file_id": fl.id},
+                     ("md", "tvd", "mw", "remark"), "MW")]
+        else:
+            vers = db.scalars(select(PPFGVersion).where(PPFGVersion.well_id == well_id, PPFGVersion.source_file_id == fl.id)).all()
+            sets = [(PPFGRow, PPFGRow.version_id == v.id, {"version_id": v.id},
+                     ("md", "tvd", "pp", "sfg", "fg_min", "fg_max", "shmax", "obg", "formation"), f"PPFG v{v.version}") for v in vers]
+        for model, cond, keys, cols, label in sets:
+            rows = db.execute(select(*[getattr(model, c) for c in cols]).where(cond).order_by(model.md)).all()
+            df = pd.DataFrame(rows, columns=list(cols))
+            if df.empty:
+                continue
+            if ref == "?":
+                ref = depth_ref.detect(fl.record, df, sv)
+                fl.mapped = {**fl.mapped, "depth_ref": ref}
+            if ref != "TVD":
+                break
+            new = depth_ref.to_md(fl.record, df, sv)
+            db.execute(delete(model).where(cond))
+            db.bulk_insert_mappings(model, [{**r, **keys} for r in new.astype(object).where(new.notna(), None).to_dict("records")])
+            fl.d_start, fl.d_end = float(new["md"].min()), float(new["md"].max())
+            out.append(f"{label} (maks {fl.d_end:,.0f} ft MD)")
+    return out
 
 
 def get_or_create_well(db: Session, name: str) -> Well:

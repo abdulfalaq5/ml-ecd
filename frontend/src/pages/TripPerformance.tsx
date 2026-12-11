@@ -32,26 +32,31 @@ function histogram(vals: number[], bins = 20, cap?: number) {
   return { x: y.map((_, i) => n(lo + (i + 0.5) * w, 1)), y };
 }
 
-function TargetBox({ title, med, target, source, pct, unit, higherBetter, kind, scope, onSet, mode, rigLabel }: any) {
+/** Kotak target format SLB (klien 10 Des): kode acuan (Rig_Section_P75), Median, "Comparison to Rig's P75".
+ *  Rincian acuan (rig, sumur, ukuran lubang, n) di tooltip. */
+function TargetBox({ med, target, source, pct, higherBetter, kind, onSet, mode, rigLabel, isRig, isSection }: any) {
   const c = vsColor(pct, higherBetter);
-  const label = source === "manual" ? t("Target manual") : source === "rig" ? `${kind} ${rigLabel}` : t("{p0} data periode ini", { p0: kind });
+  const who = isRig ? "Rig" : "Well";
+  const code = source === "manual" ? t("Target manual") : source === "rig" ? `${who}${isSection ? "_Section" : ""}_${kind}` : `Period_${kind}`;
+  const cmp = source === "manual" ? t("Dibanding target manual") : source === "rig"
+    ? (isRig ? t("Dibanding {p0} rig", { p0: kind }) : t("Dibanding {p0} sumur", { p0: kind })) : t("Dibanding {p0} periode ini", { p0: kind });
+  const tip = source === "rig" ? rigLabel : source === "manual" ? t("Target manual (Atur target)") : t("{p0} dari data periode yang sedang dilihat", { p0: kind });
   const missing = source === "period" && mode !== "period"
     ? (mode === "rig" ? t("Acuan rig belum cukup data (min 30)") : t("Target manual belum diisi")) : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 130 }}>
-      <div style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: "6px 8px", textAlign: "center" }}>
+      <div title={tip} style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: "6px 8px", textAlign: "center" }}>
         <div className="mono" style={{ fontSize: 18 }}>{target == null ? "—" : n(target)}</div>
-        <div className="muted small">{label}</div>
-        {scope && <div className="muted small">{scope}</div>}
+        <div className="muted small">{code}</div>
         {missing && <div className="small" style={{ color: "var(--warn, #B26B00)", marginTop: 4 }}>{missing}
           {mode === "manual" && onSet && <>{" · "}<a href="#" onClick={(e) => { e.preventDefault(); onSet(); }}>{t("Atur target")}</a></>}</div>}
       </div>
       <div style={{ textAlign: "center" }}>
         <div className="mono" style={{ fontSize: 26, fontWeight: 600 }}>{med == null ? "—" : n(med)}</div>
-        <div className="muted small">{t("Median")}{" "}{title} ({unit})</div>
+        <div className="muted small">{t("Median")}</div>
       </div>
       <div style={{ background: c.bg, color: c.fg, borderRadius: 6, padding: "6px 8px", textAlign: "center" }}>
-        <div className="small">{t("vs")}{" "}{kind}</div>
+        <div className="small">{cmp}</div>
         <div className="mono" style={{ fontSize: 22, fontWeight: 600 }}>{pct == null ? "—" : `${pct > 0 ? "+" : ""}${n(pct, 0)}%`}</div>
       </div>
     </div>
@@ -219,8 +224,20 @@ function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: n
   );
 }
 
+function TripLabelCell({ trip, labels, canEdit, onSet }: { trip: any; labels: Record<string, string>; canEdit: boolean; onSet: (v: string) => void }) {
+  const auto = t("{p0} (otomatis)", { p0: t(labels[trip.label] || "") });
+  if (!canEdit) return <>{trip.label_auto ? auto : t(labels[trip.label] || "")}</>;
+  return (
+    <select value={trip.label_auto ? "" : trip.label} onChange={(e) => onSet(e.target.value)} aria-label={t("Jenis trip")}>
+      <option value="">{trip.label_auto ? auto : t("kembali ke otomatis")}</option>
+      {Object.entries(labels).map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}
+    </select>
+  );
+}
+
 export default function TripPerformance() {
-  const { wellId } = useApp();
+  const { wellId, can } = useApp();
+  const [labelErr, setLabelErr] = useState<string | null>(null);
   const [t0, setT0] = useState(""); const [t1, setT1] = useState("");
   const [unit, setUnit] = useState("auto");
   const [tmode, setTmode] = useState("rig"); const [basis, setBasis] = useState("p75");
@@ -233,8 +250,12 @@ export default function TripPerformance() {
   useEffect(() => { if (data && !data.empty && !t0) { setT0(toLocalInput(data.t0)); setT1(toLocalInput(data.t1)); } }, [data, t0]);
   useEffect(() => { if (data?.kpi && !data.kpi[dir] && Object.keys(data.kpi).length) setDir(Object.keys(data.kpi)[0] as any); }, [data, dir]);
 
+  const setLabel = async (tr: any, label: string) => {
+    setLabelErr(null);
+    try { await api.put(`/wells/${wellId}/trip-label`, { dir: tr.dir, start: tr.start, end: tr.end, label: label || null }); reload(); }
+    catch (e: any) { setLabelErr(e.message); }
+  };
   const word = UNIT_WORD[data?.unit || "stand"];
-  const scope = `${data?.unit === "joint" ? t("Single joint") : t("Stand")} · ${loc === "all" ? t("cased + open") : LOC_LABEL[loc]}`;
   const pctl = (k: string) => (data?.target_mode === "rig" && data?.basis === "p50" ? t("Median") : k);
   const hole = (h: any) => (h ? `${n(h, 2).replace(/[.,]?0+$/, "")}"` : "");
   const rigLabel = (kk: any) => {
@@ -243,6 +264,9 @@ export default function TripPerformance() {
     const sc = bb ? (bb.scope === "section" ? hole(b.hole_size) : t("semua section")) : hole(b.hole_size);
     return [who, sc, bb ? `n=${bb.n}` : ""].filter(Boolean).join(" · ");
   };
+  // Rig_Section_*: acuan dari ukuran lubang yang sama; tanpa _Section bila dilonggarkan ke semua section
+  const isSection = (kk: any) => { const bs = kk?.bench ? [kk.bench] : Object.values(data?.kpi?.[dir] || {}).map((x: any) => x?.bench).filter(Boolean);
+    return bs.length ? bs.every((b: any) => b.scope === "section") : true; };
   const openTargets = () => { setShowTargets(true); setTimeout(() => document.getElementById("trip-targets")?.scrollIntoView({ behavior: "smooth" }), 50); };
   const k = data?.kpi?.[dir]?.[loc] ?? null;
   const locs = Object.keys(data?.kpi?.[dir] || {});
@@ -372,15 +396,15 @@ export default function TripPerformance() {
           <KpiRow title={t("{p0} per jam", { p0: word[0].toUpperCase() + word.slice(1) })} unit={`${word}/jam`}
             hist={<EChart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), `${word}/jam`, 40)} height={210} />}
             chart={jphOpt && <EChart option={jphOpt} height={210} />}
-            box={<TargetBox scope={scope} onSet={openTargets} title={`${word}/jam`} unit={`${word}/jam`} med={k.jph_med} target={k.target.jph} source={k.target.source?.jph ?? (k.target.manual.jph ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.jph} higherBetter kind={pctl("P75")} />} />
+            box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title={`${word}/jam`} unit={`${word}/jam`} med={k.jph_med} target={k.target.jph} source={k.target.source?.jph ?? (k.target.manual.jph ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.jph} higherBetter kind={pctl("P75")} />} />
           <KpiRow title={t("In-slip time")} unit={`menit per ${word}`}
             hist={<EChart option={histOpt(st.map((s: any) => s.in_min).filter((x: any) => x != null), "menit", 15)} height={210} />}
             chart={<EChart option={depthOpt("in_min", "menit", k.target.in_min, 15)} height={210} />}
-            box={<TargetBox scope={scope} onSet={openTargets} title="in-slip" unit="mnt" med={k.in_med} target={k.target.in_min} source={k.target.source?.in_min ?? (k.target.manual.in_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.in_min} higherBetter={false} kind={pctl("P25")} />} />
+            box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title="in-slip" unit="mnt" med={k.in_med} target={k.target.in_min} source={k.target.source?.in_min ?? (k.target.manual.in_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.in_min} higherBetter={false} kind={pctl("P25")} />} />
           <KpiRow title={t("Moving time")} unit={`menit per ${word}`}
             hist={<EChart option={histOpt(st.map((s: any) => s.out_min).filter((x: any) => x != null), "menit", 15)} height={210} />}
             chart={<EChart option={depthOpt("out_min", "menit", k.target.move_min, 15)} height={210} />}
-            box={<TargetBox scope={scope} onSet={openTargets} title="moving" unit="mnt" med={k.move_med} target={k.target.move_min} source={k.target.source?.move_min ?? (k.target.manual.move_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.move_min} higherBetter={false} kind={pctl("P25")} />} />
+            box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title="moving" unit="mnt" med={k.move_med} target={k.target.move_min} source={k.target.source?.move_min ?? (k.target.manual.move_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.move_min} higherBetter={false} kind={pctl("P25")} />} />
           <div className="muted small" style={{ margin: "0 0 12px" }}>
             {t("Kotak kanan: hijau = lebih baik dari target, kuning = lebih buruk ≤ 10%, merah = lebih buruk > 10%. Moving time naik → drag / restriction / surge; in-slip naik → crew / handling / make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang.")}
           </div>
@@ -388,12 +412,14 @@ export default function TripPerformance() {
         <div className="card">
           <h3>{t("Daftar trip (")}{data.trips.length})</h3>
           <div style={{ overflowX: "auto" }}>
-            <table><thead><tr><th>{t("Mulai (WIB)")}</th><th>{t("Arah")}</th><th>{t("Dari → ke (ft)")}</th><th>{t("Jam")}</th><th>{word[0].toUpperCase() + word.slice(1)}</th><th>{word}{t("/jam (median)")}</th><th>{t("Gross ft/jam")}</th><th>{t("ft/jam saat bergerak")}</th><th>{t("In-slip med")}</th><th>{t("Moving med")}</th><th>{t("Berhenti")}</th><th>{t("Pompa")}</th></tr></thead>
+            <table><thead><tr><th>{t("Mulai (WIB)")}</th><th>{t("Arah")}</th><th>{t("Jenis trip")}</th><th>{t("Dari → ke (ft)")}</th><th>{t("Jam")}</th><th>{word[0].toUpperCase() + word.slice(1)}</th><th>{word}{t("/jam (median)")}</th><th>{t("Gross ft/jam")}</th><th>{t("ft/jam saat bergerak")}</th><th>{t("In-slip med")}</th><th>{t("Moving med")}</th><th>{t("Berhenti")}</th><th>{t("Pompa")}</th></tr></thead>
               <tbody>{data.trips.map((t: any, i: number) => (
-                <tr key={i}><td className="mono">{wib(t.start, true)}</td><td style={{ color: DIR_COLOR[t.dir] }}>{t.dir}</td><td className="mono">{ft(t.md_from)} → {ft(t.md_to)}</td>
+                <tr key={i}><td className="mono">{wib(t.start, true)}</td><td style={{ color: DIR_COLOR[t.dir] }}>{t.dir}</td><td><TripLabelCell trip={t} labels={data.trip_labels || {}} canEdit={can("event_label")} onSet={(v) => setLabel(t, v)} /></td><td className="mono">{ft(t.md_from)} → {ft(t.md_to)}</td>
                   <td className="mono">{n(t.hours, 1)}</td><td className="mono">{t.stands}</td><td className="mono">{n(t.jph_med, 1)}</td><td className="mono">{ft(t.ft_per_h)}</td><td className="mono">{ft(t.ft_per_h_moving)}</td>
                   <td className="mono">{n(t.in_med)}</td><td className="mono">{n(t.out_med)}</td><td className="mono">{t.stops || "—"}</td><td className="mono">{t.pumping_pct ? `${t.pumping_pct}%` : "—"}</td></tr>))}</tbody></table>
           </div>
+          <Err e={labelErr} />
+          <div className="muted small">{t("Jenis trip bertanda (otomatis) adalah perkiraan: TIH per single ±40 ft = Casing / Liner; ≥ 50% stand sambil memompa = Clean-out; selain itu DP / BHA. Pilih sendiri bila berbeda.")}</div>
           <div className="muted small">{t("Berhenti = in-slip > 15 menit. Pompa = %")}{" "}{word}{" "}{t("yang dipindahkan sambil memompa (pump out / pump in).")}</div>
         </div>
       </>)}

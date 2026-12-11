@@ -9,6 +9,37 @@
 
 ## 0. Status & Prioritas Sekarang
 
+### Daftar kerja per 12 Des 2026 (pertanyaan klien a–p + paket "Sumur being drilling")
+
+**Sudah selesai & terpasang:**
+- [x] TD casing tahan lonjakan depth (GW339 9.909 → 5.652 ft): `routers/casing.py` `td_from`
+- [x] Track ke-4 Persiapan Running Casing berjudul "Indikasi" + keterangan bila kosong (dicek di browser: BEKA-254, GW339)
+- [x] Rec 03/04 dengan DEPTH berisi TVD dipetakan ke MD lewat survey: `core/depth_ref.py`; data lama KIRA 003 (MW + PPFG), MINAS-2212 & BEKA-254 (PPFG) ikut dikoreksi
+- [x] Rec 07 STYP "Short Collar" tidak lagi menggeser inklinasi/azimuth
+- [x] Muat AMPUH 0036, AMPUH 035, KOPAR 51, KB 579, MINAS 2203 (peran train, model belum dilatih ulang)
+- Backup sebelum perubahan: `backups/20261212_050419`; image rollback: tag `sebelum-20261212` (backend & frontend)
+
+**Daftar lanjutan** (tanda [x] = selesai & terpasang di live 12 Des 06:20; backup `backups/20261212_061527`, image rollback tag `sebelum-20261212b`):
+1. [ ] **Filter kedalaman ECD** (`core/features.py` `hole_reached_robust`) macet sesudah jeda data / koreksi depth: KOTABATAK 142 ft (sebenarnya 2.126), MINA-2223 4.037 ft (sebenarnya 4.450) → MW bisa salah. Mengubah angka prediksi: bandingkan sebelum/sesudah di semua sumur dulu. Kode siap tetapi tidak aktif (`drilled_ft=None`). Hasil banding 25 sumur: hanya MW MINA-2223 berubah (+0,20 ppg sejak 7 Des 02:19 WIB, 11.187 sampel, 0 ber-ECD terukur); KOTABATAK depth 141 → 2.126, MW tetap. Aktifkan dengan `drilled_ft=50`, **menunggu persetujuan**
+2. [x] MW default halaman casing selalu isian waktu terakhir walau MW per kedalaman sudah lebih baru (`routers/casing.py` `defaults`)
+3. [x] (p) Dari ECD Forecast ke Data & Upload langsung membuka sumur yang sama, dengan tombol "← Rig & Sumur"
+4. [x] (o) Tally otomatis terhubung ke Section & lubang; cek tally BEKA 00257 (DP 5" ID 2,25", berat sampai 145 lb/ft) → berat di file ternyata kumulatif klb; parser diperbaiki. Tally BEKA 00257 yang **tersimpan** belum dikoreksi (menunggu persetujuan)
+5. [x] (d, e) Report ECD Forecast: rencana, grafik, margin, regresi R² + scatter, ekspor
+6. [x] (l) Label trip: DP/BHA, Casing/Liner, Clean-out, Lainnya: otomatis (perkiraan) + bisa dipilih manual
+7. [ ] (m) Record 08 (GR, resistivity, porosity); file contoh hampir kosong (KB 579 tanpa nilai GR, MINAS 2203 puluhan–ratusan titik): menunggu LAS LWD / export ulang dari klien
+8. [x] (b) Upload DDR PDF → draft event untuk direview: `ingest/ddr.py`, tombol di Riwayat Event; 20 DDR contoh → 18 usulan
+9. [ ] (f) Insight casing tambahan: hasil wiper trip & drag PU/SO, batas kecepatan RIH (surge), titik break circulation, centralizer, riwayat loss. Belum dimulai: metode hitung surge & centralizer perlu disepakati dulu
+10. [x] Steering Sheet terbaca keliru sebagai Rec 01; Drilling Parameter (Excel) gagal dibaca → keduanya tabel slide–rotate, kini dilewati dengan keterangan
+11. [ ] (a) MW per waktu tidak lepas bila MW di titik depth berikutnya sama dengan sebelumnya. Mengubah prediksi; "lepas di titik Rec 04 berikutnya" merusak GW339 (titik tiap 0,5 ft bernilai sama) → perlu kriteria lain + persetujuan
+
+**Data yang perlu dilengkapi:**
+- [ ] KOPAR 51: file MW (Rec 04) dari klien; tanpa itu ECD tidak bisa dihitung
+- [ ] Approve PPFG kelima sumur baru (masih draft)
+- [ ] Isi Section & lubang kelima sumur baru + KIRA 003, sebelum training ulang
+- [ ] AMPUH 035: TD terbaca 6.013 ft, survey 5.956 ft
+- [ ] Klien: caliper log .LAS (g), file tally BDSI 60 (o), LAS LWD / export ulang Rec 08 (m), gambar poin e
+
+
 > **Tahap sekarang: pembangunan sistem v0.1 (21 Nov 2026).** Dokumen sudah dipindah ke `docs/`. Pembangunan dimulai atas permintaan user.
 >
 > **Status implementasi v0.1** (cara jalan: [`SETUP.md`](SETUP.md))

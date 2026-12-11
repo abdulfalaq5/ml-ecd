@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -14,7 +15,8 @@ from ..core import drilldepth as dd
 from ..core import tally as tly
 from ..core import wellbore as wbg
 from ..core.analysis import compute, f
-from ..core.data import active_ppfg, load_mw, load_survey
+from ..core.data import active_ppfg, apply_mw_changes, load_mw, load_survey, load_time
+from ..core.features import MW_LAG_FT, hole_reached_robust
 from ..db import get_db
 from ..models import CasingMap, OhLog, User, Well
 from ..security import audit, current_user, require
@@ -29,8 +31,45 @@ def _well(db: Session, wid: int) -> Well:
     return w
 
 
+def td_from(df: pd.DataFrame, min_footage_ft: float = 50.0) -> float | None:
+    """TD tercapai dari data per menit (hole_depth, bit_depth, flow_in), tahan lonjakan sensor.
+
+    Maksimum mentah salah: GW339 terbaca 9.909 ft (shifting depth 14–16 Nov) padahal TD 5.651 ft. Dasar: puncak
+    hole_reached_robust (bukan nilai terakhir: bisa ter-reset saat clean-out). Filter itu kadang menolak lubang nyata sesudah
+    jeda data / koreksi depth (KOTABATAK 2.126 ft, MINA-2223 4.450 ft), jadi kedalaman yang ditolak tetap diterima bila
+    benar-benar dibor: ≥ 50 ft footage dengan bit di dasar & pompa hidup (lonjakan palsu GW339, BEKA-255, BEKA 00257: 10–20 ft)."""
+    if df.empty or df["hole_depth"].notna().sum() == 0:
+        return None
+    hole, bit, flow = df["hole_depth"], df["bit_depth"], df["flow_in"]
+    h = hole_reached_robust(hole, bit=bit, flow=flow).dropna()
+    td = float(h.max()) if len(h) else 0.0
+    drilled = hole[(hole > td + 1) & (hole < 40000) & (hole - bit).between(-5, 50) & (flow > 50)]
+    bins = np.unique(np.floor(drilled / 10.0))
+    for run in np.split(bins, np.flatnonzero(np.diff(bins) > 5) + 1) if len(bins) else []:
+        if len(run) * 10 >= min_footage_ft:
+            td = float(drilled[np.floor(drilled / 10.0) == run[-1]].max())
+    return td or None
+
+
 def _hole_reached(db: Session, wid: int) -> float | None:
-    return db.scalar(text("SELECT max(hole_depth) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth < 40000"), {"w": wid})
+    return td_from(load_time(db, wid, bucket_s=60, channels=["hole_depth", "bit_depth", "flow_in"]))
+
+
+def current_mw(m: pd.DataFrame, td: float | None, reached: float | None) -> float | None:
+    """MW terakhir: Rec 04 di TD, atau isian berbasis waktu terakhir bila MASIH berlaku. Aturan lepasnya sama dengan ECD
+    (data.apply_mw_changes): BEKA-254 isian 8,7 di shoe 3.723 ft sudah digantikan Rec 04 9,3 ppg di TD 4.962 ft."""
+    mw = None
+    if not m.empty:
+        at = m[m["md"] <= (td or 1e9)]
+        mw = float((at if len(at) else m)["mw"].iloc[-1])
+    ch = m.attrs.get("changes")
+    if ch is None or not len(ch):
+        return mw
+    last = ch.sort_values("ts").iloc[-1]
+    if mw is None or reached is None or pd.isna(last["hole_md"]):
+        return float(last["mw"])
+    i = pd.DatetimeIndex([last["ts"]])
+    return float(apply_mw_changes(pd.Series([mw], index=i), ch, pd.Series([float(reached)], index=i), m, MW_LAG_FT).iloc[0])
 
 
 def defaults(db: Session, w: Well) -> dict:
@@ -54,13 +93,7 @@ def defaults(db: Session, w: Well) -> dict:
     shoe = max(shoes) if shoes else (last["start_md"] if last else w.shoe_md)
     if not shoe and last and last["start_md"] > 0:   # tanpa data shoe: anggap casing di-set di awal lubang terakhir
         shoe = last["start_md"]
-    mw = None
-    m = load_mw(db, w.id)
-    if not m.empty:
-        mw = float(m.loc[m["md"] <= (td or 1e9), "mw"].iloc[-1]) if (m["md"] <= (td or 1e9)).any() else float(m["mw"].iloc[-1])
-    ch = m.attrs.get("changes")
-    if ch is not None and len(ch):
-        mw = float(ch["mw"].iloc[-1])
+    mw = current_mw(load_mw(db, w.id), td, reached)
     return {"shoe": f(shoe, 0), "td": f(td, 0), "bit": bit, "casing": cm.default_casing(bit), "mw": f(mw, 2),
             "hole_reached": f(reached, 0), "rig": None}
 
@@ -82,11 +115,13 @@ def _drill(db: Session, wid: int, a: float, b: float) -> pd.DataFrame:
 
 def _detections(db: Session, w: Well, shoe: float, td: float) -> tuple[list[dict], list[dict]]:
     """Indikasi selama section dibor (shoe → TD) dan overpull/tag setelah TD tercapai (wiper trip / POOH)."""
-    t0 = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth > :s"), {"w": w.id, "s": shoe + 5})
+    t0 = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth > :s AND hole_depth < :m"),
+                   {"w": w.id, "s": shoe + 5, "m": td + 50})      # di atas TD + 50 = lonjakan sensor, bukan lubang
     t1 = db.scalar(text("SELECT max(ts) FROM ts_data WHERE well_id=:w AND record=1"), {"w": w.id})
     if not t0 or not t1:
         return [], []
-    t_td = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth >= :d"), {"w": w.id, "d": td - 5})
+    t_td = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth >= :d AND hole_depth < :m"),
+                     {"w": w.id, "d": td - 5, "m": td + 50})
     try:
         r = compute(db, w, t0=t0 - timedelta(minutes=1), t1=t1, points=500)
     except Exception:  # noqa: BLE001

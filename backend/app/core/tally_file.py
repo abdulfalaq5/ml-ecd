@@ -55,6 +55,9 @@ CASING_ID = {
     (13.375, 54.5): 12.615, (13.375, 61.0): 12.515, (13.375, 68.0): 12.415, (13.375, 72.0): 12.347,
     (20.0, 94.0): 19.124, (20.0, 133.0): 18.730,
 }
+# ID nominal API bila tally tidak menulis ID: OD (in) -> ID (in), berat umum (DP 5" 19,5 · 4-1/2" 16,6 · 3-1/2" 13,3 lb/ft)
+DP_ID = {5.5: 4.778, 5.0: 4.276, 4.5: 3.826, 4.0: 3.340, 3.5: 2.764, 2.875: 2.151}
+HWDP_ID = {5.0: 3.0, 4.5: 2.75, 4.0: 2.5625, 3.5: 2.0625}
 _FRAC = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:[ -]\s*(\d+)\s*/\s*(\d+))?\s*(?:\"|in|inch|'')?\s*$", re.I)
 
 
@@ -95,6 +98,40 @@ def casing_id(od: float | None, ppf: float | None) -> float | None:
         return None
     k = min(CASING_ID, key=lambda x: abs(x[0] - od) * 10 + abs(x[1] - ppf))
     return CASING_ID[k] if abs(k[0] - od) < 0.05 and abs(k[1] - ppf) < 0.6 else None
+
+
+def pipe_id(kind: str | None, od: float | None) -> float | None:
+    """ID nominal drill pipe / HWDP untuk OD terdekat (±0,2 in: OD DP lapangan bisa terukur 4,855 untuk 5")."""
+    tab = {"dp": DP_ID, "hwdp": HWDP_ID}.get(kind or "")
+    if not tab or not od:
+        return None
+    k = min(tab, key=lambda x: abs(x - od))
+    return tab[k] if abs(k - od) <= 0.2 else None
+
+
+def uncumulate_ppf(comps: list[dict]) -> bool:
+    """Kolom berat yang ternyata KUMULATIF (klb atau lb) → lb/ft per komponen. True bila dikoreksi.
+
+    BEKA 00257 (BHAReport): 0,30 → 145,56 naik terus; selisih / panjang = 49,3 (HWDP) dan 19,5 (DP) lb/ft persis."""
+    w = [c.get("ppf") for c in comps]
+    ln = [c.get("length") for c in comps]
+    if len(comps) < 6 or any(x is None for x in w) or any(not x for x in ln):
+        return False
+    d = np.diff(w)
+    if (d > 0).all():
+        step = np.r_[w[0], d]
+    elif (d < 0).all():
+        step = np.r_[-d, w[-1]]
+    else:
+        return False
+    per = step / np.array(ln, dtype=float)
+    k = next((f for f in (1000.0, 1.0) if 10 <= float(np.median(per * f)) <= 300), None)
+    # tabel berat per ft yang kebetulan berurutan (mis. 2 ukuran pipa) tidak naik di setiap baris sampai ≥ 10×
+    if k is None or max(w) < 10 * min(w) or (per * k > 1000).any():
+        return False
+    for c, v in zip(comps, per * k):
+        c["ppf"] = round(float(v), 2)
+    return True
 
 
 def _uni(s: str) -> str:
@@ -307,6 +344,8 @@ def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | N
     comps = [c for i, c in enumerate(comps) if c["length"] is not None or i == len(comps) - 1]
     if not any(c["length"] for c in comps):
         return None
+    if uncumulate_ppf(comps):
+        warn.append("kolom berat berisi berat kumulatif: diubah menjadi lb/ft per komponen")
     # isi OD / ID / berat yang kosong: deskripsi, tabel Pipe Data / OD-ID di kepala lembar, kepala casing
     guess: list[str] = []
     for c in comps:
@@ -338,7 +377,7 @@ def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | N
         if c["id"] is None and c["od"] and not is_casing:
             # tidak tertulis: ID dari baris tabel dengan OD terdekat (±0,75 in), selain itu ID collar / pipa umum
             near = min((x for x in look if x["id"] and x["id"] < c["od"]), key=lambda x: abs(x["od"] - c["od"]), default=None)
-            c["id"] = near["id"] if near and abs(near["od"] - c["od"]) <= 0.75 else (2.8125 if c["od"] >= 6 else 2.25 if c["od"] >= 4.5 else round(c["od"] * 0.55, 3))
+            c["id"] = pipe_id(kind_of(c["name"]), c["od"]) or (near["id"] if near and abs(near["od"] - c["od"]) <= 0.75 else (2.8125 if c["od"] >= 6 else 2.25 if c["od"] >= 4.5 else round(c["od"] * 0.55, 3)))
             guess.append(c["name"])
     if guess:
         uniq = list(dict.fromkeys(guess))

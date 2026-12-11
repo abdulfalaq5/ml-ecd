@@ -349,10 +349,13 @@ function tracks(r: any, zones: Zone[]) {
     tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line" }, valueFormatter: (v: any) => (v == null ? "—" : typeof v === "number" ? n(v, 1) : v) },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     grid: grids,
+    // track Indikasi kosong tanpa keterangan dikira plot yang gagal tampil (klien 11 Des)
+    graphic: (T.events || []).length ? [] : [{ type: "text", left: "center", top: grids[grids.length - 1].top + grids[grids.length - 1].height / 2 - 6, silent: true,
+      style: { text: t("Tidak ada indikasi pack-off / torque / overpull / tag di interval ini"), fontSize: 11, fill: "#5B6775" } }],
     xAxis: rows.map((_, gi) => ({ type: "value", gridIndex: gi, min: x0, max: x1, ...AX, axisLabel: { ...AX.axisLabel, show: gi === rows.length - 1, formatter: (v: number) => ft(v) },
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
     yAxis: rows.map((row, gi) => row.key === "ev"
-      ? { type: "value", gridIndex: gi, min: -0.5, max: 3.5, show: false }
+      ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined, ...AX, splitNumber: 3 }),
     series,
   };

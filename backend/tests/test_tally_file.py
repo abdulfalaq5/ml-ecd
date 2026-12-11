@@ -115,3 +115,40 @@ def test_other_well_sheet_flagged():
     (t,) = tf.parse_file(_driller_tally_xlsx("KOPAR 041"), "tally.xlsx", "SIKL 038")
     assert t["warnings"][0].startswith("lembar ini untuk sumur KOPAR 041")
     assert tf.same_well(["P_SIKL26_001", "SIKLADI 00038"], "SIKL 038") is True
+
+
+def test_cumulative_weight_column_and_nominal_pipe_id():
+    """BEKA 00257: kolom berat = kumulatif klb, ID tidak tertulis (dulu DP 5" jadi ID 2,25" dan 145 lb/ft)."""
+    items = [('12 1/4" PDC Bit', 8.5, 1.14, 261.2), ("Motor", 8.25, 29.95, 133.8), ("Telescope (MWD)", 8.25, 27.5, 125.0),
+             ('2 x 5" HWDP', 5.0, 60.21, 49.3), ('4 x 5" 19.5 DP', 4.855, 116.0, 19.5), ('10 x 5" HWDP', 5.0, 301.05, 49.3),
+             ('6.5" Drill Collar', 6.5, 30.0, 91.3), ('5" 19.50 DP to surface', 4.855, 5000.0, 19.5)]
+    cum, rows = 0.0, [["BHA REPORT", None, None, None], ["Description", "OD (in)", "Length (ft)", "Weight"]]
+    for n, od, ln, w in items:
+        cum += ln * w / 1000
+        rows.append([n, od, ln, cum])
+    t = tf.parse_file(_xlsx({"BHAReport": rows}), "bha.xlsx")[0]
+    c = t["components"]
+    assert [round(x["ppf"], 1) for x in c] == [w for *_, w in items]
+    assert c[4]["id"] == 4.276 and c[7]["id"] == 4.276 and c[3]["id"] == 3.0
+    assert any("kumulatif" in w for w in t["warnings"])
+
+
+def test_weight_per_ft_not_mistaken_for_cumulative():
+    c = [{"name": f"x{i}", "ppf": w, "length": 30.0} for i, w in enumerate([19.5, 49.3, 49.3, 91, 95, 100, 133])]
+    assert not tf.uncumulate_ppf(c) and c[0]["ppf"] == 19.5
+
+
+def _bha(name, bit, since=None, kind="drill"):
+    return {"name": name, "kind": kind, "since": since, "components": [
+        {"name": f"{bit} PDC Bit", "od": 8.5, "id": 2.8, "length": 1.0}, {"name": "Motor", "od": 8, "id": 3, "length": 29.0},
+        {"name": '6-3/4" PWD', "od": 6.75, "id": 3, "length": 8.0}, {"name": "5 DP", "od": 5, "id": 4.276, "length": None}]}
+
+
+def test_tally_linked_to_section_by_bit_size_and_time():
+    ts = [_bha("A", '12-1/4"', "2026-12-01T00:00:00+07:00"), _bha("B", '12 1/4"', "2026-12-10T00:00:00+07:00"),
+          _bha("C", '8-1/2"'), _bha("CSG", '12-1/4"', kind="casing")]
+    assert tly.for_hole(ts, 12.25)["name"] == "B"
+    assert tly.for_hole(ts, 12.25, pd.Timestamp("2026-12-05", tz="UTC"))["name"] == "A"
+    assert tly.for_hole(ts, 12.25, pd.Timestamp("2026-11-05", tz="UTC")) is None
+    assert tly.for_hole(ts, 8.5)["name"] == "C" and tly.for_hole(ts, 17.5) is None and tly.for_hole(None, 8.5) is None
+    assert tly.pwd_offset(ts[0]) == 34.0

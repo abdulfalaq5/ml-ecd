@@ -195,8 +195,37 @@ def trips(st: pd.DataFrame, p: dict) -> list[dict]:
                     "stands_per_h": round(len(s) / h, 1), "ft_per_h": round(abs(md1 - md0) / h),
                     "ft_per_h_moving": round(float((s["ft"] / (s["out_s"] / 3600)).median())),
                     "stops": int(s["stop_before"].sum()), "pumping_pct": round(100 * float(s["pumping"].mean())),
-                    "jph_med": _q(s["jph"], .5), **_stats(s["in_s"], s["out_s"])})
+                    "ft_med": _q(s["ft"], .5), "jph_med": _q(s["jph"], .5), **_stats(s["in_s"], s["out_s"])})
     return out
+
+
+TRIP_LABELS = {"dp": "DP / BHA", "casing": "Casing / Liner", "cleanout": "Clean-out", "other": "Lainnya"}
+CASING_JOINT_FT = (36.0, 44.0)      # casing single ±40 ft; DP single ±31 ft; double ±62 ft
+CLEANOUT_PUMP_PCT = 50
+
+
+def auto_label(trip: dict) -> str:
+    """Perkiraan jenis trip dari data surface (bisa diganti manual): TIH per single ±40 ft = casing / liner; pipa dipindahkan
+    sambil memompa di ≥ 50% stand = clean-out (wash / ream / pump out); selain itu DP / BHA."""
+    if trip["dir"] == "TIH" and CASING_JOINT_FT[0] <= (trip.get("ft_med") or 0) <= CASING_JOINT_FT[1]:
+        return "casing"
+    return "cleanout" if (trip.get("pumping_pct") or 0) >= CLEANOUT_PUMP_PCT else "dp"
+
+
+def same_trip(a: dict, b: dict) -> bool:
+    """Trip yang sama walau rentang tampilan memotong ujungnya: searah dan tumpang tindih ≥ 50% dari yang lebih pendek."""
+    if a["dir"] != b["dir"]:
+        return False
+    a0, a1, b0, b1 = (pd.Timestamp(x) for x in (a["start"], a["end"], b["start"], b["end"]))
+    short = min(a1 - a0, b1 - b0)
+    return (min(a1, b1) - max(a0, b0)) >= short * 0.5 and min(a1, b1) > max(a0, b0)
+
+
+def apply_labels(tr: list[dict], manual: list[dict]) -> list[dict]:
+    for t in tr:
+        m = next((x for x in manual if same_trip(t, x)), None)
+        t["label"], t["label_auto"] = (m["label"] if m else auto_label(t)), m is None
+    return tr
 
 
 def add_cycles(st: pd.DataFrame, p: dict, shoe_md: float | None) -> pd.DataFrame:
@@ -266,14 +295,17 @@ def kpi(s: pd.DataFrame, tgt: dict, gross_target: float | None, p: dict, source:
     tj, ti, tm = tgt.get("jph"), tgt.get("in_min"), tgt.get("move_min")
     r["target"] = {"jph": tj if tj is not None else r["jph_p75_data"], "in_min": ti if ti is not None else r["in_p25_data"],
                    "move_min": tm if tm is not None else r["move_p25_data"], "gross_ft_h": gross_target,
-                   "manual": {"jph": tj is not None, "in_min": ti is not None, "move_min": tm is not None,
-                              "gross_ft_h": gross_target is not None},
+                   # manual = benar-benar isian manual (acuan rig BUKAN manual: tampilan lama dulu menulisnya "Manual target")
+                   "manual": {"jph": source == "manual" and tj is not None, "in_min": source == "manual" and ti is not None,
+                              "move_min": source == "manual" and tm is not None, "gross_ft_h": gross_target is not None},
                    "source": {k: (source if v is not None else "period") for k, v in (("jph", tj), ("in_min", ti), ("move_min", tm))}}
     T = r["target"]
     r["vs"] = {"jph": _pct(r["jph_med"], T["jph"]), "in_min": _pct(r["in_med"], T["in_min"]),
                "move_min": _pct(r["move_med"], T["move_min"]), "gross_ft_h": _pct(gross, gross_target)}
     # interpretasi hanya terhadap target MANUAL: median vs P25 data sendiri selalu "lebih buruk" (definisi persentil)
-    tol, man = p["worse_tol_pct"], T["manual"]
+    # interpretasi terhadap target yang tidak berasal dari data periode ini sendiri (manual atau acuan historis rig)
+    tol = p["worse_tol_pct"]
+    man = {**{k: v != "period" for k, v in T["source"].items()}, "gross_ft_h": T["manual"]["gross_ft_h"]}
     move_hi = man["move_min"] and (r["vs"]["move_min"] or 0) > tol
     in_hi = man["in_min"] and (r["vs"]["in_min"] or 0) > tol
     gross_lo = man["gross_ft_h"] and r["vs"]["gross_ft_h"] is not None and r["vs"]["gross_ft_h"] < 0

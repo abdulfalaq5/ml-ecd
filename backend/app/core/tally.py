@@ -98,6 +98,49 @@ def summary(t: dict) -> dict:
             "id": min((c["id"] for c in comps if c.get("od") == od and c.get("id")), default=min(ids) if ids else None)}
 
 
+BIT = re.compile(r"\bbit\b(?!\s*sub)|\bpdc\b|tricone", re.I)
+PWD = re.compile(r"\ba?pwd\b|arcvision", re.I)
+BIT_TOL_IN = 0.26
+
+
+def bit_size(tally: dict) -> float | None:
+    """Ukuran bit dari nama komponen ('12 1/4" PDC Bit'); OD bit di tally sering OD shank (8,5" untuk bit 12-1/4")."""
+    from .tally_file import size_in
+    for c in (tally.get("components") or [])[:3]:
+        if BIT.search(c["name"]):
+            return size_in(c["name"]) or size_in(c["name"], lead=False) or c.get("od")
+    return None
+
+
+def pwd_offset(tally: dict) -> float | None:
+    """Jarak bit → tengah komponen PWD (ft); None bila tidak ada PWD di tally."""
+    d = 0.0
+    for c in tally.get("components") or []:
+        if PWD.search(c["name"]) and c.get("length"):
+            return round(d + c["length"] / 2, 1)
+        d += c.get("length") or 0.0
+    return None
+
+
+def for_hole(tallies: list[dict] | None, hole_size: float | None, t=None) -> dict | None:
+    """Pipe / BHA tally yang cocok untuk satu section: ukuran bit = ukuran lubang; terbaru yang sudah berlaku di waktu `t`
+    (t kosong = terbaru). Tally tanpa 'berlaku sejak' dipakai hanya bila tidak ada yang bertanggal."""
+    if not hole_size:
+        return None
+    ok = []
+    for x in tallies or []:
+        b = bit_size(x) if (x.get("kind") or "drill") == "drill" else None
+        if b is None or abs(b - hole_size) > BIT_TOL_IN:
+            continue
+        since = pd.Timestamp(x["since"]) if x.get("since") else None
+        if since is not None and since.tzinfo is None:
+            since = since.tz_localize("Asia/Jakarta")
+        if since is not None and t is not None and since > pd.Timestamp(t):
+            continue
+        ok.append((since is not None, since.timestamp() if since is not None else 0.0, x))
+    return max(ok, key=lambda r: r[:2])[2] if ok else None
+
+
 def profile(sv: pd.DataFrame, comps: list[dict], step: float = 10.0) -> dict:
     """BHA bawah = komponen dari bit sampai sebelum HWDP / DP / casing pertama; jar = komponen bernama jar; string = semuanya."""
     sv = sv.dropna(subset=["md", "inc", "azi"])

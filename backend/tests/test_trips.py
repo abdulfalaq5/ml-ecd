@@ -159,7 +159,19 @@ def test_rig_target_mode_uses_bench_and_falls_back_to_period():
     r = tp.analyze(df, unit="stand", shoe_md=20000, target_mode="rig", bench=lambda u: bm)
     k = r["kpi"]["TIH"]["cased"]
     assert r["kpi"]["TIH"]["all"]["target"]["jph"] == 30.0
+    assert not any(k["target"]["manual"][m] for m in ("jph", "in_min", "move_min"))   # acuan rig bukan "manual"
     assert r["bench"]["rig"] == "R1" and k["target"]["jph"] == 30.0 and k["target"]["source"]["jph"] == "rig"
     r = tp.analyze(df, unit="stand", shoe_md=20000, target_mode="rig", bench=lambda u: {"info": {}})
     k = r["kpi"]["TIH"]["cased"]
     assert k["target"]["source"]["jph"] == "period" and k["target"]["jph"] == k["jph_p75_data"]
+
+
+def test_trip_auto_label_and_manual_override():
+    t = lambda d, ft, pump, a=0, b=5: {"dir": d, "ft_med": ft, "pumping_pct": pump, "start": f"2026-12-01T{a:02d}:00:00+00:00",
+                                       "end": f"2026-12-01T{b:02d}:00:00+00:00"}
+    assert tp.auto_label(t("TIH", 40.2, 60)) == "casing"         # fill-up casing sambil memompa tetap casing
+    assert tp.auto_label(t("TOH", 40.2, 0)) == "dp" and tp.auto_label(t("TIH", 31, 0)) == "dp"
+    assert tp.auto_label(t("TIH", 62, 80)) == "cleanout" and tp.auto_label(t("TIH", 62, 10)) == "dp"
+    man = [{**t("TIH", 0, 0, 2, 6), "label": "other"}]
+    r = tp.apply_labels([t("TIH", 62, 0, 1, 5), t("TOH", 62, 0, 1, 5), t("TIH", 62, 0, 6, 9)], man)
+    assert [x["label"] for x in r] == ["other", "dp", "dp"] and [x["label_auto"] for x in r] == [False, True, True]

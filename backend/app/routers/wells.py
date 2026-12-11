@@ -59,8 +59,10 @@ class SectionsIn(BaseModel):
 @router.get("/wells/{wid}/sections")
 def get_sections(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
     w = db.get(Well, wid) or _404()
-    return {"sections": w.sections or [], "presets": sec.presets_for_ui(), "casing_id_default": sec.casing_id_defaults(),
-            "tallies": [tly.summary(t) for t in w.tallies or []]}
+    auto = [tly.for_hole(w.tallies, s.get("hole_size")) for s in w.sections or []]
+    return {"sections": w.sections or [], "auto_tally": [a["name"] if a else None for a in auto], "presets": sec.presets_for_ui(), "casing_id_default": sec.casing_id_defaults(),
+            "tallies": [{**tly.summary(t), "bit_size": tly.bit_size(t), "pwd_offset_ft": tly.pwd_offset(t)}
+                        for t in w.tallies or []]}
 
 
 @router.put("/wells/{wid}/sections")

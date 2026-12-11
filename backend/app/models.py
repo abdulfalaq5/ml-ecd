@@ -276,6 +276,18 @@ class CasingMap(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class TripLabel(Base):
+    """Label jenis trip yang diisi manual (klien l); tanpa baris = label otomatis (core/trips.auto_label)."""
+    __tablename__ = "trip_labels"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"), index=True)
+    dir: Mapped[str] = mapped_column(String(4))
+    start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    label: Mapped[str] = mapped_column(String(16))
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+
+
 class TripBenchCache(Base):
     """Cache stand/joint hasil Trip Performance per sumur × satuan × jendela 7 hari (acuan historis rig, klien 10 Des).
     `sig` = tanda section/shoe/versi algoritma: berubah → jendela dihitung ulang; `data_end` < data terbaru → dihitung ulang."""

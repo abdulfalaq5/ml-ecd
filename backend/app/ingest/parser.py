@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import re
+from datetime import datetime
 import zipfile
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -18,7 +19,7 @@ import yaml
 NULLS = {"-999.25", "-999.2500", "-999", "-9999", "null", "NULL", "NaN", "nan", ""}
 DT_START = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})[ T]+(\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)")
 FREE_TEXT = {"REMARK", "FORMATION", "FORMATIONNAME", "COMMENT"}   # bisa berisi spasi
-TEXT_MNEM = {"WID", "SKNO", "DATE", "TIME", *FREE_TEXT}
+TEXT_MNEM = {"WID", "SKNO", "DATE", "TIME", "STYP", *FREE_TEXT}
 REC_IN_NAME = re.compile(r"record[ _-]?0?(\d)", re.I)
 SURVEY_IN_NAME = re.compile(r"survey|svy|deviation|directional", re.I)
 EXCEL_EXT = (".xlsx", ".xlsm", ".xls")
@@ -142,6 +143,19 @@ def _join_wid(body: bytes) -> bytes:
     return WID_SPACE.sub(lambda m: m[1] + b"_" + m[2].replace(b" ", b"_"), body)
 
 
+def _join_styp(body: bytes, idx: int, n: int) -> bytes:
+    """Rec 07 Navita: STYP bisa berisi spasi ('Short Collar') sehingga inklinasi / azimuth bergeser satu kolom.
+    Token berlebih di posisi STYP disatukan dengan '_'."""
+    out = []
+    for ln in body.splitlines():
+        t = ln.split()
+        x = len(t) - n
+        if x > 0:
+            t = [*t[:idx], b"_".join(t[idx: idx + x + 1]), *t[idx + x + 1:]]
+        out.append(b" ".join(t))
+    return b"\n".join(out)
+
+
 def parse_las(content: bytes | str, filename: str) -> ParsedTable:
     if isinstance(content, str):
         content = content.encode("utf-8")
@@ -188,6 +202,9 @@ def parse_las(content: bytes | str, filename: str) -> ParsedTable:
     else:
         if len(curves) > 1 and curves[1].mnem.upper() == "WID":
             body = _join_wid(body)
+        styp = next((i for i, c in enumerate(curves) if c.mnem.upper() == "STYP"), None)
+        if styp is not None and not is_time:
+            body = _join_styp(body, styp, len(curves))
         split_dt = (is_time and bool(peek) and bool(re.match(r"^\s*\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}", peek[0]))
                     and not (len(curves) > 1 and curves[1].mnem.upper() == "TIME"))   # DATE + TIME = dua kurva
         cols = (["__date", "__clock"] + names[1:]) if split_dt else names
@@ -352,10 +369,27 @@ def _looks_datetime(s: pd.Series) -> bool:
     return v.str.match(pat).mean() > 0.9 or v.str.fullmatch(r"\d{10}(?:\d{3})?(?:\.\d+)?").mean() > 0.9
 
 
+SLIDE_MODE = re.compile(r"^(operation|drilling)\s*mode$", re.I)
+SLIDE_TF = re.compile(r"^(tf\s*(angle|mode)|tool\s*face)\b", re.I)
+
+
+def _is_slide_sheet(df: pd.DataFrame) -> bool:
+    """Steering Sheet / Drilling Parameter (directional driller): satu baris per interval slide / rotate. Tanda: kolom
+    Operation/Drilling Mode dan TF Angle / Toolface di baris judul yang sama."""
+    for row in df.head(40).itertuples(index=False):
+        cells = [str(x).strip() for x in row if isinstance(x, str)]
+        if any(SLIDE_MODE.match(c) for c in cells) and any(SLIDE_TF.match(c) for c in cells):
+            return True
+    return False
+
+
 def excel_to_csv(content: bytes) -> bytes:
     """Sheet Excel pertama yang berisi tabel → CSV (header, baris satuan bila ada, data). Untuk survey/MW/time-based
     dari SLB, Halliburton, atau rekap manual. Baris judul di atas header dilewati."""
     sheets = pd.read_excel(io.BytesIO(content), sheet_name=None, header=None, dtype=object)
+    if any(_is_slide_sheet(df) for df in sheets.values()):
+        raise EmptyFile("Steering Sheet / Drilling Parameter (tabel slide–rotate per interval), bukan data Rec 01–08: dilewati. "
+                        "Untuk survey, upload file MWD Survey / Survey Report")
     for _, df in sheets.items():
         df = df.dropna(how="all").dropna(axis=1, how="all")
         if df.empty:
@@ -375,7 +409,7 @@ def excel_to_csv(content: bytes) -> bytes:
             if not any(numeric(r) >= 2 for r in nxt):
                 continue
             out = pd.DataFrame(rows[i + 1:], columns=_unique([c or f"COL{j}" for j, c in enumerate(cells)]))
-            out = out.map(lambda x: x.isoformat(sep=" ") if isinstance(x, (pd.Timestamp,)) or hasattr(x, "isoformat") else x)
+            out = out.map(lambda x: x.isoformat(sep=" ") if isinstance(x, datetime) else x)   # datetime.time: str() apa adanya
             buf = io.StringIO()
             out.to_csv(buf, index=False)
             return buf.getvalue().encode("utf-8")

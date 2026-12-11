@@ -252,3 +252,21 @@ MUDWEIGHT .ppg   :Mud Weight (ppg)
     las = (head + "\n".join(f" {d} {d} 9.0" for d in (500.0, 1000.0, 1780.5)) + "\n").encode()
     pt = canonicalize(parse_bytes("export_las_record_04.las", las), "Asia/Jakarta")
     assert pt.data["md"].max() == 1780.5 and pt.data["tvd"].max() == 1780.5
+
+
+def test_steering_sheet_and_drilling_parameter_skipped():
+    """Lembar slide / rotate (KB 579, KOPAR 51) dulu terbaca sebagai Rec 01 atau gagal dengan error isoformat."""
+    import datetime as dt
+    import io
+
+    import pandas as pd
+    import pytest
+
+    from app.ingest.parser import EmptyFile, parse_bytes
+    for head in (["Date", "Start Time", "End Time", "MD From", "MD To", "Operation Mode", "TF Angle", "WOB"],
+                 ["Date", "Time", "x", "Depth", "y", "Drilling Mode", "Toolface", "RPM"]):
+        b = io.BytesIO()
+        rows = [["Well", "X"] + [None] * 6, head] + [[dt.datetime(2026, 8, 9), dt.time(2, 53), dt.time(3, 32), 1942 + i, 1973 + i, "Rotary", 10, 40] for i in range(5)]
+        pd.DataFrame(rows).to_excel(b, header=False, index=False)
+        with pytest.raises(EmptyFile, match="Steering Sheet"):
+            parse_bytes("P_X_12.25in HS.xlsx", b.getvalue())

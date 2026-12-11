@@ -20,7 +20,7 @@ APP_NAME = "Paningal Sense"
 KINDS = {"daily": "Laporan Harian ECD", "event": "Laporan Event / Studi Kasus",
          "model": "Laporan Evaluasi Model", "qc": "Laporan QC Data",
          "rathole": "Studi Kasus Rathole (H1–H3)", "blackout": "Uji Metrik ECD ⓥ — Simulasi PWD Blackout",
-         "ecd_test": "Uji ECD Prediksi vs Terukur (R²)"}
+         "ecd_test": "Uji ECD Prediksi vs Terukur (R²)", "forecast": "Laporan ECD Forecast (Rencana & Margin)"}
 
 
 # Aturan state (app/core/features.derive_state), ditulis untuk pembaca laporan. Ambang dari konfigurasi sistem.
@@ -100,6 +100,49 @@ def blackout_summary(db: Session, well: Well, t0: datetime | None, t1: datetime 
     if p.get("event"):
         out["event"] = p["event"]
     return out, frame
+
+
+FC_CHART_POINTS = 1200
+OP_LABEL = {"drill": "Bor", "circ": "Sirkulasi", "static": "Pompa mati / diam"}
+
+
+def _thin(sr: dict | None, n: int = FC_CHART_POINTS) -> dict | None:
+    """Kurangi titik deret waktu untuk disimpan di laporan (ringkasan & tabel per jam dihitung dari data penuh)."""
+    if not sr or len(sr.get("t") or []) <= n:
+        return sr
+    k = -(-len(sr["t"]) // n)
+    return {c: v[::k] for c, v in sr.items()}
+
+
+def forecast_summary(db: Session, well: Well, params: dict) -> dict:
+    """Laporan ECD Forecast: rencana, ramalan, margin, dan (bila data asli sudah dibuka) regresi ramalan vs terukur.
+    Dihitung ulang dari rencana yang dikirim halaman ECD Forecast."""
+    from pydantic import ValidationError
+    from ..routers.forecast import ForecastIn, run_forecast
+    try:
+        body = ForecastIn(**params)
+    except ValidationError:
+        raise ValueError("Laporan ECD Forecast dibuat dari halaman ECD Forecast (butuh rencana operasi)") from None
+    r = run_forecast(db, well, body)
+    m = r.get("model") or {}
+    return {"t_cut": r["t_cut"], "reference": r["reference"], "warnings": r["warnings"], "forecast": r["summary"],
+            "model": f"{m['name']} ({m['status']})" if m.get("name") else None, "ppfg": r["ppfg"], "hydraulics": r["hydraulics"],
+            "section": r["section"], "cfg": r["cfg"], "has_actual": r["has_actual"], "metrics": r["metrics"], "regression": r["regression"],
+            "plan_table": [{"no": i + 1, "operasi": OP_LABEL.get(s.op, s.op), "jam": s.hours, "target_md_ft": s.to_md, "flow_gpm": s.flow,
+                            "rpm": s.rpm, "wob_klb": s.wob if s.op == "drill" else None, "rop_ft_jam": s.rop if s.op == "drill" else None, "mw_ppg": s.mw} for i, s in enumerate(body.plan)],
+            "connections": body.connections, "hourly": r["hourly"], "params": params,
+            "chart": {"t_cut": r["t_cut"], "summary": r["summary"], "timeline": _thin(r["timeline"]), "history": _thin(r["history"]),
+                      "continuous": _thin(r["continuous"]), "actual": _thin(r["actual"])}}
+
+
+def forecast_frame(s: dict) -> pd.DataFrame | None:
+    """Sheet 'Data' laporan forecast dari grafik yang tersimpan (angka tetap sama walau data sumur bertambah)."""
+    tl = (s.get("chart") or {}).get("timeline")
+    if not tl:
+        return None
+    df = pd.DataFrame(tl)
+    df.index = pd.to_datetime(df.pop("t"), utc=True)
+    return df
 
 
 DET_FIELDS = ("start", "end", "level", "detector", "label", "md", "state", "summary", "rec")
@@ -196,6 +239,9 @@ def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None
             "phase1_daily": p1.get("daily"), "phase2_daily": p2.get("daily"),
             "zone_table": a.get("zone_table"), "events": a.get("events"), "caveats": a.get("caveats"),
         })
+    elif kind == "forecast" and well:
+        s.update(forecast_summary(db, well, params or {}))
+        s["period"] = [s["forecast"]["start"], s["forecast"]["end"]]
     elif kind == "ecd_test" and well:
         from ..core import ecd_test
         r = ecd_test.run(db, well, t0, t1, float((params or {}).get("tol") or 0.2))
@@ -239,9 +285,11 @@ def ai_narrative(summary: dict) -> tuple[str | None, str | None]:
     except ImportError:
         return None, "library anthropic tidak terpasang"
 
-    slim = {k: v for k, v in summary.items() if k not in ("files", "windows", "narrative_source", "narrative_note", "alert_criteria")}
+    slim = {k: v for k, v in summary.items() if k not in ("files", "windows", "chart", "params", "narrative_source", "narrative_note", "alert_criteria")}
     if isinstance(slim.get("detections"), list):
         slim["detections"] = slim["detections"][:60]   # AI cukup contoh; jumlah per jenis ada di alert_types
+    if isinstance(slim.get("regression"), dict):
+        slim["regression"] = {k: v for k, v in slim["regression"].items() if k != "scatter"}
     client = anthropic.Anthropic(api_key=s.anthropic_api_key.strip())
     try:
         resp = client.messages.create(
@@ -379,9 +427,39 @@ def template_narrative(s: dict) -> str:
         lines += blackout_narrative(s)
     elif kind == "ecd_test":
         lines += ecd_test_narrative(s)
+    elif kind == "forecast":
+        lines += forecast_narrative(s)
     else:
         return ""
     return "\n".join(lines)
+
+
+def forecast_narrative(s: dict) -> list[str]:
+    fc, ref = s.get("forecast") or {}, s.get("reference") or {}
+    out = [f"ECD Forecast sumur {s.get('well') or '—'} mulai {_wib(fc.get('start'))} sampai {_wib(fc.get('end'))} WIB ({_n(fc.get('hours'), 1)} jam), "
+           f"{_n(fc.get('md_start'), 0)} → {_n(fc.get('md_end'), 0)} ft MD, {fc.get('connections', 0)} sambung pipa. "
+           f"Acuan 1 jam terakhir: MW {_n(ref.get('mw'))} ppg, flow {_n(ref.get('flow'), 0)} gpm, ECD − MW {_n(ref.get('apl'))} ppg."]
+    mx, mg = fc.get("ecd_circ_max"), fc.get("margin_min")
+    if mx:
+        out.append(f"Estimasi ECD sirkulasi tertinggi {_n(mx['ecd'])} ppg pada {_wib(mx['time'])} WIB di {_n(mx['md'], 0)} ft.")
+    if mg:
+        v = s.get("ppfg") or {}
+        out.append(f"Margin terkecil {_n(mg['margin'])} ppg ke {mg['kind']} pada {_wib(mg['time'])} WIB di {_n(mg['md'], 0)} ft (PPFG v{v.get('version')}, {v.get('status')})"
+                   + (": PPFG belum approved, hanya untuk uji coba." if v.get("status") != "approved" else "."))
+        first = next(((lv, fc["first"][lv]) for lv in ("CRITICAL", "WARNING", "ADVISORY") if (fc.get("first") or {}).get(lv)), None)
+        out.append(f"Level tertinggi {first[0]}, pertama kali {_wib(first[1]['time'])} WIB di {_n(first[1]['md'], 0)} ft." if first
+                   else "Tidak ada alert margin sepanjang rencana.")
+    else:
+        out.append("Margin tidak dihitung: PPFG tidak dipilih atau belum ada.")
+    r = s.get("regression")
+    if r:
+        m = s.get("metrics") or {}
+        out.append(f"Pembandingan dengan ECD terukur sesudah jam mulai: R² {_n(r.get('r2'), 3)} (korelasi r² {_n(r.get('r2_corr'), 3)}), MAE {_n(r.get('mae'), 3)} ppg, "
+                   f"bias {_n(r.get('bias'), 3)} ppg, n={r.get('n')}; bila dianggap ECD tetap, MAE {_n(m.get('mae_persist'), 3)} ppg. "
+                   "R² bisa rendah walau MAE kecil bila ECD hampir konstan.")
+    out += ["Catatan: " + w for w in (s.get("warnings") or [])[:3]]
+    out.append("Perlu diverifikasi engineer: rencana operasi, PV/YP, ukuran lubang, dan PPFG sebelum dipakai sebagai acuan.")
+    return out
 
 
 def ecd_test_narrative(s: dict) -> list[str]:
@@ -463,7 +541,7 @@ def narrate(summary: dict, use_ai: bool = True) -> tuple[str, str, str | None]:
     return template_narrative(summary), "template", None if use_ai else "AI dimatikan untuk laporan ini"
 
 
-SHEET_KEYS = {"detections", "alert_types", "alert_criteria", "scatter", "series", "by_day", "by_depth", "by_state", "metrics_table", "metrics", "methods"}   # punya sheet sendiri, tidak diulang di Ringkasan
+SHEET_KEYS = {"detections", "alert_types", "alert_criteria", "scatter", "series", "by_day", "by_depth", "by_state", "metrics_table", "metrics", "methods", "chart", "params", "plan_table", "hourly", "regression"}   # punya sheet sendiri, tidak diulang di Ringkasan
 
 
 def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
@@ -482,11 +560,17 @@ def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
         if summary.get("alert_criteria"):
             pd.DataFrame([{"jenis": c["label"], "kriteria": c["rule"], "level": c["level"], "tindakan": c["rec"]}
                           for c in summary["alert_criteria"]]).to_excel(xw, sheet_name="Kriteria alert", index=False)
+        if summary.get("regression"):
+            g = summary["regression"]
+            pd.DataFrame([(k, v) for k, v in g.items() if k != "scatter"], columns=["metrik", "nilai"]).to_excel(xw, sheet_name="Regresi R2", index=False)
+            pd.DataFrame(g["scatter"], columns=["ecd_ramalan", "ecd_terukur"]).to_excel(xw, sheet_name="Scatter", index=False)
+        if summary.get("hourly"):
+            pd.DataFrame([{**x, "mulai": _wib(x["mulai"])} for x in summary["hourly"]]).to_excel(xw, sheet_name="Margin per jam", index=False)
         if summary.get("detections"):
             pd.DataFrame(summary["detections"]).to_excel(xw, sheet_name="Deteksi", index=False)
         if summary.get("events"):
             pd.DataFrame(summary["events"]).to_excel(xw, "Event", index=False)
-        for key, sheet in (("metrics_table", "Metrik per metode"), ("by_elapsed", "Per lama blackout"), ("by_state", "Per state operasi"),
+        for key, sheet in (("plan_table", "Rencana operasi"), ("metrics_table", "Metrik per metode"), ("by_elapsed", "Per lama blackout"), ("by_state", "Per state operasi"),
                            ("windows", "Jendela uji massal"), ("detections_with_pwd", "Deteksi dengan PWD"), ("detections_blackout", "Deteksi tanpa PWD"),
                            ("state_table", "Jam per state operasi"), ("by_day", "Per hari"), ("by_depth", "Per interval kedalaman"), ("phase1_daily", "Fase 1 harian (ECD terukur)"), ("phase2_daily", "Fase 2 harian (rathole)"),
                            ("zone_table", "Indikasi per zona"), ("caveats", "Catatan")):
@@ -500,6 +584,10 @@ def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
                                               "ecd_model": "ecd_v_mentah", "error": "error_ecd_v_minus_terukur"}).copy()
             out.index = out.index.tz_convert(get_settings().display_tz).tz_localize(None)
             out.to_excel(xw, "Data", index_label="waktu (WIB)")
+        elif frame is not None and summary.get("kind") == "forecast":
+            out = frame.copy()
+            out.index = out.index.tz_convert(get_settings().display_tz).tz_localize(None)
+            out.to_excel(xw, sheet_name="Data", index_label="waktu (WIB)")
         elif frame is not None and len(frame):
             cols = [c for c in ["state", "bit_depth", "hole_depth", "flow_in", "spp", "rpm", "torque", "hookload",
                                 "mw", "ecd", "ecd_pred", "ecd_lo", "ecd_hi", "fg_bit", "lower_bit",

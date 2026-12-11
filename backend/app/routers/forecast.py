@@ -130,7 +130,11 @@ class ForecastIn(BaseModel):
 
 @router.post("/{wid}/forecast")
 def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    w = _well(db, wid)
+    return run_forecast(db, _well(db, wid), body)
+
+
+def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
+    """Hitung ramalan; dipakai halaman ECD Forecast dan laporannya (angka di laporan = angka di layar)."""
     lo, hi, c = _cut(db, w, body.t_cut)
     plan = [s.model_dump(exclude_none=True) for s in body.plan]
     total_h = sum(s.get("hours") or 0 for s in plan)
@@ -148,6 +152,10 @@ def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Dep
             if k_cfg not in cfg and sect.get(k_sec) is not None:
                 cfg[k_cfg] = sect[k_sec]
     shoe = (sect or {}).get("shoe_md") or w.shoe_md
+    if "preset" not in cfg:     # string section "otomatis": tally sumur dengan bit yang cocok didahulukan dari katalog
+        auto = tly.for_hole(w.tallies, cfg.get("hole_size"), c)
+        if auto:
+            cfg["preset"] = hy.TALLY_PREFIX + auto["name"]
     if str(cfg.get("preset") or "").startswith(hy.TALLY_PREFIX):
         tl_ = tly.by_name(w.tallies, cfg["preset"][len(hy.TALLY_PREFIX):])
         if not tl_:
@@ -180,7 +188,8 @@ def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Dep
            "ppfg": {"id": ver.id, "version": ver.version, "status": ver.status} if ver else None, "model": _model_out(rec),
            "cfg": {k: res["cfg"][k] for k in ("every_ft", "off_min", "flow_exp", "rpm_k", "hole_size", "transport")},
            "hydraulics": res.get("hydraulics"), "section": sect,
-           "has_actual": bool((df.index > c).sum() >= 60), "actual": None, "metrics": None}
+           "has_actual": bool((df.index > c).sum() >= 60), "actual": None, "metrics": None,
+           "regression": None, "hourly": fc.hourly_table(tl)}
     if body.reveal and out["has_actual"]:
         a = df[(df.index > c) & (df.index <= tl.index[-1])]
         ok = a["ecd"].between(7, 20) & ~a["ecd_stale"] & (a["flow_in"] > 50)
@@ -197,4 +206,5 @@ def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Dep
                 "ecd_last": f(last), "ecd_max_actual": f(y.max()), "ecd_max_fc": f(p[m].max()) if m.any() else None,
                 "t_max_actual": y.idxmax().isoformat(), "bias": f((p[m] - y[m]).mean(), 3),
                 "md_end_actual": f(a["hole_depth"].max(), 0), "md_end_fc": f(tl["hole_depth"].iloc[-1], 0)}
+            out["regression"] = fc.regression(y[m], p[m])
     return out

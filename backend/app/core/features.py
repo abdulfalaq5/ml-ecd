@@ -55,7 +55,8 @@ def derive_state(df: pd.DataFrame) -> pd.Series:
 
 def hole_reached_robust(hole: pd.Series, base_ft: float = 200.0, ft_per_h: float = 1000.0, confirm: int = 10,
                         reset_ft: float = 150.0, reset_h: float = 2.0, bit: pd.Series | None = None,
-                        flow: pd.Series | None = None, bit_tol_ft: float = 50.0, flow_min: float | None = None) -> pd.Series:
+                        flow: pd.Series | None = None, bit_tol_ft: float = 50.0, flow_min: float | None = None,
+                        drilled_ft: float | None = None) -> pd.Series:
     """Hole depth tertinggi yang sudah dicapai, tahan glitch (kausal, untuk MW effective-from depth).
 
     cummax() polos terkunci selamanya oleh satu spike (mis. 635 → 3634 ft di GW339, 439.386 ft di BDSI 21) sehingga MW
@@ -72,7 +73,13 @@ def hole_reached_robust(hole: pd.Series, base_ft: float = 200.0, ft_per_h: float
     < `flow_min` (BEKA-255 30 Sep: hole & bit "naik" 3.061 → 4.470 ft dengan pompa mati, ROP 1.900 ft/jam; pengeboran
     nyata 1 Okt dari 3.061 ke 4.144 ft). Hanya berlaku di atas puncak yang pernah dicapai. NaN tidak menolak.
     Dengan `bit` / `flow`, lompatan > base_ft + ft_per_h × jeda sejak sampel sebelumnya tidak dikonfirmasi (GW339 15 Nov
-    9.909 ft = shifting depth tracking); konfirmasi hanya untuk data yang lanjut sesudah jeda."""
+    9.909 ft = shifting depth tracking); konfirmasi hanya untuk data yang lanjut sesudah jeda.
+
+    Jalan kembali (`drilled_ft`, usulan 50 ft; None = NONAKTIF, menunggu persetujuan karena mengubah MW / prediksi
+    MINA-2223 +0,20 ppg sejak 7 Des; 24 sumur lain tidak berubah): kedalaman yang ditolak tetap diterima begitu ≥ `drilled_ft` ft BARU terbukti dibor menerus di atas nilai
+    tercapai (bit di dasar, pompa hidup, maju ≤ ft_per_h). Tanpa ini satu penolakan mengunci filter selamanya, karena semua
+    sampel sesudahnya dibandingkan dengan puncak lama (KOTABATAK macet 141 ft dari 2.126; MINA-2223 4.037 dari 4.450).
+    Lonjakan palsu tidak lolos: GW339 9.909 ft, BEKA-255 4.470 ft, BEKA 00257 hanya "dibor" 0–20 ft."""
     v = hole.to_numpy(dtype=float)
     t = hole.index.asi8 / 1e9 if isinstance(hole.index, pd.DatetimeIndex) else np.arange(len(v), dtype=float) * 30
     out = np.full(len(v), np.nan)
@@ -80,6 +87,7 @@ def hole_reached_robust(hole: pd.Series, base_ft: float = 200.0, ft_per_h: float
     q = flow.reindex(hole.index).to_numpy(dtype=float) if flow is not None else np.full(len(v), np.nan)
     qmin = get_settings().flow_min_gpm if flow_min is None else flow_min
     cur, t_cur, pend, low_since, low, peak = np.nan, None, 0, None, [], -np.inf
+    d0, d_last, t_last = None, None, None       # rentang kedalaman yang sedang dibor di atas nilai tercapai
     # jeda sejak sampel hole sebelumnya (detik): lompatan besar tanpa jeda data tidak bisa dibor -> bukan lubang baru
     ok = ~np.isnan(v)
     t_prev = pd.Series(np.where(ok, t, np.nan)).ffill().shift(1).to_numpy()
@@ -88,6 +96,17 @@ def hole_reached_robust(hole: pd.Series, base_ft: float = 200.0, ft_per_h: float
         if not np.isnan(cur) and cur > 100 and x < 10:  # kanal kosong terbaca 0 saat sumur sudah dalam: bukan data
             x = np.nan
         if not np.isnan(x):
+            if drilled_ft is None or np.isnan(cur) or x <= cur + 1:
+                d0 = None
+            elif x - 50 <= b[i] <= x + 5 and q[i] >= qmin:       # NaN -> tidak dihitung sebagai bukti
+                if d0 is None or not -5 <= x - d_last <= 5 + ft_per_h * (t[i] - t_last) / 3600 or t[i] - t_last > 6 * 3600:
+                    d0 = x
+                d_last, t_last = x, t[i]
+                if x - d0 >= drilled_ft:
+                    cur, t_cur, pend, low_since, d0 = x, t[i], 0, None, None
+                    peak = max(peak, cur)
+                    out[i] = cur
+                    continue
             if not np.isnan(cur) and x < cur - reset_ft:
                 if low_since is None:
                     low_since, low = t[i], []

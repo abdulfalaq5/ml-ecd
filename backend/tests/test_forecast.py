@@ -163,3 +163,15 @@ def test_hydraulic_flow_response_and_hyd_base():
     assert hyd["hydraulics"]["base"] == "hyd"
     assert t["ecd"].iloc[0] == pytest.approx(MW + ref.apl, abs=0.01)
     assert hyd["hydraulics"]["c"] > 0
+
+
+def test_report_tables_hourly_and_regression():
+    hist = rig_frame()
+    r = fc.forecast(hist, [{"op": "drill", "hours": 2.5}], fake_predict, SURVEY, None, None, None, {})
+    h = fc.hourly_table(r["timeline"])
+    assert [x["jam_ke"] for x in h] == [1, 2, 3] and h[-1]["md_akhir"] == round(r["summary"]["md_end"])
+    assert max(x["ecd_maks"] for x in h) == r["summary"]["ecd_circ_max"]["ecd"] and h[0]["margin_min"] is None
+    p = pd.Series(np.linspace(10, 11, 2000))
+    g = fc.regression(p * 0.5 + 5, p)
+    assert g["slope"] == 0.5 and g["intercept"] == 5 and g["r2_corr"] == 1 and g["r2"] < 1 and len(g["scatter"]) <= 800
+    assert fc.regression(p[:5], p[:5]) is None
