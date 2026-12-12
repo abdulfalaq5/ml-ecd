@@ -126,3 +126,23 @@ table.plan button.danger { padding: 2px 9px; }
   padding: 2px 7px; font-size: 11px; line-height: 18px; border-radius: 6px; opacity: .55; background: #FFFFFF; }
 .echart-wrap:hover .chart-dl, .chart-dl:focus-visible { opacity: 1; }
 @media print { .chart-dl, .no-print { display: none !important; } }
+/* ECD Forecast: angka awal → akhir, mud weight window, teks WhatsApp */
+.fc-hero { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); align-items: start; margin-bottom: 12px; }
+.fc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.fc-tile { border: 1px solid var(--border); border-left: 4px solid; border-radius: 8px; padding: 8px 10px; }
+.fc-tile .l { color: var(--muted); font-size: 12px; } .fc-tile .s { color: var(--muted); font-size: 11px; }
+.fc-tile .v { font: 500 15px var(--mono); margin: 2px 0; white-space: nowrap; } .fc-tile .v b { font-size: 20px; } .fc-tile .v i { font-style: normal; color: var(--muted); margin: 0 5px; } .fc-tile .v small { color: var(--muted); font-size: 11px; }
+.fc-text { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.5; background: #F6F8FA; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 10px 0 0; max-height: 460px; overflow: auto; }
+@media print { .fc-text { max-height: none; } }
+/* ECD Forecast gaya Live Monitor */
+.fcl { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; } .fcl .kpis { margin: 12px 0; }
+.fcl-body { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 12px; } .fcl-side { display: flex; flex-direction: column; gap: 6px; }
+.fcl-h, .fcl-ch { display: grid; grid-template-columns: minmax(0, 1fr) 54px 54px; gap: 4px; align-items: center; font-size: 12px; } .fcl-h { font-size: 10px; letter-spacing: .06em; opacity: .65; }
+.fcl-ch label { display: flex; gap: 6px; align-items: center; cursor: pointer; line-height: 1.2; } .fcl-ch label i { width: 12px; height: 3px; flex: none; } .fcl-ch small { opacity: .65; }
+.fcl-ch input[type=number] { width: 54px; min-height: 26px; padding: 2px 4px; font: 11px var(--mono); text-align: right; }
+.fcl-keys { display: grid; gap: 4px; margin-top: 8px; font-size: 12px; } .fcl-key { display: flex; align-items: center; gap: 8px; } .fcl-key i { width: 20px; }
+.fcl-mut { color: var(--muted); }
+.fcl.dark { color-scheme: dark; border-color: #22303D; --muted: #8594A3; --border: #22303D; --panel: #141D26; --text: #D6E0EA; }
+.fcl.dark .kpi { background: #141D26; border-color: #22303D; box-shadow: none; } .fcl.dark input, .fcl.dark button { background: #141D26; color: #D6E0EA; border-color: #33414F; }
+.fcl.dark .segs { background: #141D26; border-color: #33414F; } .fcl.dark .seg.on { background: #2F6FD1; color: #fff; }
+@media (max-width: 900px) { .fcl-body { grid-template-columns: minmax(0, 1fr); } .fcl-side { order: 2; } }

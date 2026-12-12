@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { dateOnly, n, wib } from "../lib/fmt";
 import { EChart, Err, Kpi } from "../components/ui";
+import { ReadinessCard, useReadiness } from "../components/readiness";
 import { t } from "../lib/i18n";
 
 const ST: Record<string, string> = { production: "#1E9E5A", shadow: "#2F6FD1", candidate: "#B98900", training: "#E8710A", archived: "#7A8694", failed: "#D63A40" };
@@ -18,7 +19,10 @@ export default function ModelML() {
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => { if (!sel && list.data?.length) setSel(list.data[0].id); }, [list.data, sel]);
   const act = async (fn: () => Promise<any>) => { setMsg(null); try { await fn(); list.reload(); det.reload(); } catch (e: any) { setMsg(e.message); } };
-  const train = wells.filter((w) => w.role === "train").map((w) => w.name), blind = wells.filter((w) => w.role === "blind").map((w) => w.name);
+  const ready = useReadiness(wells);
+  const [skip, setSkip] = useState(false);
+  const notReady = ready.list.filter((x) => x.role === "train" && (skip ? x.status !== "ready" : x.status === "blocked")).map((x) => x.name);
+  const train = wells.filter((w) => w.role === "train" && !notReady.includes(w.name)).map((w) => w.name), blind = wells.filter((w) => w.role === "blind").map((w) => w.name);
   const m = det.data; const res = m?.metrics; const chosen = res?.chosen; const ex = res?.experiments || {};
   const best = chosen ? ex[chosen] : null;
   const ref = Object.values(ex).some((e: any) => e.blind) ? " blind" : " LOWO";
@@ -43,16 +47,19 @@ export default function ModelML() {
           <h3>{t("Training baru")}</h3>
           <div className="small">{t("Train:")}{" "}{train.join(", ") || <span style={{ color: "#E07A10" }}>{t("belum ada sumur peran train")}</span>}</div>
           <div className="small" style={{ marginBottom: 8 }}>{t("Blind:")}{" "}{blind.join(", ") || <span className="muted">{t("tidak ada (hanya LOWO)")}</span>}</div>
+          {notReady.length > 0 && <div className="small" style={{ marginBottom: 8 }}>{t("Tidak ikut:")}{" "}<b>{notReady.join(", ")}</b>{" "}{t("(lihat Kesiapan training)")}</div>}
+          <label className="row small" style={{ marginBottom: 8 }}><input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />{t("Hanya latih sumur yang datanya lengkap")}</label>
           <div className="row">
             <select value={algo} onChange={(e) => setAlgo(e.target.value)}>
               <option value="all">{t("Semua (A–D, pilih terbaik di LOWO)")}</option><option value="mw_only">{t("A · Baseline MW-only")}</option><option value="rf">{t("B · Random Forest")}</option><option value="xgb">{t("C · XGBoost")}</option><option value="lgbm">{t("D · LightGBM")}</option>
             </select>
             <label className="row small"><input type="checkbox" checked={lowo} onChange={(e) => setLowo(e.target.checked)} />{t("Leave-one-well-out")}</label>
-            <button className="pri" disabled={!can("model_train") || !train.length} onClick={() => act(() => api.post("/models/train", { algo, lowo }))}>{t("Mulai training")}</button>
+            <button className="pri" disabled={!can("model_train") || !train.length || ready.busy} title={ready.busy ? t("menunggu cek kesiapan selesai") : undefined} onClick={() => act(() => api.post("/models/train", { algo, lowo, train_wells: train }))}>{t("Mulai training")}</button>
           </div>
           <p className="note">{t("E (LSTM) dan F (hybrid fisika) menyusul setelah data training cukup. Baseline hidraulik menunggu data BHA/rheologi (A14).")}</p>
         </div>
       </div>
+      <ReadinessCard r={ready} />
       <div className="card" style={{ marginTop: 12 }}>
         <h3>{t("Versi model")}</h3>
         <table>

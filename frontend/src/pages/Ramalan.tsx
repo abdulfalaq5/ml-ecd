@@ -4,6 +4,8 @@ import { api } from "../lib/api";
 import { useApp } from "../lib/ctx";
 import { C, ft, LEVEL_COLOR, n, toLocalInput, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, Level, TIP, WellSelect } from "../components/ui";
+import { area, ForecastNumbers, ForecastText, runs, tipRows, WindowChart } from "../components/forecast";
+import { ForecastLive } from "../components/forecastLive";
 import { t } from "../lib/i18n";
 
 type Row = { op: string; hours: string; to_md: string; flow: string; rpm: string; wob: string; rop: string; mw: string };
@@ -17,7 +19,7 @@ const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
 const fromLocal = (v: string) => (v ? new Date(v + ":00+07:00").toISOString() : undefined);
 
 export default function Ramalan() {
-  const { wellId, can } = useApp();
+  const { wellId, can, well } = useApp();
   const [tCut, setTCut] = useState("");
   const [hours, setHours] = useState(6);
   const [init, setInit] = useState<any>(null);
@@ -102,7 +104,6 @@ export default function Ramalan() {
     catch (e: any) { setErr(e.message); }
     setBusy("");
   };
-  const option = useMemo(() => res && forecastChart(res), [res]);
   const s = res?.summary;
   const m = res?.metrics;
   const totalH = rows.reduce((a, r) => a + (num(r.hours) || 0), 0);
@@ -211,6 +212,7 @@ export default function Ramalan() {
         <>
           {res.ppfg && res.ppfg.status !== "approved" && <div className="err" style={{ background: "#FFF8E6", borderColor: "#F1D48A", color: "#7A5A00" }}>{t("Margin & alert memakai PPFG v")}{res.ppfg.version}{" "}{t("berstatus")}{" "}<b>{res.ppfg.status}</b>{" "}{t("(belum di-approve Geomechanics): hanya untuk uji coba, bukan acuan keputusan.")}</div>}
           {res.warnings.length > 0 && <div className="err" style={{ background: "#FFF8E6", borderColor: "#F1D48A", color: "#7A5A00" }}>{res.warnings.map((w: string, i: number) => <div key={i}>⚠ {w}</div>)}</div>}
+          <ForecastLive r={res} title={t("ECD Forecast")}>
           <div className="kpis">
             <Kpi l={t("ECD sirkulasi tertinggi")} v={s.ecd_circ_max ? n(s.ecd_circ_max.ecd) : "—"} color={C.ecd}
               s={s.ecd_circ_max ? t("{p0} · {p1} ft", { p0: wib(s.ecd_circ_max.time), p1: ft(s.ecd_circ_max.md) }) : ""} />
@@ -223,8 +225,16 @@ export default function Ramalan() {
             {m && <Kpi l={t("Uji coba vs data asli")} v={`${n(m.mae)} ppg`} color={m.mae <= m.mae_persist ? LEVEL_COLOR.NORMAL : LEVEL_COLOR.WARNING}
               s={t("rata-rata meleset · \"ECD tetap\" {p0} · ECD maks ramalan {p1} vs asli {p2}", { p0: n(m.mae_persist), p1: n(m.ecd_max_fc), p2: n(m.ecd_max_actual) })} />}
           </div>
+          </ForecastLive>
+          {res.window && (
+            <div className="grid fc-hero">
+              {res.profile && <div className="card"><h3>{t("Mud weight window")}</h3><WindowChart profile={res.profile} timeline={res.timeline} window={res.window} /></div>}
+              <div className="card"><ForecastNumbers w={res.window} spp={res.spp_last} /></div>
+            </div>)}
           <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 320px", alignItems: "start" }}>
-            <div className="card"><EChart option={option} height={720} /></div>
+            <div className="grid">
+              {res.window && <div className="card"><ForecastText f={{ well: well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : "", window: res.window, summary: s, reference: res.reference, model: res.model?.name, ppfg: res.ppfg, spp_last: res.spp_last }} /></div>}
+            </div>
             <div className="grid">
               <div className="card">
                 <h3>{t("Kalibrasi & asumsi")}</h3>
@@ -327,18 +337,23 @@ export function forecastChart(r: any) {
   const line = (name: string, data: any[], color: string, o: any = {}) =>
     ({ name, type: "line", data, showSymbol: false, connectNulls: false, lineStyle: { width: 1.6, color }, itemStyle: { color }, ...o });
   return {
-    animation: false, tooltip: { ...TIP, valueFormatter: (v: any) => (v == null ? "—" : Number(v).toFixed(2)) },
-    legend: { top: 0, textStyle: { fontSize: 11 } },
+    animation: false, tooltip: { ...TIP, formatter: (ps: any[]) => tipRows(ps, wib(new Date(ps[0].axisValue).toISOString(), true)) },
+    legend: { top: 0, left: 0, width: "86%", itemWidth: 18, itemGap: 8, textStyle: { fontSize: 10 } },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     grid: [{ left: 56, right: 18, top: 78, height: "41%" }, { left: 56, right: 18, top: "60%", height: "15%" }, { left: 56, right: 18, top: "80%", height: "14%" }],
     xAxis: [0, 1, 2].map((i) => ({ type: "time", gridIndex: i, min: x0, max: x1, ...AX, axisLabel: { ...AX.axisLabel, show: i === 2, formatter: (v: number) => wib(new Date(v).toISOString()) } })),
     yAxis: [
       { type: "value", gridIndex: 0, min: lo, max: hi, name: "ppg", ...AX },
       { type: "value", gridIndex: 1, name: t("margin ppg"), scale: true, ...AX },
-      { type: "value", gridIndex: 2, inverse: true, name: t("MD ft"), scale: true, ...AX },
+      { type: "value", gridIndex: 2, inverse: true, name: t("MD ft"), nameLocation: "start", scale: true, ...AX },
     ],
     dataZoom: [{ type: "inside", xAxisIndex: [0, 1, 2] }],
     series: [
+      ...(tl.lower_oh ? [area(t("Window aman"), runs(tl.t.length, (i) => {
+        const u = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null), b = tl.lower_oh[i] ?? tl.lower_bit?.[i];
+        const f = u.length ? Math.min(...u) : null, x = new Date(tl.t[i]).getTime();
+        return f == null || b == null || b >= f ? null : [[x, b], [x, f]]; }), "#1E9E5A", 0.12)] : []),
+      ...(tl.ecd_p10 ? [area("ECD P10–P90", runs(tl.t.length, (i) => { const x = new Date(tl.t[i]).getTime(); return tl.ecd_p10[i] == null ? null : [[x, tl.ecd_p10[i]], [x, tl.ecd_p90[i]]]; }), C.ecd, 0.18, { z: 1 })] : []),
       line(t("ECD terukur (sebelum)"), sparse(h, "ecd_ok"), "#7A8694", { showSymbol: true, symbolSize: 3 }),
       line(t("Ramalan ECD"), pts(tl, "ecd"), C.ecd, { lineStyle: { width: 2.2, color: C.ecd },
         markLine: { symbol: "none", label: { fontSize: 11 }, data: [

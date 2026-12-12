@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..ml.pipeline import ALGOS, start_training
+from ..ml.readiness import readiness
 from ..models import MLModel, User, Well
 from ..security import audit, current_user, require
 
@@ -41,6 +42,15 @@ def dataset(db: Session = Depends(get_db), _: User = Depends(current_user)):
         "FROM wells w LEFT JOIN ts_data t ON t.well_id=w.id GROUP BY w.id ORDER BY w.name")).all()
     return [{"id": r[0], "name": r[1], "role": r[2], "section": r[3], "ecd_points": r[4], "rig_points": r[5],
              "t0": r[6].isoformat() if r[6] else None, "t1": r[7].isoformat() if r[7] else None} for r in rows]
+
+
+@router.get("/readiness/{wid}")
+def well_readiness(wid: int, force: bool = False, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Kesiapan satu sumur untuk training (beberapa detik per sumur; hasil disimpan sampai datanya berubah)."""
+    w = db.get(Well, wid)
+    if not w:
+        raise HTTPException(404, "Sumur tidak ada")
+    return {**readiness(db, w, force), "role": w.role, "name": w.name}
 
 
 @router.get("/{mid}")

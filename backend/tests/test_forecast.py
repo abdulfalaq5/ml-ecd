@@ -175,3 +175,42 @@ def test_report_tables_hourly_and_regression():
     g = fc.regression(p * 0.5 + 5, p)
     assert g["slope"] == 0.5 and g["intercept"] == 5 and g["r2_corr"] == 1 and g["r2"] < 1 and len(g["scatter"]) <= 800
     assert fc.regression(p[:5], p[:5]) is None
+
+
+def test_window_table_band_and_profile():
+    """Angka awal → akhir format klien 10 Des: tekanan memakai TVD, margin konsisten, pita P10–P90 melebar."""
+    ppfg = pd.DataFrame({"md": [0.0, 3000.0, 20000.0], "pp": [8.5, 8.6, 8.8], "sfg": [8.4, 9.2, 9.4], "fg_min": [13.0, 13.5, 14.0], "fg_max": [14.0, 14.5, 15.0]})
+    r = fc.forecast(rig_frame(), [{"op": "drill", "hours": 4}], fake_predict, SURVEY, ppfg, 1000.0, None, {})
+    tl, w = r["timeline"], fc.window_table(r["timeline"], ppfg)
+    b = w["end"]
+    assert abs(b["hydrostatic_psi"] + b["apl_psi"] - b["bhcp_psi"]) <= 1.5 and b["tvd"] <= b["md"]
+    assert abs(b["bhcp_psi"] - 0.052 * b["ecd"] * b["tvd"]) < 0.052 * 0.006 * b["tvd"] + 1
+    assert abs(b["m_fg"] - (b["fg"] - b["ecd"])) < 0.011 and abs(b["m_sfg"] - (b["ecd"] - b["sfg"])) < 0.011
+    assert (tl["ecd_p10"] <= tl["ecd_circ_all"] + 1e-9).all() and (tl["ecd_p90"] > tl["ecd_circ_all"]).all()
+    assert (tl["ecd_p10"] >= np.minimum(tl["mw"], tl["ecd_circ_all"]) - 1e-9).all()
+    wd = tl["ecd_p90"] - tl["ecd_circ_all"]
+    assert wd.iloc[-1] > wd.iloc[0]
+    p = fc.window_profile(ppfg, 1000.0, tl)
+    assert p["md"][0] == 1000.0 and p["md"][-1] > b["md"] and len(p["fg_min"]) == len(p["md"])
+    assert fc.window_profile(None, None, tl) is None
+
+
+def test_margin_inside_casing_uses_open_hole_only():
+    """GW339 12 Des: bit 1.884 ft, shoe 5.354 ft. Batas formasi di kedalaman bit tertutup casing: tidak dipakai."""
+    h = rig_frame()
+    md = float(h["bit_depth"].iloc[-1])
+    ppfg = pd.DataFrame({"md": [0.0, md + 100, md + 101, md + 2000], "pp": [8.5, 8.5, 8.6, 8.6], "sfg": [12.0, 12.0, 9.0, 9.0], "fg_min": [9.5, 9.5, 14.0, 14.0]})
+    h["hole_depth"] = h["hole_reached"] = md + 1000
+    r = fc.forecast(h, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg, md + 500, None, {})
+    tl, w = r["timeline"], fc.window_table(r["timeline"], ppfg, md + 500)
+    assert tl["in_casing"].all() and w["in_casing"] and w["end"]["sfg"] is None and w["end"]["fg"] == 14.0
+    assert abs(w["end"]["m_static"] - (w["end"]["mw"] - 9.0)) < 0.011
+    assert r["summary"]["margin_min"]["kind"] in ("statis vs PP/SFG", "FG (loss)")
+
+
+def test_shoe_deeper_than_hole_does_not_hide_bit_margin():
+    """Hitung mundur di section awal: shoe yang tercatat belum terpasang, batas di bit tetap berlaku."""
+    h = rig_frame()
+    ppfg = pd.DataFrame({"md": [0.0, 20000.0], "pp": [8.5, 8.5], "sfg": [9.0, 9.0], "fg_min": [14.0, 14.0]})
+    tl = fc.forecast(h, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg, 9000.0, None, {})["timeline"]
+    assert not tl["in_casing"].any() and tl["fg_bit"].notna().all()

@@ -32,7 +32,11 @@
 10. [x] Steering Sheet terbaca keliru sebagai Rec 01; Drilling Parameter (Excel) gagal dibaca → keduanya tabel slide–rotate, kini dilewati dengan keterangan
 11. [ ] (a) MW per waktu tidak lepas bila MW di titik depth berikutnya sama dengan sebelumnya. Mengubah prediksi; "lepas di titik Rec 04 berikutnya" merusak GW339 (titik tiap 0,5 ft bernilai sama) → perlu kriteria lain + persetujuan
 
+12. [x] **Kesiapan training per sumur** (menu ML Model; `ml/readiness.py`) + pilihan "Hanya latih sumur yang datanya lengkap". Terpasang di live 12 Des 07:28 (backup `backups/20261212_072220`, image rollback tag `sebelum-20261212c`). Dari 17 sumur train: 8 siap, 8 kurang lengkap, 1 tidak bisa dipakai (KOPAR 51). Pilihan itu default mati: uji RF, MAE rata-rata 7 sumur uji = 0,279 (7 sumur siap, tanpa BEKA-253), 0,288 (11 sumur v10), 0,266 (semua 16 sumur)
+13. [x] **Tampilan baru ECD Forecast + laporan**: mud weight window per kedalaman, angka awal → akhir, P10–P90 empiris, teks siap kirim WhatsApp, panel grafik gaya Live Monitor (gelap/terang, track bertumpuk, semua skala di kiri, strip kedalaman; `components/forecastLive.tsx`; laporan tetap grafik lama), sheet Excel "Hidraulika & window". Terpasang di live 12 Des 07:28. Perilaku berubah: bit di dalam casing → batas formasi di kedalaman bit tidak dipakai, margin bawah = MW statis terhadap open hole. SPP hanya aktual terakhir; P10–P90 cakupan ±78% (terendah KB 579 49%)
+
 **Data yang perlu dilengkapi:**
+- [ ] Survey (Rec 07) lanjutan: MANGGA 0004 (berhenti 752 ft, data sampai 4.907), BEKA-254 (3.670 / 4.962), BLSO-717 (363 / 1.026); GULA0010 belum ada
 - [ ] KOPAR 51: file MW (Rec 04) dari klien; tanpa itu ECD tidak bisa dihitung
 - [ ] Approve PPFG kelima sumur baru (masih draft)
 - [ ] Isi Section & lubang kelima sumur baru + KIRA 003, sebelum training ulang

@@ -339,16 +339,23 @@ def _margins(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None,
         out["level"] = "TANPA PPFG"
         return out
     m = add_margins(out, ppfg, shoe_md, ecd_col="ecd")
-    up = m[["margin_up_bit", "margin_up_oh"]].min(axis=1, skipna=True)
-    low = m["margin_low"]
+    # bit masih di dalam casing: formasi di kedalaman bit tertutup casing, jadi batas di bit tidak berlaku. Yang terbuka hanya
+    # open hole di bawah shoe: FG terlemah di atas, dan lumpur statis (tidak bersirkulasi di bawah bit) terhadap batas bawahnya.
+    # shoe lebih dalam dari lubang = shoe section berikutnya (hitung mundur): casing itu belum ada, jangan sembunyikan batas di bit.
+    cased = ((out["bit_depth"] < shoe_md - 1) & (out["hole_depth"] > shoe_md)) if shoe_md is not None else pd.Series(False, index=out.index)
     static = out["esd"] - m["lower_oh"].fillna(m["lower_bit"])
+    for c in ("fg_bit", "lower_bit", "margin_up_bit"):
+        m[c] = m[c].where(~cased)
+    m["in_casing"] = cased
+    up = m[["margin_up_bit", "margin_up_oh"]].min(axis=1, skipna=True)
+    low = m["margin_low"].where(~cased, static)
     circ = pd.concat([up, low], axis=1).min(axis=1, skipna=True)
     out = m
     out["margin"] = np.where(out["pumps"], circ, static)
     out["margin_fg"], out["margin_pp"] = up, low      # panel margin di grafik Ramalan
     # batas bawah = max(PP, SFG): sebut yang menentukan (klien 9 Des: SFG 10,7 di SIKL 038 tertulis "PP (kick)")
     sfg_low = m["lower_bit"] > interp(m["bit_depth"], ppfg["md"], ppfg["pp"]) + 1e-6 if "pp" in ppfg else pd.Series(False, index=m.index)
-    low_kind = np.where(sfg_low, "SFG (collapse)", "PP (kick)")
+    low_kind = np.where(cased, "statis vs PP/SFG", np.where(sfg_low, "SFG (collapse)", "PP (kick)"))
     out["margin_kind"] = np.where(out["pumps"], np.where(up <= low, "FG (loss)", low_kind), "statis vs PP/SFG")
     lvl = pd.Series("NORMAL", index=out.index, dtype=object)
     lvl[out["margin"] <= th["advisory_margin"]] = "ADVISORY"
@@ -379,6 +386,63 @@ def _summary(tl: pd.DataFrame, ref: Reference) -> dict:
             if len(hit):
                 s["first"][lv] = {**at(hit[0]), "kind": tl.at[hit[0], "margin_kind"], "margin": round(float(tl.at[hit[0], "margin"]), 2)}
     return s
+
+
+# P10/P90 selisih (ECD terukur − ramalan) per jam ke depan, ppg. Uji mundur 12 Des 2026: 157 jam mulai di 12 sumur yang TIDAK
+# melatih model v10, 12 jam ke depan, bobot sama per sumur. Cakupan saat satu sumur ditahan: rata-rata 78% (target 80%;
+# terendah KB 579 49%). Rencana di uji itu = rencana kasar dari data asli, jadi pita tidak mencakup perubahan rencana.
+BAND_H = (0.5, 2.0, 4.5, 9.0)
+BAND_P10 = (-0.13, -0.16, -0.17, -0.19)
+BAND_P90 = (0.25, 0.35, 0.39, 0.46)
+BAND_INFO = {"cuts": 157, "wells": 12, "coverage": 78, "max_h": 12}
+PSI = 0.052
+
+
+def add_band(tl: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFrame:
+    """Rentang empiris P10–P90 ECD sirkulasi. Batas bawah tidak di bawah MW (rugi gesek ≥ 0)."""
+    h = (tl.index - t0).total_seconds().to_numpy(float) / 3600
+    e = tl["ecd_circ_all"]
+    tl["ecd_p10"] = np.maximum(e + np.interp(h, BAND_H, BAND_P10), np.minimum(tl["mw"], e))
+    tl["ecd_p90"] = e + np.interp(h, BAND_H, BAND_P90)
+    return tl
+
+
+def window_table(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None = None) -> dict:
+    """Angka awal → akhir rencana (format klien 10 Des). Tekanan memakai TVD survey: psi = 0,052 × ppg × TVD(ft).
+    ECD = sirkulasi. Margin atas = terkecil dari FG di bit dan FG minimum open hole; statis = MW − batas bawah tertinggi open hole."""
+    def row(i):
+        x = tl.iloc[i]
+        g = lambda k: None if k not in tl or pd.isna(x[k]) else float(x[k])  # noqa: E731
+        md, tvd, mw, ecd = g("bit_depth"), g("tvd_bit"), g("mw"), g("ecd_circ_all")
+        cased = bool(x["in_casing"]) if "in_casing" in tl else False
+        at = lambda c: None if cased or ppfg is None or ppfg.empty or c not in ppfg or ppfg[c].notna().sum() == 0 else float(interp(np.array([md]), ppfg["md"], ppfg[c])[0])  # noqa: E731
+        pp, sfg, fgs = at("pp"), at("sfg"), [v for v in (g("fg_bit"), g("fg_oh")) if v is not None]
+        fg = min(fgs) if fgs else None
+        low = g("lower_oh") if g("lower_oh") is not None else g("lower_bit")
+        d = lambda a, b: None if a is None or b is None else a - b  # noqa: E731
+        o = {"md": md, "tvd": tvd, "mw": mw, "ecd": ecd, "ecd_p10": g("ecd_p10"), "ecd_p90": g("ecd_p90"), "apl": ecd - mw,
+             "hydrostatic_psi": PSI * mw * tvd, "apl_psi": PSI * (ecd - mw) * tvd, "bhcp_psi": PSI * ecd * tvd,
+             "gradient_psi_ft": PSI * ecd, "pp": pp, "sfg": sfg, "fg": fg, "lower_oh": low, "m_pp": d(ecd, pp), "m_sfg": d(ecd, sfg),
+             "m_fg": d(fg, ecd), "m_fg_p90": d(fg, g("ecd_p90")), "m_static": d(mw, low)}
+        nd = {"md": 0, "tvd": 0, "hydrostatic_psi": 0, "apl_psi": 0, "bhcp_psi": 0, "gradient_psi_ft": 3}
+        return {k: None if v is None or pd.isna(v) else round(v, nd.get(k, 2)) for k, v in o.items()}
+    last = bool(tl["in_casing"].iloc[-1]) if "in_casing" in tl else False
+    return {"start": row(0), "end": row(-1), "band": BAND_INFO, "in_casing": last, "shoe_md": shoe_md}
+
+
+def window_profile(ppfg: pd.DataFrame | None, shoe_md: float | None, tl: pd.DataFrame, n: int = 250) -> dict | None:
+    """PP / SFG / FG per kedalaman untuk grafik mud weight window: dari shoe (atau 500 ft di atas bit awal) sampai sedikit di bawah akhir rencana."""
+    if ppfg is None or ppfg.empty:
+        return None
+    end = float(tl["hole_depth"].max())
+    bit0 = float(tl["bit_depth"].min())
+    top = shoe_md if shoe_md is not None and shoe_md < end else max(bit0 - 500, 0)
+    if shoe_md is None:
+        top = min(top, bit0)
+    x = np.unique(np.linspace(top, end + max(50, 0.05 * (end - top)), n).round(1))
+    r = lambda v: [None if np.isnan(a) else round(float(a), 2) for a in v]  # noqa: E731
+    cols = {c: interp(x, ppfg["md"], ppfg[c]) if c in ppfg else np.full(len(x), np.nan) for c in ("pp", "sfg", "fg_min")}
+    return {"md": [float(a) for a in x], "shoe_md": shoe_md, "ppfg_max_md": float(ppfg["md"].max()), **{k: r(v) for k, v in cols.items()}}
 
 
 LEVELS = ("NORMAL", "ADVISORY", "WARNING", "CRITICAL")
@@ -455,7 +519,7 @@ def forecast(hist: pd.DataFrame, plan: list[dict], predict: Predictor | None = N
     variants = [("timeline", connections)] + ([("continuous", False)] if both and connections else [])
     for key, conn in variants:
         tl, w = build_timeline(ref, plan, cfg, conn)
-        tl = _margins(evaluate(tl, ref, predict, survey, cfg), ppfg, shoe_md, th)
+        tl = add_band(_margins(evaluate(tl, ref, predict, survey, cfg), ppfg, shoe_md, th), ref.t0)
         res[key] = tl
         res[f"summary_{key}"] = _summary(tl, ref)
         if key == "timeline":

@@ -114,6 +114,13 @@ def _thin(sr: dict | None, n: int = FC_CHART_POINTS) -> dict | None:
     return {c: v[::k] for c, v in sr.items()}
 
 
+WINDOW_ROWS = [("md", "Kedalaman bit (MD)", "ft"), ("tvd", "TVD", "ft"), ("mw", "Mud weight", "ppg"), ("ecd", "ECD sirkulasi", "ppg"), ("ecd_p10", "ECD P10", "ppg"),
+               ("ecd_p90", "ECD P90", "ppg"), ("apl", "ECD − MW", "ppg"), ("hydrostatic_psi", "Tekanan hidrostatik", "psi"), ("apl_psi", "Annular pressure loss", "psi"),
+               ("bhcp_psi", "BHCP", "psi"), ("gradient_psi_ft", "Gradien ECD", "psi/ft"), ("pp", "PP di bit", "ppg"), ("sfg", "SFG di bit", "ppg"),
+               ("fg", "FG (terkecil bit / open hole)", "ppg"), ("lower_oh", "Batas bawah tertinggi open hole", "ppg"), ("m_pp", "Margin ECD − PP", "ppg"), ("m_sfg", "Margin ECD − SFG", "ppg"),
+               ("m_fg", "Margin FG − ECD", "ppg"), ("m_fg_p90", "Margin FG − ECD P90", "ppg"), ("m_static", "Margin statis MW − batas bawah", "ppg")]
+
+
 def forecast_summary(db: Session, well: Well, params: dict) -> dict:
     """Laporan ECD Forecast: rencana, ramalan, margin, dan (bila data asli sudah dibuka) regresi ramalan vs terukur.
     Dihitung ulang dari rencana yang dikirim halaman ECD Forecast."""
@@ -130,9 +137,9 @@ def forecast_summary(db: Session, well: Well, params: dict) -> dict:
             "section": r["section"], "cfg": r["cfg"], "has_actual": r["has_actual"], "metrics": r["metrics"], "regression": r["regression"],
             "plan_table": [{"no": i + 1, "operasi": OP_LABEL.get(s.op, s.op), "jam": s.hours, "target_md_ft": s.to_md, "flow_gpm": s.flow,
                             "rpm": s.rpm, "wob_klb": s.wob if s.op == "drill" else None, "rop_ft_jam": s.rop if s.op == "drill" else None, "mw_ppg": s.mw} for i, s in enumerate(body.plan)],
-            "connections": body.connections, "hourly": r["hourly"], "params": params,
+            "connections": body.connections, "hourly": r["hourly"], "params": params, "window": r["window"], "spp_last": r["spp_last"],
             "chart": {"t_cut": r["t_cut"], "summary": r["summary"], "timeline": _thin(r["timeline"]), "history": _thin(r["history"]),
-                      "continuous": _thin(r["continuous"]), "actual": _thin(r["actual"])}}
+                      "continuous": _thin(r["continuous"]), "actual": _thin(r["actual"]), "profile": r["profile"]}}
 
 
 def forecast_frame(s: dict) -> pd.DataFrame | None:
@@ -451,6 +458,11 @@ def forecast_narrative(s: dict) -> list[str]:
                    else "Tidak ada alert margin sepanjang rencana.")
     else:
         out.append("Margin tidak dihitung: PPFG tidak dipilih atau belum ada.")
+    w = s.get("window")
+    if w:
+        a, b = w["start"], w["end"]
+        out.append(f"Awal → akhir rencana: ECD {_n(a['ecd'])} → {_n(b['ecd'])} ppg (P10–P90 di akhir {_n(b['ecd_p10'])}–{_n(b['ecd_p90'])}), ECD − MW {_n(a['apl'])} → {_n(b['apl'])} ppg, "
+                   f"hidrostatik {_n(a['hydrostatic_psi'], 0)} → {_n(b['hydrostatic_psi'], 0)} psi, BHCP {_n(a['bhcp_psi'], 0)} → {_n(b['bhcp_psi'], 0)} psi (TVD {_n(a['tvd'], 0)} → {_n(b['tvd'], 0)} ft).")
     r = s.get("regression")
     if r:
         m = s.get("metrics") or {}
@@ -541,7 +553,7 @@ def narrate(summary: dict, use_ai: bool = True) -> tuple[str, str, str | None]:
     return template_narrative(summary), "template", None if use_ai else "AI dimatikan untuk laporan ini"
 
 
-SHEET_KEYS = {"detections", "alert_types", "alert_criteria", "scatter", "series", "by_day", "by_depth", "by_state", "metrics_table", "metrics", "methods", "chart", "params", "plan_table", "hourly", "regression"}   # punya sheet sendiri, tidak diulang di Ringkasan
+SHEET_KEYS = {"detections", "alert_types", "alert_criteria", "scatter", "series", "by_day", "by_depth", "by_state", "metrics_table", "metrics", "methods", "chart", "params", "plan_table", "hourly", "regression", "window"}   # punya sheet sendiri, tidak diulang di Ringkasan
 
 
 def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
@@ -564,6 +576,9 @@ def to_excel(summary: dict, frame: pd.DataFrame | None) -> bytes:
             g = summary["regression"]
             pd.DataFrame([(k, v) for k, v in g.items() if k != "scatter"], columns=["metrik", "nilai"]).to_excel(xw, sheet_name="Regresi R2", index=False)
             pd.DataFrame(g["scatter"], columns=["ecd_ramalan", "ecd_terukur"]).to_excel(xw, sheet_name="Scatter", index=False)
+        if summary.get("window"):
+            w = summary["window"]
+            pd.DataFrame([{"besaran": lb, "satuan": u, "awal": w["start"].get(k), "akhir": w["end"].get(k)} for k, lb, u in WINDOW_ROWS]).to_excel(xw, sheet_name="Hidraulika & window", index=False)
         if summary.get("hourly"):
             pd.DataFrame([{**x, "mulai": _wib(x["mulai"])} for x in summary["hourly"]]).to_excel(xw, sheet_name="Margin per jam", index=False)
         if summary.get("detections"):
