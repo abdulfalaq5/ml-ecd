@@ -73,3 +73,21 @@ def test_break_circulation_avoids_depleted():
     assert all(not (4050 <= p <= 4300) for p in s["break_points"])
     assert "Hindari BC" in s["break_circ"]
     assert "Tidak ada overpull" in s["tight_spot"]
+
+
+def test_parse_lwd_resistivity_no_caliper():
+    """LWD BEKA 00257 (12 Des): GR + P16H/P40H tanpa caliper; resistivity terdalam dipakai, nilai null/≤0 dibuang."""
+    head = ["~VERSION", " VERS. 2.0 :", " WRAP. NO :", "~WELL", " NULL . -999.25 :", "~CURVE", "DEPT .ft :Depth",
+            "GR .gAPI :Gamma", "P16H .ohm.m :Res 16", "P40H .ohm.m :Res 40", "~ASCII"]
+    rows = [f" {1800 + i * 0.5} 90 1.5 {-999.25 if i == 0 else 4.4}" for i in range(400)]
+    log = cm.parse_oh_log(("\n".join(head + rows) + "\n").encode(), "lwd.las")
+    assert log["cal_curve"] is None and log["res_curve"] == "P40H"
+    assert log["res"][0] is None and log["res"][1] == 4.4
+    r = cm.analyze(shoe=1850, td=1990, bit=12.25, mw=9.0, survey=_survey(), ppfg=pd.DataFrame(), drill=pd.DataFrame(),
+                   log=log, detections=[], wiper=[])
+    t = r["tracks"]["log"]
+    assert len(t["res"]) == len(t["md"]) and not r["zones"]
+    old = {k: v for k, v in log.items() if not k.startswith("res")}          # log yang tersimpan sebelum ada resistivity
+    r = cm.analyze(shoe=1850, td=1990, bit=12.25, mw=9.0, survey=_survey(), ppfg=pd.DataFrame(), drill=pd.DataFrame(),
+                   log=old, detections=[], wiper=[])
+    assert r["tracks"]["log"]["res"] == []

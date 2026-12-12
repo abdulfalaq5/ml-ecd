@@ -18,7 +18,7 @@ from ..core.analysis import f
 from ..core.data import active_ppfg, load_mw, load_survey, load_time, time_range
 from ..core.features import add_features
 from ..db import get_db
-from ..ml.pipeline import _load, active_model
+from ..ml.pipeline import _load, active_model, predict_frame
 from sqlalchemy import select
 
 from ..models import PPFGVersion, User, Well
@@ -142,6 +142,16 @@ def _spp_last(hist: pd.DataFrame) -> dict | None:
     return {"psi": f(p["spp"].median(), 0), "flow": f(p["flow_in"].median(), 0), "t": p.index[-1].isoformat()}
 
 
+def _ecd_last(h: pd.DataFrame) -> dict | None:
+    """ECD aktual (PWD) terakhir saat pompa hidup: median 10 menit terakhir yang punya nilai tidak beku."""
+    e = h["ecd_ok"].where(h["flow_in"] > 50).dropna()
+    if e.empty:
+        return None
+    t = e.index[-1]
+    md = h.loc[:t, "bit_depth"].dropna()
+    return {"ppg": f(e[e.index >= t - pd.Timedelta(minutes=10)].median(), 2), "t": t.isoformat(), "md": f(md.iloc[-1], 0) if len(md) else None}
+
+
 def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
     """Hitung ramalan; dipakai halaman ECD Forecast dan laporannya (angka di laporan = angka di layar)."""
     lo, hi, c = _cut(db, w, body.t_cut)
@@ -189,18 +199,20 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
     real_shoe = shoe if shoe is not None and shoe < tl["hole_depth"].max() else None      # shoe section berikutnya belum ada
     cols = ["op", "pumps", "bit_depth", "hole_depth", "flow", "rpm", "wob", "rop", "mw", "ecd", "ecd_circ", "ecd_circ_all",
             "esd", "fg_bit", "lower_bit", "fg_oh", "lower_oh", "ecd_p10", "ecd_p90", "tvd_bit", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
-    h = hist[hist.index >= c - HIST_SHOW]
+    # ECD virtual sebelum jam mulai = yang tampil di Live Monitor (terkalibrasi ke PWD terakhir, kausal)
+    h = hist.assign(ecd_v=predict_frame(rec, hist)["ecd_pred"], ecd_ok=hist["ecd"].where(hist["ecd"].between(7, 20) & ~hist["ecd_stale"]))
+    h = h[h.index >= c - HIST_SHOW]
     out = {"t_cut": c.isoformat(), "reference": res["reference"], "warnings": res["warnings"], "summary": res["summary"],
            "summary_continuous": res.get("summary_continuous"),
            "timeline": _series(tl, cols), "continuous": _series(res["continuous"], ["ecd_circ", "bit_depth"]) if "continuous" in res else None,
-           "history": _series(h.assign(ecd_ok=h["ecd"].where(h["ecd"].between(7, 20) & ~h["ecd_stale"]), hole_depth=h[hcol]),
-                              ["ecd_ok", "ecd", "mw", "bit_depth", "hole_depth", "flow_in", "spp", "rpm", "wob", "rop"]),
+           "history": _series(h.assign(hole_depth=h[hcol]),
+                              ["ecd_ok", "ecd_v", "ecd", "mw", "bit_depth", "hole_depth", "flow_in", "spp", "rpm", "wob", "rop"]),
            "ppfg": {"id": ver.id, "version": ver.version, "status": ver.status} if ver else None, "model": _model_out(rec),
            "cfg": {k: res["cfg"][k] for k in ("every_ft", "off_min", "flow_exp", "rpm_k", "hole_size", "transport")},
            "hydraulics": res.get("hydraulics"), "section": sect,
            "has_actual": bool((df.index > c).sum() >= 60), "actual": None, "metrics": None,
            "regression": None, "hourly": fc.hourly_table(tl),
-           "window": fc.window_table(tl, ppfg, real_shoe), "profile": fc.window_profile(ppfg, real_shoe, tl), "spp_last": _spp_last(hist)}
+           "window": fc.window_table(tl, ppfg, real_shoe), "profile": fc.window_profile(ppfg, real_shoe, tl), "spp_last": _spp_last(hist), "ecd_last": _ecd_last(h)}
     if body.reveal and out["has_actual"]:
         a = df[(df.index > c) & (df.index <= tl.index[-1])]
         ok = a["ecd"].between(7, 20) & ~a["ecd_stale"] & (a["flow_in"] > 50)

@@ -90,7 +90,7 @@ export default function CasingMap() {
     if (!fl?.length || !wellId) return;
     const fd = new FormData(); fd.append("file", fl[0]);
     setBusy(t("membaca log…")); setErr(null);
-    try { const x = await api.form(`/wells/${wellId}/oh-logs`, fd); await loadInit(); setInp({ ...inp, log_id: x.id }); setMsg(t("Log {p0} terbaca: GR {p1}, caliper {p2}, {p3}–{p4} ft.", { p0: x.filename, p1: x.gr_curve ?? "—", p2: x.cal_curve ?? "—", p3: ft(x.md_min), p4: ft(x.md_max) })); }
+    try { const x = await api.form(`/wells/${wellId}/oh-logs`, fd); await loadInit(); setInp({ ...inp, log_id: x.id }); setMsg(t("Log {p0} terbaca: GR {p1}, caliper {p2}, resistivity {p5}, {p3}–{p4} ft.", { p0: x.filename, p1: x.gr_curve ?? "—", p2: x.cal_curve ?? "—", p5: x.res_curve ?? "—", p3: ft(x.md_min), p4: ft(x.md_max) })); }
     catch (e: any) { setErr(e.message); }
     setBusy(""); if (fileRef.current) fileRef.current.value = "";
   };
@@ -156,7 +156,7 @@ export default function CasingMap() {
             {I("td", t("TD (ft MD)"))}
             {I("bit", t("Bit / lubang (in)"), 70)}
             {I("mw", t("MW (ppg)"), 70)}
-            <label className="f">{t("OH log (GR + caliper)")}
+            <label className="f">{t("Log LWD / OH (GR, caliper, resistivity)")}
               <select value={inp.log_id ?? ""} onChange={(e) => setInp({ ...inp, log_id: e.target.value })}>
                 <option value="">{t("(tanpa log)")}</option>
                 {init?.logs.map((l: any) => <option key={l.id} value={l.id}>{l.filename} · {ft(l.md_min)}–{ft(l.md_max)} ft</option>)}
@@ -286,6 +286,7 @@ function tracks(r: any, zones: Zone[]) {
   const rows: { key: string; name: string; h: number }[] = [];
   if (lg && lg.gr.some((v: any) => v != null)) rows.push({ key: "gr", name: "GR (API)", h: 1 });
   if (lg && lg.cal.some((v: any) => v != null)) rows.push({ key: "cal", name: t("Caliper (in)"), h: 1 });
+  if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: 1 });
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
   if (hasRop) rows.push({ key: "rop", name: "ROP (ft/jam)", h: 0.9 });
   if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.7 });
@@ -308,6 +309,7 @@ function tracks(r: any, zones: Zone[]) {
       line(gi, "GR", zip(lg.md, lg.gr), "#3A4552");
       line(gi, t("Sand GR<{p0}", { p0: r.opt.sand_gr }), zip(lg.md, lg.gr.map((v: any) => (v != null && v < r.opt.sand_gr ? v : null))), "#E3A21A", { lineStyle: { width: 0 }, areaStyle: { color: "#E3A21A", opacity: 0.55 } });
     }
+    if (row.key === "res") line(gi, t("Resistivity {p0}", { p0: lg.res_curve }), zip(lg.md, lg.res), "#B3261E");
     if (row.key === "cal") {
       line(gi, t("Caliper"), zip(lg.md, lg.cal), "#3A4552", { markLine: { symbol: "none", silent: true, data: [
         { yAxis: r.bit, lineStyle: { color: "#1B2430", type: "solid" }, label: { formatter: `bit ${r.bit}`, fontSize: 10 } },
@@ -356,6 +358,7 @@ function tracks(r: any, zones: Zone[]) {
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
     yAxis: rows.map((row, gi) => row.key === "ev"
       ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
+      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX }
       : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined, ...AX, splitNumber: 3 }),
     series,
   };

@@ -19,7 +19,7 @@ from ..ingest.service import get_or_create_well, ingest_bytes
 from ..ingest.watcher import scan_once
 from ..models import IngestFile, MudWeight, MudWeightChange, PPFGVersion, Rig, Setting, Survey, User, Well
 from ..core.data import time_range
-from ..core.data import load_survey
+from ..core.data import hole_at, load_survey
 from ..core.welltype import classify as classify_well
 from ..security import PERM, audit, current_user, require
 
@@ -508,19 +508,6 @@ def put_mw(wid: int, body: MWIn, db: Session = Depends(get_db), u: User = Depend
     return _mw_out(db, wid)
 
 
-def _hole_at(db: Session, wid: int, ts: datetime) -> float | None:
-    """Hole depth tercapai saat ts, tahan glitch (hole_reached_robust atas 72 j sebelumnya; GW339 16 Nov mentah
-    9.909 ft padahal TD 5.651). None bila tidak ada data."""
-    from datetime import timedelta
-    from ..core.data import load_time
-    from ..core.features import hole_reached_robust
-    df = load_time(db, wid, ts - timedelta(hours=72), ts, bucket_s=60, channels=["hole_depth", "bit_depth", "flow_in"])
-    if df.empty or df["hole_depth"].notna().sum() == 0:
-        return None
-    h = hole_reached_robust(df["hole_depth"], bit=df["bit_depth"], flow=df["flow_in"]).dropna()
-    return float(h.iloc[-1]) if len(h) else None
-
-
 @router.put("/wells/{wid}/mud-weight/changes")
 def put_mw_changes(wid: int, body: MWChangeIn, db: Session = Depends(get_db), u: User = Depends(require("mw_edit"))):
     """Perubahan MW berbasis waktu (jam dari DDR / mud report). MW berlaku sejak `ts` sampai MW per kedalaman
@@ -536,7 +523,7 @@ def put_mw_changes(wid: int, body: MWChangeIn, db: Session = Depends(get_db), u:
         if ts in seen:
             raise HTTPException(400, f"Waktu {ts.isoformat()} diisi dua kali")
         seen.add(ts)
-        rows.append({"well_id": wid, "ts": ts, "mw": float(r.mw), "hole_md": _hole_at(db, wid, ts),
+        rows.append({"well_id": wid, "ts": ts, "mw": float(r.mw), "hole_md": hole_at(db, wid, ts),
                      "remark": (r.remark or "").strip()[:256] or None})
     db.execute(MudWeightChange.__table__.delete().where(MudWeightChange.well_id == wid))
     if rows:
@@ -576,6 +563,9 @@ def quality(wid: int, db: Session = Depends(get_db), _: User = Depends(current_u
             comp[f"{rec}_{basis}"] = {"files": len(fs), "rows": sum(r.rows for r in fs),
                                       "t0": min(ts).isoformat() if ts else None, "t1": max(ts).isoformat() if ts else None,
                                       "d0": min(ds) if ds else None, "d1": max(ds) if ds else None}
+    # MW berwaktu tidak ada di file Rec 04: tanpa ini tabel terlihat berhenti di kedalaman file terakhir (klien 12 Des)
+    chg = _changes_out(db, wid)
+    mw_timed = {"rows": len(chg), "t0": chg[0]["ts"], "t1": chg[-1]["ts"], "mw": chg[-1]["mw"], "hole_md": f(chg[-1]["hole_md"], 0)} if chg else None
     ppfg = db.scalars(select(PPFGVersion).where(PPFGVersion.well_id == wid).order_by(PPFGVersion.version)).all()
     mw_n = db.scalar(select(func.count()).select_from(MudWeight).where(MudWeight.well_id == wid))
     sv_n = db.scalar(select(func.count()).select_from(Survey).where(Survey.well_id == wid))
@@ -606,7 +596,7 @@ def quality(wid: int, db: Session = Depends(get_db), _: User = Depends(current_u
     so = db.get(Setting, f"qc_signoff_{wid}")
     return {"well": well_out(db, w), "completeness": comp,
             "ppfg_versions": [{"id": v.id, "version": v.version, "status": v.status} for v in ppfg],
-            "mud_weight_rows": mw_n, "survey_rows": sv_n, "target_availability": f(avail, 3),
+            "mud_weight_rows": mw_n, "mw_timed": mw_timed, "survey_rows": sv_n, "target_availability": f(avail, 3),
             "timeline": timeline, "qc": qc,
             "signoff": so.value if so else None}
 

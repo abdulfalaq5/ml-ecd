@@ -78,3 +78,16 @@ def test_hole_md_rule_gw339_window_inside_cleanout():
     hole = pd.Series([5357.0, 5360.0, 5400.0, 5420.0], index=idx)
     s = pd.Series(np.full(4, 10.3), index=idx)
     assert apply_mw_changes(s, ch, hole, table, 10).tolist() == [9.0, 9.0, 9.0, 9.0]
+
+
+def test_refresh_mw_hole_after_late_upload(monkeypatch):
+    """MW diisi sebelum data jam itu di-upload: kedalaman tersimpan diperbarui setelah data masuk (BEKA 00257 11 Des)."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+
+    from app.core import data
+    rows = [NS(ts=datetime(2026, 12, 11, h, tzinfo=timezone.utc), hole_md=2257.26) for h in (5, 11, 15)]
+    depth = {5: 2257.4, 11: 2505.2, 15: None}
+    monkeypatch.setattr(data, "hole_at", lambda db, wid, ts: depth[ts.hour])
+    assert data.refresh_mw_hole(NS(scalars=lambda q: rows), 30) == 1
+    assert [r.hole_md for r in rows] == [2257.26, 2505.2, 2257.26]         # selisih kecil & tanpa data: tidak diubah

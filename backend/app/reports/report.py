@@ -137,7 +137,7 @@ def forecast_summary(db: Session, well: Well, params: dict) -> dict:
             "section": r["section"], "cfg": r["cfg"], "has_actual": r["has_actual"], "metrics": r["metrics"], "regression": r["regression"],
             "plan_table": [{"no": i + 1, "operasi": OP_LABEL.get(s.op, s.op), "jam": s.hours, "target_md_ft": s.to_md, "flow_gpm": s.flow,
                             "rpm": s.rpm, "wob_klb": s.wob if s.op == "drill" else None, "rop_ft_jam": s.rop if s.op == "drill" else None, "mw_ppg": s.mw} for i, s in enumerate(body.plan)],
-            "connections": body.connections, "hourly": r["hourly"], "params": params, "window": r["window"], "spp_last": r["spp_last"],
+            "connections": body.connections, "hourly": r["hourly"], "params": params, "window": r["window"], "spp_last": r["spp_last"], "ecd_last": r["ecd_last"],
             "chart": {"t_cut": r["t_cut"], "summary": r["summary"], "timeline": _thin(r["timeline"]), "history": _thin(r["history"]),
                       "continuous": _thin(r["continuous"]), "actual": _thin(r["actual"]), "profile": r["profile"]}}
 

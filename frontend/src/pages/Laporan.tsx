@@ -262,8 +262,8 @@ function ForecastReport({ s }: { s: any }) {
       <Kpi l={t("Akhir rencana")} v={`${ft(fc.md_end)} ft`} s={t("{p0} · {p1} sambung pipa{p2}", { p0: wib(fc.end, true), p1: fc.connections, p2: "" })} />
       {g && <Kpi l={t("R² ramalan vs terukur")} v={n(g.r2, 3)} s={t("MAE {p0} · \"ECD tetap\" {p1} ppg", { p0: n(m?.mae, 3), p1: n(m?.mae_persist, 3) })} color="#7C4DD8" />}
     </div>
-    {s.window && <div style={{ margin: "12px 0" }}><ForecastNumbers w={s.window} spp={s.spp_last} /></div>}
-    {s.window && s.chart?.profile && <><h3>{t("Mud weight window")}</h3><WindowChart profile={s.chart.profile} timeline={s.chart.timeline} window={s.window} height={460} /></>}
+    {s.window && <div style={{ margin: "12px 0" }}><ForecastNumbers w={s.window} spp={s.spp_last} last={s.ecd_last} /></div>}
+    {s.window && s.chart?.profile && <><h3>{t("Mud weight window")}</h3><WindowChart profile={s.chart.profile} timeline={s.chart.timeline} window={s.window} history={s.chart.history} height={460} /></>}
     <h3>{t("Rencana operasi")}</h3>
     <table><thead><tr><th>#</th><th>{t("Operasi")}</th><th>{t("Jam")}</th><th>{t("Target MD (ft)")}</th><th>{t("Flow (gpm)")}</th><th>{t("RPM")}</th><th>{t("WOB (klb)")}</th><th>{t("ROP (ft/jam)")}</th><th>{t("MW (ppg)")}</th></tr></thead>
       <tbody>{(s.plan_table || []).map((r: any) => <tr key={r.no}><td>{r.no}</td><td>{t(r.operasi)}</td><td className="mono">{v(r.jam, 1)}</td><td className="mono">{v(r.target_md_ft)}</td><td className="mono">{v(r.flow_gpm)}</td><td className="mono">{v(r.rpm)}</td><td className="mono">{v(r.wob_klb, 1)}</td><td className="mono">{v(r.rop_ft_jam)}</td><td className="mono">{v(r.mw_ppg, 2)}</td></tr>)}</tbody></table>

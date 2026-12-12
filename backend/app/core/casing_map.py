@@ -69,6 +69,8 @@ HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di tra
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
 GR_PREFS = ["GGCE", "GRGC", "GR", "GRC", "GRD", "GAPI", "SGR", "CGR", "HGR", "ECGR", "GR_EDTC", "GRS"]
 CAL_PREFS = ["CLDC", "CALI", "CAL", "HCAL", "C1", "CALX", "DCAL", "CALS", "LCAL", "CAL1", "CALIPER"]
+# resistivity paling dalam dulu (info litologi/fluida di track; tidak membuat alert)
+RES_PREFS = ["HLLD", "LLD", "RLA5", "AT90", "AHT90", "AF90", "ILD", "RT", "RDEP", "RESD", "P40H", "P40L", "A40H", "P28H", "P16H", "HART"]
 CASING_FOR_HOLE = {26.0: '20"', 17.5: '13-3/8"', 12.25: '9-5/8"', 8.5: '7"', 6.125: '4-1/2"'}
 
 
@@ -101,7 +103,7 @@ def trajectory(sv: pd.DataFrame, vs_az: float | None = None) -> tuple[pd.DataFra
 
 # ---------------------------------------------------------------- OH log
 def parse_oh_log(content: bytes, filename: str) -> dict:
-    """LAS wireline: kolom depth + GR + caliper. Depth meter dikonversi ke ft. Disimpan per 0,5 ft."""
+    """LAS wireline / LWD: kolom depth + GR + caliper + resistivity. Depth meter dikonversi ke ft. Disimpan per 0,5 ft."""
     from ..ingest.parser import parse_las, _to_num   # noqa: PLC0415
     pt = parse_las(content, filename)
     raw = pt.raw
@@ -114,24 +116,27 @@ def parse_oh_log(content: bytes, filename: str) -> dict:
         cal = next((m for m in names if m.startswith("CAL") or m.startswith("HCAL")), None)
     if gr is None:
         gr = next((m for m in names if "GR" in m), None)
+    res = pick(RES_PREFS)
     if cal is None and gr is None:
         raise ValueError(f"Tidak ada kurva GR / caliper. Kurva di file: {', '.join(names)}")
     d = _to_num(raw[names[dname]])
     if units.get(dname, "") in ("M", "METER", "METRE", "MTR"):
         d = d * 3.28084
     df = pd.DataFrame({"md": d, "gr": _to_num(raw[names[gr]]) if gr else np.nan,
-                       "cal": _to_num(raw[names[cal]]) if cal else np.nan}).dropna(subset=["md"])
+                       "cal": _to_num(raw[names[cal]]) if cal else np.nan,
+                       "res": _to_num(raw[names[res]]) if res else np.nan}).dropna(subset=["md"])
     if units.get(cal or "", "") in ("MM",):
         df["cal"] = df["cal"] / 25.4
     elif units.get(cal or "", "") in ("CM",):
         df["cal"] = df["cal"] / 2.54
+    df["res"] = df["res"].where(df["res"] > 0).clip(0.1, 10000)      # skala log; 60.000 HLLS = jenuh di casing
     df = df[(df["md"] > 0)].sort_values("md")
     df["md"] = (df["md"] * 2).round() / 2
     df = df.groupby("md", as_index=False).mean()
     if df.empty:
         raise ValueError("File log tidak berisi data")
     return {"md": [round(x, 1) for x in df["md"]], "gr": [_f(x, 1) for x in df["gr"]], "cal": [_f(x, 2) for x in df["cal"]],
-            "gr_curve": gr, "cal_curve": cal, "md_min": float(df["md"].min()), "md_max": float(df["md"].max())}
+            "res": [_f(x, 2) for x in df["res"]], "gr_curve": gr, "cal_curve": cal, "res_curve": res, "md_min": float(df["md"].min()), "md_max": float(df["md"].max())}
 
 
 # ---------------------------------------------------------------- interval helpers (port dari tool klien)
@@ -267,6 +272,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         c = np.where(np.isfinite(c_raw) & (c_raw > o["invalid_cal"]), c_raw, np.nan)
         ug_cut, wo_cut = bit - o["ug_margin"], bit + o["wo_margin"]
         tracks["log"] = {"md": lm.tolist(), "gr": [_f(x, 1) for x in g], "cal": [_f(x, 2) for x in c_raw],
+                         "res": [x for x, k in zip(log["res"], sel) if k] if log.get("res") else [], "res_curve": log.get("res_curve"),
                          "ug_cut": ug_cut, "wo_cut": wo_cut,
                          "invalid": intervals(lm, np.isfinite(c_raw) & (c_raw <= o["invalid_cal"]), 1, 10)}
         if np.isfinite(c).any():

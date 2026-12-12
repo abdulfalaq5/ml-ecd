@@ -1,7 +1,7 @@
 """Akses data time/depth + tabel pendukung (MW, survey, PPFG) sebagai DataFrame."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -84,6 +84,30 @@ def load_mw_changes(db: Session, well_id: int) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=["ts", "mw", "hole_md", "remark"])
     df["ts"] = pd.to_datetime(df["ts"], utc=True)
     return df
+
+
+def hole_at(db: Session, well_id: int, ts: datetime) -> float | None:
+    """Hole depth tercapai saat ts, tahan glitch (hole_reached_robust atas 72 j sebelumnya; GW339 16 Nov mentah
+    9.909 ft padahal TD 5.651). None bila tidak ada data."""
+    from .features import hole_reached_robust   # noqa: PLC0415  features mengimpor modul ini
+    df = load_time(db, well_id, ts - timedelta(hours=72), ts, bucket_s=60, channels=["hole_depth", "bit_depth", "flow_in"])
+    if df.empty or df["hole_depth"].notna().sum() == 0:
+        return None
+    h = hole_reached_robust(df["hole_depth"], bit=df["bit_depth"], flow=df["flow_in"]).dropna()
+    return float(h.iloc[-1]) if len(h) else None
+
+
+def refresh_mw_hole(db: Session, well_id: int, since: datetime | None = None) -> int:
+    """Hitung ulang kedalaman isian MW berwaktu sesudah data waktu bertambah: MW sering diisi sebelum file jam itu
+    di-upload, jadi hole_md tersimpan = ujung data lama (BEKA 00257 11 Des 22:30: 2.257 ft, sebenarnya 2.695 ft)."""
+    q = select(MudWeightChange).where(MudWeightChange.well_id == well_id)
+    n = 0
+    for r in db.scalars(q.where(MudWeightChange.ts >= since) if since else q):
+        h = hole_at(db, well_id, r.ts)
+        if h is not None and (r.hole_md is None or abs(h - r.hole_md) > 0.5):
+            r.hole_md = h
+            n += 1
+    return n
 
 
 def load_survey(db: Session, well_id: int) -> pd.DataFrame:

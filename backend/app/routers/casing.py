@@ -151,7 +151,7 @@ def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user
 
 def _log_out(x: OhLog) -> dict:
     d = x.data or {}
-    return {"id": x.id, "filename": x.filename, "gr_curve": d.get("gr_curve"), "cal_curve": d.get("cal_curve"),
+    return {"id": x.id, "filename": x.filename, "gr_curve": d.get("gr_curve"), "cal_curve": d.get("cal_curve"), "res_curve": d.get("res_curve"),
             "md_min": d.get("md_min"), "md_max": d.get("md_max"), "uploaded_by": x.uploaded_by,
             "created_at": x.created_at.isoformat() if x.created_at else None}
 
@@ -172,7 +172,7 @@ async def upload_log(wid: int, file: UploadFile = File(...), note: str = Form(""
         raise HTTPException(400, f"Log tidak terbaca: {e}")
     x = OhLog(well_id=wid, filename=file.filename or "log.las", data=data, note=note, uploaded_by=u.username)
     db.add(x)
-    audit(db, u.username, "oh_log_upload", f"{w.name}: {x.filename} GR={data['gr_curve']} CAL={data['cal_curve']} "
+    audit(db, u.username, "oh_log_upload", f"{w.name}: {x.filename} GR={data['gr_curve']} CAL={data['cal_curve']} RES={data['res_curve']} "
           f"{data['md_min']:.0f}–{data['md_max']:.0f} ft")
     db.commit()
     return _log_out(x)

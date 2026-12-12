@@ -146,7 +146,8 @@ export default function DataUpload() {
               <thead><tr><th>{t("Record")}</th><th>{t("File")}</th><th>{t("Baris")}</th><th>{t("Rentang")}</th>{can("well_delete") && <th>{t("Aksi (Admin)")}</th>}</tr></thead>
               <tbody>{RECS.map(([k, l]) => { const c = d?.completeness?.[k]; return (
                 <tr key={k}><td>{l}</td><td className="mono">{c?.files ?? "—"}</td><td className="mono">{c?.rows?.toLocaleString() ?? "—"}</td>
-                  <td className="small">{c ? (c.t0 ? `${wib(c.t0, true)} → ${wib(c.t1, true)}` : t("{p0} → {p1} ft", { p0: ft(c.d0), p1: ft(c.d1) })) : <span style={{ color: "#E07A10" }}>{t("belum ada")}</span>}</td>
+                  <td className="small">{c ? (c.t0 ? `${wib(c.t0, true)} → ${wib(c.t1, true)}` : t("{p0} → {p1} ft", { p0: ft(c.d0), p1: ft(c.d1) })) : <span style={{ color: "#E07A10" }}>{t("belum ada")}</span>}
+                    {k === "4_depth" && d?.mw_timed && <div>{t("+ {p0} isian per waktu, sampai {p1} ft ({p2}, {p3} ppg)", { p0: d.mw_timed.rows, p1: ft(d.mw_timed.hole_md), p2: wib(d.mw_timed.t1, true), p3: n(d.mw_timed.mw) })}</div>}</td>
                   {can("well_delete") && <td>{c?.rows ? <RecordActions well={well} rec={k} label={l} onDone={() => { q.reload(); files.reload(); reloadWells(); }} /> : null}</td>}</tr>); })}</tbody>
             </table>
           </div>
@@ -465,7 +466,7 @@ function MWChangesCard({ wellId, canEdit, changes, onSaved }: { wellId: number; 
       <Err e={err} />
       {(cur.length > 0 || editing) && (
         <table className="plan" style={{ marginTop: 6 }}>
-          <thead><tr><th>{t("Mulai (WIB)")}</th><th>{t("MW (ppg)")}</th><th>{t("Sumber / catatan")}</th>{editing && <th />}</tr></thead>
+          <thead><tr><th>{t("Mulai (WIB)")}</th>{!editing && <th>{t("Hole depth (ft)")}</th>}<th>{t("MW (ppg)")}</th><th>{t("Sumber / catatan")}</th>{editing && <th />}</tr></thead>
           <tbody>
             {cur.map((r, i) => editing ? (
               <tr key={i}>
@@ -475,7 +476,7 @@ function MWChangesCard({ wellId, canEdit, changes, onSaved }: { wellId: number; 
                 <td><button className="danger" onClick={() => setRows(cur.filter((_, j) => j !== i))}>×</button></td>
               </tr>
             ) : (
-              <tr key={i}><td className="mono">{wib(changes[i]?.ts, true)}</td><td className="mono">{n(Number(r.mw))}</td><td className="muted small">{r.remark}</td></tr>
+              <tr key={i}><td className="mono">{wib(changes[i]?.ts, true)}</td><td className="mono">{ft(changes[i]?.hole_md)}</td><td className="mono">{n(Number(r.mw))}</td><td className="muted small">{r.remark}</td></tr>
             ))}
           </tbody>
         </table>

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..core import depth_ref
-from ..core.data import load_survey
+from ..core.data import load_survey, refresh_mw_hole
 from ..db import engine
 from ..models import CHANNELS, AuditLog, IngestFile, MudWeight, PPFGRow, PPFGVersion, Survey, Well
 from .parser import EmptyFile, ParsedTable, canonicalize, iter_files, mnemonics, parse_bytes
@@ -205,6 +205,9 @@ def store(db: Session, well: Well, pt: ParsedTable, sha: str, user: str, mode: s
         rec.qc = [*rec.qc, {"level": "warn", "title": "Mud weight belum ada",
                             "text": "ECD ⓥ belum bisa dihitung untuk sumur ini. Isi MW manual di Data & Upload → Mud weight, "
                                     "atau upload file MW (Rec 04)."}]
+    if pt.record == 1 and pt.basis == "time" and rec.t_start is not None:
+        db.flush()
+        refresh_mw_hole(db, well.id, rec.t_start)
     db.add(AuditLog(username=user, action="ingest",
                     detail=f"{well.name}: {pt.filename} Rec {pt.record:02d} {pt.basis} {rec.rows} baris"))
     db.commit()

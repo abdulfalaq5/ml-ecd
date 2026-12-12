@@ -6,10 +6,11 @@ import { EChart } from "./ui";
 
 /** ECD Forecast bergaya Live Monitor (klien 12 Des): track bertumpuk, aktual 3 jam → ramalan, semua skala di kiri, strip kedalaman di bawah. */
 type Pal = Record<string, string>;
+// batas bawah ungu: kuning dikira ECD virtual (oranye) oleh klien 12 Des
 const DARK: Pal = { bg: "#0E141B", grid: "#1C2732", line: "#33414F", text: "#D6E0EA", muted: "#8594A3", tint: "rgba(255,154,60,0.05)",
-  ecd: "#FF9A3C", meas: "#F4F7FA", mw: "#5AA2FF", fg: "#FF5D63", low: "#E3B93C", safe: "#2BC275", flow: "#35D0E6", spp: "#F77FB0", rpm: "#4ADE80", wob: "#B18CFF", rop: "#8FA0B2", bit: "#F4F7FA", hole: "#5AA2FF" };
+  ecd: "#FF9A3C", meas: "#F4F7FA", mw: "#5AA2FF", fg: "#FF5D63", low: "#B9A2FF", safe: "#2BC275", flow: "#35D0E6", spp: "#F77FB0", rpm: "#4ADE80", wob: "#B18CFF", rop: "#8FA0B2", bit: "#F4F7FA", hole: "#5AA2FF" };
 const LIGHT: Pal = { bg: "#FFFFFF", grid: "#EEF1F5", line: "#C9D2DB", text: C.text, muted: C.muted, tint: "rgba(232,113,10,0.04)",
-  ecd: C.ecd, meas: "#1B2430", mw: C.mw, fg: C.fg, low: C.sfg, safe: "#1E9E5A", flow: "#0E9AAE", spp: "#D63A7A", rpm: "#1E9E5A", wob: C.pp, rop: "#7A8694", bit: "#1B2430", hole: C.mw };
+  ecd: C.ecd, meas: "#1B2430", mw: C.mw, fg: C.fg, low: C.pp, safe: "#1E9E5A", flow: "#0E9AAE", spp: "#D63A7A", rpm: "#1E9E5A", wob: C.pp, rop: "#7A8694", bit: "#1B2430", hole: C.mw };
 
 type Sc = { id: string; name: string; unit: string; color: string; track: number; d: number; inverse?: boolean };
 const SCALES: Sc[] = [
@@ -42,7 +43,7 @@ export function autoScales(r: any): Record<string, [number, number]> {
   const zero = (minStep: number, ...x: any[]): [number, number] => niceRange(0, Math.max(0, ...nums(...x)) * 1.1, minStep);
   // lonjakan sesaat (mis. WOB saat sambung pipa) tidak menentukan skala: persentil 98 aktual
   const p98 = (x: any) => { const v = nums(x).sort((i, j) => i - j); return v.length ? [v[Math.floor((v.length - 1) * 0.98)]] : []; };
-  const core = nums(tl.ecd_circ_all, tl.mw, tl.ecd_p10, tl.ecd_p90, h.ecd_ok, a.ecd_ok);
+  const core = nums(tl.ecd_circ_all, tl.mw, tl.ecd_p10, tl.ecd_p90, h.ecd_ok, h.ecd_v, a.ecd_ok);
   const lo = Math.min(...core), hi = Math.max(...core);
   // batas formasi ikut skala bila dekat; yang jauh tidak boleh memipihkan garis ECD
   const near = nums(tl.fg_bit, tl.fg_oh, tl.lower_oh, tl.lower_bit).filter((v) => v > lo - 1.5 && v < hi + 2);
@@ -125,22 +126,38 @@ export function liveOption(r: any, sc: Record<string, [number, number]>, off: Re
     S.push(area("_safe", runs(T.length, (i) => { const b = g2(i), f = f2(i); return b == null || f == null || b >= f ? null : [[T[i], b], [T[i], f]]; }), P.safe, dark ? 0.16 : 0.12, ax));
     S.push(area("_band", runs(T.length, (i) => (tl.ecd_p10?.[i] == null || !tl.pumps[i] ? null : [[T[i], tl.ecd_p10[i]], [T[i], tl.ecd_p90[i]]])), P.ecd, dark ? 0.26 : 0.18, { ...ax, z: 1 }));
   }
-  line("flow", [...z(H, h.flow_in), ...z(T, tl.flow)], P.flow, { lineStyle: { color: P.flow, width: 1.3 } });
-  line("spp", z(H, h.spp), P.spp, { lineStyle: { color: P.spp, width: 1.3 } });
+  line("flow", [...z(H, h.flow_in), ...z(T, tl.flow)], P.flow, { lineStyle: { color: P.flow, width: 1.1, opacity: 0.6 } });
+  line("spp", z(H, h.spp), P.spp, { lineStyle: { color: P.spp, width: 1.1, opacity: 0.6 } });
   line("ppg", z(T, T.map((_, i) => f2(i))), P.fg, { lineStyle: { color: P.fg, width: 2 } });
   line("ppg", z(T, T.map((_, i) => g2(i))), P.low, { lineStyle: { color: P.low, width: 1.6, type: "dashed" } });
   line("ppg", [...z(H, h.mw), ...z(T, tl.mw)], P.mw, { lineStyle: { color: P.mw, width: 2 } });
   const meas = (X: number[], v: any[]) => X.map((x, i) => [x, v[i]]).filter((p) => p[1] != null);
   const mh = h.ecd_ok ? meas(H, h.ecd_ok) : [], ma = a?.ecd_ok ? meas(A, a.ecd_ok) : [];
-  for (const m of [mh, ma]) add("ppg", { type: "scatter", data: m, symbolSize: 3, itemStyle: { color: P.meas }, z: 4, silent: true });
+  // ECD aktual jarang (update tiap beberapa menit): garis putus bila jeda > 6 menit, supaya sambungan pipa tidak tersambung
+  const gaps = (m: any[][]) => m.flatMap((p, i) => (i && p[0] - m[i - 1][0] > 360e3 ? [[m[i - 1][0] + 1, null], p] : [p]));
+  for (const m of [mh, ma]) line("ppg", gaps(m), P.meas, { showSymbol: true, symbol: "circle", symbolSize: 3, lineStyle: { color: P.meas, width: 1 }, z: 6, silent: true });
+  line("ppg", z(H, h.ecd_v), P.ecd, { lineStyle: { color: P.ecd, width: 3.4 }, z: 5 });
   line("ppg", z(T, tl.ecd), P.ecd, { lineStyle: { color: P.ecd, width: 2.8 }, z: 5 });
   // angka ECD sepanjang garis, seperti angka PWD di layar rig
   const step = (x1 - x0) / 16, tag: any[] = [];
-  for (let x = x0 + step / 2; x < x1; x += step) {
+  for (let x = x0 + step / 2; x < x1 - step * 1.6; x += step) {
     const past = x < cut, src = past ? mh : T.map((v, i) => [v, tl.op[i] === "sambung" || tl.op[i] === "static" ? null : tl.ecd[i]]).filter((q) => q[1] != null);
     const i = at(src.map((q) => q[0] as number), x, step / 2); if (i >= 0) tag.push({ value: src[i], label: { color: past ? P.meas : P.ecd } });
   }
   add("ppg", { type: "scatter", data: tag, symbolSize: 1, silent: true, z: 6, label: { show: true, position: "top", distance: 7, fontSize: 10.5, fontWeight: 600, textBorderColor: P.bg, textBorderWidth: 3, formatter: (p: any) => n(p.value[1]) } });
+
+  // nama garis langsung di grafik (klien: "kurva merah / kuning itu apa?")
+  const names = (id: string, X: number, list: [string, any[], string, string][]) => add(id, { type: "scatter", symbolSize: 1, silent: true, z: 7, data: list.flatMap(([text, v, c, position]) => {
+    const i = v.reduce((k: number, y: any, j: number) => (y != null && T[j] <= X ? j : k), -1);
+    return i < 0 ? [] : [{ value: [T[i], v[i]], label: { show: true, formatter: text, color: c, position, distance: 6, align: "right", fontSize: 11, fontWeight: 700, textBorderColor: P.bg, textBorderWidth: 3 } }];
+  }) });
+  const circ = T.map((_, i) => (tl.op[i] === "sambung" || tl.op[i] === "static" ? null : tl.ecd[i]));
+  names("ppg", x1 - (x1 - x0) * 0.005, [["FG min", T.map((_, i) => f2(i)), P.fg, "top"], [t("batas PP / SFG"), T.map((_, i) => g2(i)), P.low, "bottom"], ["MW", tl.mw, P.mw, "bottom"], [`ECD ⓥ ${n(nums(circ).slice(-1)[0])}`, circ, P.ecd, "top"]]);
+
+  // FG jauh di atas skala ECD: sebut nilainya, jangan memipihkan garis ECD
+  const fgs = nums(T.map((_, i) => f2(i))), top = sc.ppg[1];
+  if (fgs.length && Math.min(...fgs) > top) add("ppg", { type: "scatter", symbolSize: 1, silent: true, z: 7, data: [{ value: [x1 - (x1 - x0) * 0.005, top], label: { show: true, position: "bottom", distance: 4, align: "right", color: P.fg, fontSize: 11, fontWeight: 700, textBorderColor: P.bg, textBorderWidth: 3,
+    formatter: t("FG min {p0}–{p1} ppg ↑ di atas skala", { p0: n(Math.min(...fgs)), p1: n(Math.max(...fgs)) }) } }] });
 
   // track 2 & 3
   line("rop", [...z(H, h.rop), ...z(T, tl.rop)], P.rop, { lineStyle: { color: P.rop, width: 1 }, areaStyle: { color: P.rop, opacity: 0.35 }, z: 1 });
@@ -148,6 +165,7 @@ export function liveOption(r: any, sc: Record<string, [number, number]>, off: Re
   line("md", [...z(H, h.hole_depth), ...z(T, tl.hole_depth)], P.hole, { lineStyle: { color: P.hole, width: 2.4 } });
   line("md", [...z(H, h.bit_depth), ...z(T, tl.bit_depth)], P.bit, { lineStyle: { color: P.bit, width: 1.6, type: "dashed" } });
   line("margin", z(T, tl.margin_fg), P.fg); line("margin", z(T, tl.margin_pp), P.low);
+  names("margin", x1 - (x1 - x0) * 0.005, [["FG min − ECD", tl.margin_fg || [], P.fg, "top"], [t("ECD − batas PP / SFG"), tl.margin_pp || [], P.low, "top"]]);
   if (nums(tl.margin_fg, tl.margin_pp).length) add("margin", { type: "line", data: [[cut, 0], [x1, 0]], showSymbol: false, silent: true, lineStyle: { color: P.muted, width: 1, type: "dotted" } });
   if (a) for (const [id, k] of [["flow", "flow_in"], ["spp", "spp"], ["rpm", "rpm"], ["wob", "wob"], ["md", "bit_depth"]] as const)
     line(id, z(A, a[k]), P[id === "md" ? "bit" : id], { lineStyle: { color: P[id === "md" ? "bit" : id], width: 1, type: "dotted", opacity: 0.75 } });
@@ -164,11 +182,11 @@ export function liveOption(r: any, sc: Record<string, [number, number]>, off: Re
     const q = past ? h : tl, g = (key: string) => q[key]?.[i];
     const im = past ? at(mh.map((m) => m[0] as number), x, 600e3) : -1;
     return `<b>${wib(new Date(x).toISOString(), true)}</b> · ${past ? t("aktual") : `${t("ramalan")} · ${OP[tl.op[i]]?.[0] || ""}`}`
-      + (past ? row(t("ECD terukur"), im >= 0 ? mh[im][1] : null, P.meas, "ppg") : row("ECD", tl.ecd[i], P.ecd, tl.ecd_p10?.[i] != null ? `ppg (P10–P90 ${n(tl.ecd_p10[i])}–${n(tl.ecd_p90[i])})` : "ppg"))
-      + row("MW", g("mw"), P.mw, "ppg") + (past ? "" : row("FG", f2(i), P.fg, "ppg") + row("max(PP,SFG)", g2(i), P.low, "ppg") + row(t("Margin ke FG"), tl.margin_fg?.[i], P.fg, "ppg") + row(t("Margin bawah"), tl.margin_pp?.[i], P.low, "ppg"))
+      + (past ? row(t("ECD aktual (PWD)"), im >= 0 ? mh[im][1] : null, P.meas, "ppg") + row("ECD ⓥ", h.ecd_v?.[i], P.ecd, "ppg") : row("ECD ⓥ", tl.ecd[i], P.ecd, tl.ecd_p10?.[i] != null ? `ppg (P10–P90 ${n(tl.ecd_p10[i])}–${n(tl.ecd_p90[i])})` : "ppg"))
+      + row("MW", g("mw"), P.mw, "ppg") + (past ? "" : row("FG min", f2(i), P.fg, "ppg") + row(t("Batas bawah max(PP,SFG)"), g2(i), P.low, "ppg") + row("FG min − ECD", tl.margin_fg?.[i], P.fg, "ppg") + row(t("ECD − batas PP / SFG"), tl.margin_pp?.[i], P.low, "ppg"))
       + row("Flow", g(past ? "flow_in" : "flow"), P.flow, "gpm", 0) + (past ? row("SPP", g("spp"), P.spp, "psi", 0) : "") + row("RPM", g("rpm"), P.rpm, "", 0) + row("WOB", g("wob"), P.wob, "klb", 1) + row("ROP", g("rop"), P.rop, "ft/h", 0)
       + row("Hole", g("hole_depth"), P.hole, "ft", 0) + row("Bit", g("bit_depth"), P.bit, "ft", 0)
-      + (k >= 0 ? `<br/><i>${t("data asli")}</i>` + row(t("ECD terukur"), a.ecd_ok?.[k], P.meas, "ppg") + row("Flow", a.flow_in?.[k], P.flow, "gpm", 0) + row("Bit", a.bit_depth?.[k], P.bit, "ft", 0) : "");
+      + (k >= 0 ? `<br/><i>${t("data asli")}</i>` + row(t("ECD aktual (PWD)"), a.ecd_ok?.[k], P.meas, "ppg") + row("Flow", a.flow_in?.[k], P.flow, "gpm", 0) + row("Bit", a.bit_depth?.[k], P.bit, "ft", 0) : "");
   };
   return {
     animation: false, backgroundColor: P.bg, textStyle: { color: P.text }, grid: grids, xAxis, yAxis, series: S,
@@ -212,8 +230,9 @@ export function ForecastLive({ r, title, children }: { r: any; title: string; ch
               {([0, 1] as const).map((i) => <input key={i} type="number" step="any" aria-label={`${s.name} ${i ? "max" : "min"}`} value={edit[s.id]?.[i] ?? ""} placeholder={String(auto[s.id][i])} onChange={(e) => set(s.id, i, e.target.value)} />)}
             </div>))}
           <button onClick={() => { setEdit({}); setOff({}); }}>{t("Skala otomatis")}</button>
-          <div className="fcl-keys">{key(P.meas, t("ECD terukur"), true)}{key(P.ecd, t("ECD ramalan"))}{key(P.ecd + "66", "P10–P90")}{key(P.mw, "MW")}{key(P.fg, t("FG terkecil"))}{key(P.low, t("Batas bawah max(PP,SFG)"), true)}{key(P.safe + "66", t("Window aman"))}</div>
+          <div className="fcl-keys">{key(P.meas, t("ECD aktual (PWD)"))}{key(P.ecd, t("ECD ⓥ virtual / ramalan"))}{key(P.ecd + "66", "P10–P90")}{key(P.mw, "MW")}{key(P.fg, t("FG min (batas loss)"))}{key(P.low, t("Batas bawah max(PP,SFG)"), true)}{key(P.safe + "66", t("Window aman"))}</div>
           {closed && <p className="small" style={{ color: P.fg, margin: "6px 0 0" }}>{t("Window tertutup: batas bawah tertinggi open hole di atas FG terendah, jadi tidak ada satu ECD yang aman untuk seluruh open hole.")}</p>}
+          <p className="fcl-mut small">{t("ECD ⓥ sebelum jam mulai = yang tampil di Live Monitor (dikalibrasi ke PWD). Panel bawah: margin = jarak ECD ke batas, bukan nilai FG.")}</p>
           <p className="fcl-mut small">{t("SPP hanya aktual, belum diramalkan.")}{r.actual ? " " + t("Garis titik-titik = data asli sesudah jam mulai.") : ""}</p>
         </div>
         <div style={{ minWidth: 0 }}><EChart option={option} height={782} bg={P.bg} /></div>

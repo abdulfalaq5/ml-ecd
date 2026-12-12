@@ -27,7 +27,7 @@ export const tipRows = (ps: any[], head: string) =>
     .map((p) => `<br/>${p.marker}${p.seriesName}: <b>${Number(p.value[1]).toFixed(2)}</b>`).join("");
 
 /** Mud weight window per kedalaman: area aman di antara max(PP, SFG) dan FG, MW dan ECD (P10–P90) di dalamnya. */
-export function WindowChart({ profile: p, timeline: tl, window: w, height = 520 }: { profile: any; timeline: any; window: any; height?: number }) {
+export function WindowChart({ profile: p, timeline: tl, window: w, history: h, height = 520 }: { profile: any; timeline: any; window: any; history?: any; height?: number }) {
   const opt = useMemo(() => {
     const N = p.md.length;
     const low = p.md.map((_: number, i: number) => { const v = [p.pp[i], p.sfg[i]].filter((x) => x != null); return v.length ? Math.max(...v) : null; });
@@ -40,12 +40,14 @@ export function WindowChart({ profile: p, timeline: tl, window: w, height = 520 
     const col = (arr: any[]) => p.md.map((m: number, i: number) => [arr[i], m]);
     const T = tl.t.map((_: string, i: number) => i).filter((i: number) => !cased && tl.bit_depth[i] >= y0 && tl.ecd_circ_all[i] != null);
     const moving = b.md - a.md > 5;
+    // ECD aktual (PWD) sebelum jam mulai, hanya saat bit di dasar: titik saat tripping bukan ECD kedalaman itu
+    const act: number[][] = cased || !h?.ecd_ok ? [] : h.ecd_ok.flatMap((v: any, i: number) => (v != null && v > lo && h.bit_depth[i] >= y0 && h.hole_depth[i] - h.bit_depth[i] < 30 && (h.flow_in?.[i] ?? 0) > 50 ? [[v, h.bit_depth[i]]] : []));
     const ln = (name: string, data: any[], color: string, width = 2, type = "solid", o: any = {}) => ({ name, type: "line", data, showSymbol: false, lineStyle: { color, width, type }, itemStyle: { color }, ...o });
     const tag = (x: number, y: number, text: string, color: string, position: string) => ({ value: [x, y], symbolSize: 11, itemStyle: { color, borderColor: "#fff", borderWidth: 2 },
       label: { show: true, formatter: text, position, color: "#fff", backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } });
     return {
-      animation: false, grid: { left: 58, right: 20, top: 58, bottom: 44 },
-      legend: { top: 0, left: 0, right: 70, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(cased ? [] : [t("ECD ramalan"), "ECD P10–P90"])] },
+      animation: false, grid: { left: 58, right: 20, top: 78, bottom: 44 },
+      legend: { top: 0, left: 0, right: 70, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(act.length ? [t("ECD aktual (PWD)")] : []), ...(cased ? [] : [t("ECD ⓥ ramalan"), "ECD P10–P90"])] },
       tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line", axis: "y" }, formatter: (ps: any[]) => {
         const i = Math.max(0, Math.min(N - 1, Math.round(((ps[0]?.axisValue ?? y0) - y0) / (y1 - y0) * (N - 1))));
         const r = (l: string, v: any, c: string) => (v == null ? "" : `<br/><span style="color:${c}">●</span> ${l}: <b>${n(v)}</b>`);
@@ -65,11 +67,12 @@ export function WindowChart({ profile: p, timeline: tl, window: w, height = 520 
         ...(cased ? [] : [area("ECD P10–P90", moving ? runs(T.length, (k) => { const i = T[k]; return [[tl.ecd_p10[i], tl.bit_depth[i]], [tl.ecd_p90[i], tl.bit_depth[i]]]; })
           : [[[[b.ecd_p10, b.md - (y1 - y0) * 0.008], [b.ecd_p90, b.md - (y1 - y0) * 0.008]], [[b.ecd_p10, b.md + (y1 - y0) * 0.008], [b.ecd_p90, b.md + (y1 - y0) * 0.008]]]], C.ecd, 0.3, { z: 3 })]),
         ln("MW", cased ? [[b.mw, y0], [b.mw, y1]] : [[a.mw, y0], ...(a.md >= y0 ? [[a.mw, a.md]] : []), ...T.map((i: number) => [tl.mw[i], tl.bit_depth[i]])], C.mw, 2.6, "solid", { z: 4 }),
-        ...(cased ? [] : [ln(t("ECD ramalan"), T.map((i: number) => [tl.ecd_circ_all[i], tl.bit_depth[i]]), C.ecd, 3.2, "solid", { z: 5 })]),
-        { name: "_tag", type: "scatter", z: 6, data: cased ? [tag(b.mw, (y0 + y1) / 2, `${t("MW statis")} ${n(b.mw)}`, C.mw, "left")] : [tag(b.ecd, b.md, `ECD ${n(b.ecd)}`, C.ecd, "right"), tag(b.mw, b.md, `MW ${n(b.mw)}`, C.mw, "left")] },
+        ...(cased ? [] : [ln(t("ECD ⓥ ramalan"), T.map((i: number) => [tl.ecd_circ_all[i], tl.bit_depth[i]]), C.ecd, 3.2, "solid", { z: 5 })]),
+        ...(act.length ? [{ name: t("ECD aktual (PWD)"), type: "scatter", data: act, symbolSize: 5, itemStyle: { color: "#1B2430" }, z: 5, silent: true }] : []),
+        { name: "_tag", type: "scatter", z: 6, data: cased ? [tag(b.mw, (y0 + y1) / 2, `${t("MW statis")} ${n(b.mw)}`, C.mw, "left")] : [tag(b.ecd, b.md, `ECD ⓥ ${n(b.ecd)}`, C.ecd, "right"), tag(b.mw, b.md, `MW ${n(b.mw)}`, C.mw, "left")] },
       ],
     };
-  }, [p, tl, w]);
+  }, [p, tl, w, h]);
   return (<>
     {w.in_casing && <p className="note" style={{ marginTop: 0 }}>{t("Bit masih di dalam casing (shoe {p0} ft): yang berlaku di open hole adalah MW statis, jadi ECD di bit tidak digambar di window.", { p0: ft(w.shoe_md) })}</p>}
     {w.shoe_md == null && <p className="note" style={{ marginTop: 0 }}>{t("Shoe belum diisi atau lebih dalam dari lubang saat ini: batas open hole di atas bit belum diperhitungkan.")}</p>}
@@ -87,18 +90,18 @@ function Tile({ l, a, b, u, d = 2, color, s }: { l: string; a: any; b: any; u: s
 }
 
 /** Angka awal → akhir rencana: hidraulika dan pressure window. */
-export function ForecastNumbers({ w, spp }: { w: any; spp?: any }) {
+export function ForecastNumbers({ w, spp, last }: { w: any; spp?: any; last?: any }) {
   const a = w.start, b = w.end;
   return (
     <div>
       <h3 style={{ marginTop: 0 }}>{t("Hidraulika, awal → akhir rencana")}</h3>
       <div className="fc-tiles">
         <Tile l="MW" a={a.mw} b={b.mw} u="ppg" color={C.mw} />
-        <Tile l={t("ECD sirkulasi")} a={a.ecd} b={b.ecd} u="ppg" color={C.ecd} s={t("P10–P90 akhir: {p0}–{p1}", { p0: n(b.ecd_p10), p1: n(b.ecd_p90) })} />
+        <Tile l={t("ECD ⓥ ramalan")} a={a.ecd} b={b.ecd} u="ppg" color={C.ecd} s={t("P10–P90 akhir: {p0}–{p1}", { p0: n(b.ecd_p10), p1: n(b.ecd_p90) }) + (last ? " · " + t("aktual terakhir {p0}", { p0: n(last.ppg) }) : "")} />
         <Tile l="ECD − MW" a={a.apl} b={b.apl} u="ppg" />
         <Tile l={t("Tekanan hidrostatik")} a={a.hydrostatic_psi} b={b.hydrostatic_psi} u="psi" d={0} />
         <Tile l="Annular pressure loss" a={a.apl_psi} b={b.apl_psi} u="psi" d={0} />
-        <Tile l="BHCP" a={a.bhcp_psi} b={b.bhcp_psi} u="psi" d={0} s={t("gradien {p0} psi/ft", { p0: n(b.gradient_psi_ft, 3) })} />
+        <Tile l={t("BHCP (tekanan dasar lubang saat sirkulasi)")} a={a.bhcp_psi} b={b.bhcp_psi} u="psi" d={0} s={t("gradien {p0} psi/ft", { p0: n(b.gradient_psi_ft, 3) })} />
       </div>
       <h3>{t("Pressure window")}</h3>
       {b.fg == null && b.lower_oh == null ? <p className="note">{t("Margin tidak dihitung: PPFG tidak dipilih atau belum ada.")}</p> : (
@@ -121,11 +124,12 @@ export function forecastText(f: any): string {
   const ar = (x: any, y: any, u: string, d = 2) => `${x == null ? "—" : n(x, d)} → ${y == null ? "—" : n(y, d)} ${u}`;
   const has = b.fg != null || b.lower_oh != null, cased = f.window.in_casing;
   const L: string[] = [`*ML ECD Forecast – ${f.well || "—"} | ${f.model || "—"}*`, `${ft(a.md)} → ${ft(b.md)} ft MD · ${wib(s.start, true)} → ${wib(s.end, true)}`, "",
-    `*${t("Hidraulika (awal → akhir)")}*`, `• MW: ${ar(a.mw, b.mw, "ppg")}`, `• ECD: ${ar(a.ecd, b.ecd, "ppg")} (P10–P90 ${n(b.ecd_p10)}–${n(b.ecd_p90)})`, `• ECD − MW: ${ar(a.apl, b.apl, "ppg")}`,
-    `• ${t("Tekanan hidrostatik")}: ${ar(a.hydrostatic_psi, b.hydrostatic_psi, "psi", 0)}`, `• Annular pressure loss: ${ar(a.apl_psi, b.apl_psi, "psi", 0)}`, `• BHCP: ${ar(a.bhcp_psi, b.bhcp_psi, "psi", 0)}`];
+    `*${t("Hidraulika (awal → akhir)")}*`, `• MW: ${ar(a.mw, b.mw, "ppg")}`, ...(f.ecd_last ? [`• ${t("ECD aktual terakhir: {p0} ppg @ {p1} ft ({p2})", { p0: n(f.ecd_last.ppg), p1: ft(f.ecd_last.md), p2: wib(f.ecd_last.t, true) })}`] : []),
+    `• ${t("ECD ⓥ (virtual / ramalan)")}: ${ar(a.ecd, b.ecd, "ppg")} (P10–P90 ${n(b.ecd_p10)}–${n(b.ecd_p90)})`, `• ECD − MW: ${ar(a.apl, b.apl, "ppg")}`,
+    `• ${t("Tekanan hidrostatik")}: ${ar(a.hydrostatic_psi, b.hydrostatic_psi, "psi", 0)}`, `• Annular pressure loss: ${ar(a.apl_psi, b.apl_psi, "psi", 0)}`, `• BHCP (Bottom Hole Circulating Pressure): ${ar(a.bhcp_psi, b.bhcp_psi, "psi", 0)}`];
   if (f.spp_last) L.push(`• ${t("SPP aktual terakhir: {p0} psi @ {p1} gpm", { p0: n(f.spp_last.psi, 0), p1: n(f.spp_last.flow, 0) })}`);
   if (has) {
-    L.push("", `*${t("Pressure window (awal → akhir)")}*`, ...(cased ? [] : [`• PP: ${ar(a.pp, b.pp, "ppg")}`, `• SFG: ${ar(a.sfg, b.sfg, "ppg")}`]), `• FG: ${ar(a.fg, b.fg, "ppg")}`,
+    L.push("", `*${t("Pressure window (awal → akhir)")}*`, ...(cased ? [] : [`• PP: ${ar(a.pp, b.pp, "ppg")}`, `• SFG: ${ar(a.sfg, b.sfg, "ppg")}`]), `• FG min: ${ar(a.fg, b.fg, "ppg")}`,
       ...(cased ? [`• ${t("Batas bawah open hole")}: ${ar(a.lower_oh, b.lower_oh, "ppg")}`] : [`• ${t("Margin ECD − PP")}: ${ar(a.m_pp, b.m_pp, "ppg")}`, `• ${t("Margin ECD − SFG")}: ${ar(a.m_sfg, b.m_sfg, "ppg")}`]), `• ${t("Margin FG − ECD")}: ${ar(a.m_fg, b.m_fg, "ppg")}`, `• ${t("Margin statis (pompa mati)")}: ${ar(a.m_static, b.m_static, "ppg")}`);
     if (f.ppfg && f.ppfg.status !== "approved") L.push(`_${t("PPFG v{p0} belum approved: margin hanya untuk uji coba.", { p0: f.ppfg.version })}_`);
   }
