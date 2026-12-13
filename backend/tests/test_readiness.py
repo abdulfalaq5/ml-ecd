@@ -48,3 +48,30 @@ def test_depth_spike_does_not_fake_short_survey():
     f.iloc[:2, f.columns.get_loc("hole_depth")] = 26000.0
     r = evaluate(f, SV)
     assert r["status"] == "ready" and codes(r)["depth"] == ("ok", "depth_jump")
+
+
+def test_quality_normal():
+    q = evaluate(frame(), SV)["quality"]
+    assert q["status"] == "ok" and q["med"] == 0.5 and q["notes"] == []
+    assert "quality" not in evaluate(frame(mw=np.nan), SV)
+
+
+def test_quality_spike_flagged_without_changing_readiness():
+    f = frame()
+    f.iloc[:40, f.columns.get_loc("ecd")] = 17.0
+    r = evaluate(f, SV)
+    assert r["status"] == "ready" and r["n_label"] == 1000
+    assert r["quality"]["status"] == "check" and r["quality"]["notes"][0]["v"] == {"n": 40, "pct": 4.0, "max": 17.0}
+    f = frame()
+    f.iloc[:5, f.columns.get_loc("ecd")] = 17.0     # sedikit: disebut saja
+    q = evaluate(f, SV)["quality"]
+    assert q["status"] == "ok" and q["notes"][0]["code"] == "ecd_spike"
+
+
+def test_quality_high_interval_merged():
+    f = frame()
+    f["bit_depth"] = np.linspace(1000, 4999, len(f))
+    f.loc[f.bit_depth.between(2400, 3199.9), "ecd"] = 11.8
+    r = evaluate(f, SV)
+    assert r["status"] == "ready" and r["quality"]["status"] == "check"
+    assert [c["v"] for c in r["quality"]["notes"]] == [{"from": 2400, "to": 3200, "d": 1.8}]

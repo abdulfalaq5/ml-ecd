@@ -3,6 +3,9 @@
 Training tidak berhenti bila data kurang: fitur kosong diisi nilai tengah sumur lain dan baris tanpa MW dibuang. Cek ini
 memakai dataset dan aturan label yang SAMA dengan training (well_frame + labeled), lalu menyatakan apa yang kurang.
 PV/YP, wellbore geometry, dan PPFG bukan fitur model: tidak dicek.
+
+Kualitas label (klien 13 Des: "kualitas data bagaimana") dinilai terpisah dari kelengkapan dan TIDAK mengubah status
+maupun pilihan sumur training: selisih ECD − MW yang tinggi bisa nyata, jadi hanya ditandai untuk dicek manusia.
 """
 from __future__ import annotations
 
@@ -21,9 +24,37 @@ MIN_LABEL = 500          # ±4 jam pompa hidup pada resolusi 30 detik
 MISS = 0.05              # bagian baris berlabel yang boleh kosong
 SURVEY_GAP_FT = 300      # di bawah stasiun terakhir TVD tertahan di nilai stasiun itu (MANGGA 0004: TVD 739 di MD 4.907)
 BELOW_MW = 0.10
+SPIKE_PPG = 3.0          # ECD − MW di atas ini = lonjakan (BEKA-255: ECD 12–19 ppg pada MW 9,3)
+SPIKE_FRAC = 0.01
+HIGH_PPG = 1.5           # median ECD − MW per selang kedalaman; umumnya 0,3–1,2 ppg
+BIN_FT, BIN_MIN = 400, 20
 RIG = {"rpm": "RPM", "wob": "WOB", "rop": "ROP", "hookload": "hookload", "torque": "torque"}
 LABELS = {"rec01": "Rec 01 time base", "rec02": "Rec 02 ECD terukur", "mw": "Mud weight", "label": "Titik siap dilatih",
           "survey": "Survey (Rec 07)", "hole": "Ukuran lubang (Section & lubang)", "quality": "Mutu data", "depth": "Kedalaman"}
+
+
+def label_quality(d: pd.DataFrame) -> dict:
+    """Mutu label ECD dari baris siap latih: status ok / check, sebaran ECD − MW, dan alasan bila perlu dicek."""
+    x = d["ecd"] - d["mw"]
+    spike = x > SPIKE_PPG
+    n = int(spike.sum())
+    notes: list[dict] = []
+    if n:
+        notes.append({"code": "ecd_spike", "status": "warn" if n > SPIKE_FRAC * len(d) else "ok",
+                      "v": {"n": n, "pct": round(100 * n / len(d), 1), "max": round(float(d["ecd"][spike].max()), 1)}})
+    runs: list[dict] = []        # selang berurutan dengan selisih tinggi digabung
+    y = x[~spike]
+    for b, g in y.groupby(d["bit_depth"][~spike] // BIN_FT * BIN_FT):
+        if len(g) < BIN_MIN or g.median() <= HIGH_PPG:
+            continue
+        med = round(float(g.median()), 2)
+        if runs and runs[-1]["to"] == int(b):
+            runs[-1].update(to=int(b) + BIN_FT, d=max(runs[-1]["d"], med))
+        else:
+            runs.append({"from": int(b), "to": int(b) + BIN_FT, "d": med})
+    notes += [{"code": "ecd_high", "status": "warn", "v": r} for r in runs]
+    return {"status": "check" if any(c["status"] == "warn" for c in notes) else "ok", "notes": notes,
+            "p5": round(float(x.quantile(0.05)), 2), "med": round(float(x.median()), 2), "p95": round(float(x.quantile(0.95)), 2)}
 
 
 def evaluate(df: pd.DataFrame, survey: pd.DataFrame) -> dict:
@@ -69,7 +100,8 @@ def evaluate(df: pd.DataFrame, survey: pd.DataFrame) -> dict:
         add("quality", "warn" if below > BELOW_MW * (nb - no_mw) else "ok", "below_mw" if below else "ok", n=below,
             pct=round(100 * below / (nb - no_mw)))
     st = {c["status"] for c in checks}
-    return {"status": "blocked" if "fail" in st else "partial" if "warn" in st else "ready", "n_label": n, "checks": checks}
+    return {"status": "blocked" if "fail" in st else "partial" if "warn" in st else "ready", "n_label": n, "checks": checks,
+            "quality": label_quality(d) if n else None}
 
 
 _cache: dict[int, tuple[str, dict]] = {}
