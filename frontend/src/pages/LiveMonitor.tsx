@@ -5,6 +5,7 @@ import { useApp, useFetch } from "../lib/ctx";
 import { ago, C, ft, n, RATHOLE, STATE_LABEL, wib, toLocalInput } from "../lib/fmt";
 import { EChart, Err, Evidence, Kpi, Level, WellSelect, ZoneTag } from "../components/ui";
 import { buildTracks, CHANNELS, PRESETS } from "../components/tracks";
+import { PHR, PhrLog } from "../components/PhrLog";
 import { DeltaEcd } from "./Overview";
 import { t, reasonText } from "../lib/i18n";
 
@@ -33,7 +34,7 @@ export default function LiveMonitor() {
       <button className="pri" disabled={badRange || (d0 === t0 && d1 === t1)} onClick={() => { setT0(d0); setT1(d1); }}>{t("Terapkan")}</button>
       {badRange && <span className="small" style={{ color: "#E07A10" }}>{t("Waktu akhir harus setelah waktu awal")}</span>}</>
   );
-  const tracks = useMemo(() => PRESETS[preset].map((keys) => ({ title: keys.map((k) => CHANNELS[k].name).join(" · "), ch: keys.map((k) => CHANNELS[k]) })), [preset]);
+  const tracks = useMemo(() => (PRESETS[preset] ?? []).map((keys) => ({ title: keys.map((k) => CHANNELS[k].name).join(" · "), ch: keys.map((k) => CHANNELS[k]) })), [preset]);
   const sn = data?.snapshot; const meta = data?.meta;
   const ppgRange = useMemo<[number, number]>(() => {
     if (!data?.series) return [8, 16];
@@ -42,8 +43,10 @@ export default function LiveMonitor() {
     return [Math.floor(Math.min(...vals) - 0.5), Math.ceil(Math.max(...vals) + 0.5)];
   }, [data]);
   const marks = (data?.detections || []).map((d: any) => ({ t0: d.start, t1: d.end, label: d.label, level: d.level }));
-  const option = useMemo(() => data?.series ? buildTracks(data.series, tracks, { vertical: view === "v", hidden, marks, ppgRange }) : null, [data, tracks, view, hidden, ppgRange]);
-  const allKeys = Array.from(new Set(PRESETS[preset].flat()));
+  const option = useMemo(() => data?.series && preset !== PHR ? buildTracks(data.series, tracks, { vertical: view === "v", hidden, marks, ppgRange }) : null, [data, tracks, view, hidden, ppgRange, preset]);
+  const events = useFetch<any[]>(() => (wellId && preset === PHR ? api.get("/events", { well_id: wellId }) : null), [wellId, preset]);
+  const remarks = useMemo(() => (events.data || []).filter((e) => e.review_status !== "Ditolak"), [events.data]);
+  const allKeys = Array.from(new Set((PRESETS[preset] ?? []).flat()));
   const ecdLabel = sn?.ecd_kind === "m" ? t("ECD terukur (PWD @ bit − {p0} ft)", { p0: sn?.pwd_offset_ft ?? 40 }) : t("ECD ⓥ prediksi (tanpa PWD)");
 
   return (
@@ -92,8 +95,8 @@ export default function LiveMonitor() {
         <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) 320px", alignItems: "start" }}>
           <div className="card">
             <div className="row" style={{ marginBottom: 8 }}>
-              <div className="segs"><button className={"seg" + (view === "h" ? " on" : "")} onClick={() => setView("h")}>{t("Horizontal")}</button><button className={"seg" + (view === "v" ? " on" : "")} onClick={() => setView("v")}>{t("Log format (waktu ↓)")}</button></div>
-              <label className="row small muted">{t("Preset")}<select value={preset} onChange={(e) => setPreset(e.target.value)}>{Object.keys(PRESETS).map((p) => <option key={p}>{p}</option>)}</select></label>
+              {preset !== PHR && <div className="segs"><button className={"seg" + (view === "h" ? " on" : "")} onClick={() => setView("h")}>{t("Horizontal")}</button><button className={"seg" + (view === "v" ? " on" : "")} onClick={() => setView("v")}>{t("Log format (waktu ↓)")}</button></div>}
+              <label className="row small muted">{t("Preset")}<select value={preset} onChange={(e) => setPreset(e.target.value)}>{[...Object.keys(PRESETS), PHR].map((p) => <option key={p}>{p}</option>)}</select></label>
               <span className="sp" />
               <div className="segs"><button className={"seg" + (mode === "rt" ? " on" : "")} onClick={() => setMode("rt")}>{t("Realtime")}</button><button className={"seg" + (mode === "pick" ? " on" : "")} onClick={() => { setMode("pick"); const a = toLocalInput(meta.t0), b = toLocalInput(meta.t1); setT0(a); setT1(b); setD0(a); setD1(b); }}>{t("Picker")}</button></div>
               {mode === "rt" ? (
@@ -103,7 +106,7 @@ export default function LiveMonitor() {
               )}
               {loading && <span className="muted small">{t("memuat…")}</span>}
             </div>
-            <div className="row small" style={{ marginBottom: 6, gap: 6 }}>
+            {preset !== PHR && <div className="row small" style={{ marginBottom: 6, gap: 6 }}>
               {allKeys.map((k) => (
                 <label key={k} className="chip" style={{ cursor: "pointer", opacity: hidden[k] ? 0.45 : 1 }}>
                   <input type="checkbox" checked={!hidden[k]} onChange={() => setHidden({ ...hidden, [k]: !hidden[k] })} style={{ margin: 0 }} />
@@ -111,8 +114,10 @@ export default function LiveMonitor() {
                 </label>
               ))}
               <span className="muted">{t("Skala ppg terkunci bersama (ECD · FG · SFG · MW)")}</span>
-            </div>
+            </div>}
             {option && <EChart option={option} height={view === "v" ? 720 : 560} />}
+            {preset === PHR && <PhrLog s={data.series} events={remarks} hidden={hidden} toggle={(k) => setHidden({ ...hidden, [k]: !hidden[k] })}
+              viewKey={`${wellId}|${mode}|${win}|${t0}|${t1}`} atEnd={mode === "rt"} />}
           </div>
           <div className="grid">
             <PressureWindow sn={sn} meta={meta} />

@@ -23,7 +23,7 @@ from ..security import current_user
 router = APIRouter(prefix="/api/wells", tags=["monitor"])
 
 TRACK_COLS = ["bit_depth", "hole_depth", "block_pos", "rop", "hookload", "wob", "torque", "rpm", "spp", "flow_in",
-              "flow_out_pct", "active_pit", "gain_loss", "ecd", "ecd_pred", "ecd_lo", "ecd_hi", "mw", "fg_bit",
+              "flow_out_pct", "active_pit", "gain_loss", "ecd", "anp", "ecd_pred", "ecd_lo", "ecd_hi", "mw", "fg_bit",
               "lower_bit", "fg_oh", "margin_up_bit", "margin_up_oh", "margin_low", "margin_static", "risk",
               "ecd_po", "ecd_po_hi", "spp_excess", "sensor_md"]
 

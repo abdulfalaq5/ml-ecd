@@ -17,7 +17,8 @@ from ..core import depth_ref
 from ..core.data import load_survey, refresh_mw_hole
 from ..db import engine
 from ..models import CHANNELS, AuditLog, IngestFile, MudWeight, PPFGRow, PPFGVersion, Survey, Well
-from .parser import EmptyFile, ParsedTable, canonicalize, iter_files, mnemonics, parse_bytes
+from .parser import EXCEL_EXT, EmptyFile, ParsedTable, canonicalize, iter_files, mnemonics, parse_bytes
+from .ppfg_excel import read_ppfg_excel
 
 log = logging.getLogger("ingest")
 
@@ -273,7 +274,9 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             results.append({"file": name, "status": "duplicate", "message": "sudah pernah di-upload"})
             continue
         try:
-            pt = canonicalize(parse_bytes(name, b), source_tz or settings.source_tz)
+            pt = read_ppfg_excel(name, b, load_survey(db, well.id)) if name.lower().endswith(EXCEL_EXT) else None
+            if pt is None:
+                pt = canonicalize(parse_bytes(name, b), source_tz or settings.source_tz)
             if not allow_other_well:
                 check_well(db, well, pt)
             _depth_label_check(db, well, pt)
@@ -333,7 +336,12 @@ def _depth_ref_check(db: Session, well: Well, pt: ParsedTable) -> None:
     if pt.basis != "depth" or pt.record not in (3, 4) or "md" not in pt.data or pt.data.empty:
         return
     sv = load_survey(db, well.id)
-    ref = depth_ref.detect(pt.record, pt.data, sv, _has_md_col(pt))
+    known = pt.mapped.get("depth_ref")          # Excel PPFG (ppfg_excel.py): acuan kedalaman sudah pasti dari judul kolom
+    if known == "TVD" and len(sv) < 2:
+        pt.notes.append(("warn", "Survey belum ada", "kedalaman file ini TVD dan belum bisa diubah ke MD: sementara disimpan apa "
+                         "adanya. Dipetakan otomatis saat survey (Rec 07) di-upload. Jangan di-approve dulu."))
+        return
+    ref = known or depth_ref.detect(pt.record, pt.data, sv, _has_md_col(pt))
     if ref == "MD":
         return
     pt.mapped = {**pt.mapped, "depth_ref": ref}
@@ -345,6 +353,9 @@ def _depth_ref_check(db: Session, well: Well, pt: ParsedTable) -> None:
     pt.data = depth_ref.to_md(pt.record, pt.data, sv)
     extra = (f" Di bawah survey terakhir ({end:,.0f} ft MD) posisi MD adalah perkiraan dari inklinasi terakhir."
              if pt.data["md"].max() > end + 1 else "")
+    if known == "TVD":
+        pt.notes.append(("info", "TVD diubah ke MD", f"lewat survey: TVD maks {top:,.0f} ft → MD maks {pt.data['md'].max():,.0f} ft.{extra}"))
+        return
     pt.notes.append(("warn", "DEPTH berisi TVD", f"kolom DEPTH berisi TVD (maks {top:,.0f} ft), bukan MD → dipetakan ke MD lewat survey "
                      f"(maks {pt.data['md'].max():,.0f} ft MD).{extra}"))
 

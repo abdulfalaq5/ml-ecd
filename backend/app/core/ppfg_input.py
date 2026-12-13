@@ -16,6 +16,8 @@ from ..security import audit
 
 VALUE_KEYS = ("pp", "sfg", "fg_min", "fg_max")
 LABEL = {"pp": "PP", "sfg": "SFG", "fg_min": "FG min", "fg_max": "FG max"}
+# PP sand depleted bisa jauh di bawah 4 ppg (LIBO SE 91 T_BK5350: 1,4–1,9 ppg dari RFT) dan SFG bisa 0; FG tidak pernah serendah itu
+LIMITS = {"pp": (0, 25), "sfg": (0, 25), "fg_min": (4, 25), "fg_max": (4, 25)}
 STEP_GAP_FT = 0.1   # interval bersambung: titik bawah digeser 0,1 ft supaya nilai berubah bertingkat, bukan miring
 
 
@@ -32,13 +34,14 @@ def _num(v, name: str, i: int, lo: float, hi: float) -> float | None:
 
 
 def clean_intervals(rows: list[dict]) -> list[dict]:
-    """Validasi interval (MD atas–bawah, ppg). Error bila MD terbalik/tumpang tindih, nilai di luar 4–25 ppg,
-    FG min > FG max, atau FG min ≤ PP. Interval tanpa nilai apa pun dibuang."""
+    """Validasi interval (MD atas–bawah, ppg). Error bila MD terbalik/tumpang tindih, nilai di luar LIMITS,
+    FG min > FG max, atau FG min ≤ PP. Interval tanpa nilai apa pun dibuang. `_row` = nomor baris di pesan (Excel)."""
     out = []
     for i, r in enumerate(rows, 1):
+        i = r.get("_row", i)
         a = _num(r.get("md_top"), "MD atas", i, 0, 60000)
         b = _num(r.get("md_bottom"), "MD bawah", i, 0, 60000)
-        vals = {k: _num(r.get(k), LABEL[k], i, 4, 25) for k in VALUE_KEYS}
+        vals = {k: _num(r.get(k), LABEL[k], i, *LIMITS[k]) for k in VALUE_KEYS}
         form = (str(r.get("formation") or "").strip() or None)
         if a is None and b is None and all(v is None for v in vals.values()):
             continue

@@ -118,6 +118,7 @@ export default function DataUpload() {
               {busy && <span className="muted small">{t("memproses…")}</span>}
             </div>
             <p className="note">{t("Format: Navita LAS / CSV (export_las_record_0N…), LAS rig,")}{" "}<b>{t("time-based SLB / Halliburton")}</b>{" "}{t("(LAS / CSV / Excel),")}{" "}<b>{t("survey")}</b>{" "}{t("(CSV / Excel: MD, Inc, Azi; TVD & DLS dihitung bila tidak ada),")}{" "}<b>{t("tabel MW")}</b>{" "}{t("(kedalaman + MW), atau .zip berisi file-file itu. Jenis data dikenali dari nama file / kolom; satuan metrik (m, kN, bar, L/min, SG) dikonversi bila satuannya tertulis. Navita, SLB, dan Halliburton =")}{" "}<b>{t("WIB (UTC+7)")}</b>{t(", jadi biarkan default. Pilih")}{" "}<b>{t("UTC")}</b>{" "}{t("hanya bila suatu file jelas ditulis dalam UTC (waktu yang membawa Z / +07:00 selalu dibaca sesuai offset). Folder inbox:")}{" "}<span className="mono">{t("data/inbox/<nama sumur>/")}</span>{" "}{t("di-scan otomatis tiap 60 dtk.")}</p>
+            <p className="note">{t("PPFG dalam Excel juga bisa di-upload di sini: template PPFG manual (interval MD) atau Stress Profile Geomechanics (TVD, PP, FG, SFG). TVD diubah ke MD lewat survey, jadi upload survey dulu. Tersimpan sebagai draft di Formasi & FG.")}</p>
             {res && (
               <table style={{ marginTop: 8 }}>
                 <thead><tr><th>{t("File")}</th><th>{t("Status")}</th><th>{t("Rec")}</th><th>{t("Basis")}</th><th>{t("Baris")}</th><th>{t("QC")}</th></tr></thead>
