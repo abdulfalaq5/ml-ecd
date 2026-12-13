@@ -91,3 +91,33 @@ def test_parse_lwd_resistivity_no_caliper():
     r = cm.analyze(shoe=1850, td=1990, bit=12.25, mw=9.0, survey=_survey(), ppfg=pd.DataFrame(), drill=pd.DataFrame(),
                    log=old, detections=[], wiper=[])
     assert r["tracks"]["log"]["res"] == []
+
+
+def test_parse_ascii_log_without_template():
+    """Klien 13 Des: file ASCII baru cukup di-upload. CSV / teks berkolom, nama kurva lain, dan zip."""
+    import io
+    import zipfile
+    rows = [(1000 + i * 0.5, 80 + i % 5, 8.6, 12.0) for i in range(300)]
+    csv = ("DEPTH (ft),GR (gAPI),CALI (in),RT (ohm.m)\n" + "\n".join(",".join(map(str, r)) for r in rows)).encode()
+    a = cm.parse_oh_log(csv, "log.csv")
+    assert (a["gr_curve"] is not None and a["cal_curve"] is not None and a["res_curve"] is not None), a
+    assert a["res"][0] == 12.0
+    assert a["md_min"] == 1000 and a["cal"][0] == 8.6
+    tab = ("DEPT\tGR\tCALI\n" + "\n".join("\t".join(map(str, r[:3])) for r in rows)).encode()
+    assert cm.parse_oh_log(tab, "log.asc")["gr"][0] == 80
+    spc = ("DEPT   GR    CALI\n" + "\n".join("   ".join(map(str, r[:3])) for r in rows)).encode()
+    assert cm.parse_oh_log(spc, "log.txt")["cal"][0] == 8.6
+    pre = b"Company: X\nWell: Y\n\nDEPTH GR CALI\nm gAPI in\n" + b"\n".join(b"%.2f %.1f %.2f" % r[:3] for r in rows)
+    m = cm.parse_oh_log(pre, "judul.txt")                       # baris keterangan + baris satuan, depth meter
+    assert abs(m["md_min"] - 3281) < 1 and m["gr"][0] is not None
+    head = ["~V", " VERS. 2.0 :", " WRAP. NO :", "~W", " NULL . -999.25 :", "~C", "DEPT .F :Depth",
+            "XG1 .GAPI :Natural Gamma Ray", "XC1 .IN :Borehole Caliper", "~A"]
+    las = ("\n".join(head + [f" {r[0]} {r[1]} {r[2]}" for r in rows]) + "\n").encode()
+    b = cm.parse_oh_log(las, "x.las")
+    assert b["gr_curve"] == "XG1" and b["cal_curve"] == "XC1"
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("a/x.las", las)
+        f.writestr("baca.txt", "bukan log")
+    got = cm.parse_oh_logs(z.getvalue(), "log.zip")
+    assert [n for n, _ in got] == ["x.las"]

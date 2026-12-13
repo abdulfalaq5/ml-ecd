@@ -167,15 +167,19 @@ async def upload_log(wid: int, file: UploadFile = File(...), note: str = Form(""
     w = _well(db, wid)
     content = await file.read()
     try:
-        data = cm.parse_oh_log(content, file.filename or "log.las")
+        logs = cm.parse_oh_logs(content, file.filename or "log.las")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Log tidak terbaca: {e}")
-    x = OhLog(well_id=wid, filename=file.filename or "log.las", data=data, note=note, uploaded_by=u.username)
-    db.add(x)
-    audit(db, u.username, "oh_log_upload", f"{w.name}: {x.filename} GR={data['gr_curve']} CAL={data['cal_curve']} RES={data['res_curve']} "
-          f"{data['md_min']:.0f}–{data['md_max']:.0f} ft")
+    xs = []
+    for name, data in logs:
+        x = OhLog(well_id=wid, filename=name, data=data, note=note, uploaded_by=u.username)
+        db.add(x)
+        xs.append(x)
+        audit(db, u.username, "oh_log_upload", f"{w.name}: {name} GR={data['gr_curve']} CAL={data['cal_curve']} RES={data['res_curve']} "
+              f"{data['md_min']:.0f}–{data['md_max']:.0f} ft")
     db.commit()
-    return _log_out(x)
+    best = max(xs, key=lambda x: x.data["md_max"] - x.data["md_min"])     # zip berisi beberapa log: pilih yang terpanjang
+    return {**_log_out(best), "n_logs": len(xs)}
 
 
 @router.delete("/{wid}/oh-logs/{lid}")

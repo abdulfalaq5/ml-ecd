@@ -145,4 +145,7 @@ table.plan button.danger { padding: 2px 9px; }
 .fcl.dark { color-scheme: dark; border-color: #22303D; --muted: #8594A3; --border: #22303D; --panel: #141D26; --text: #D6E0EA; }
 .fcl.dark .kpi { background: #141D26; border-color: #22303D; box-shadow: none; } .fcl.dark input, .fcl.dark button { background: #141D26; color: #D6E0EA; border-color: #33414F; }
 .fcl.dark .segs { background: #141D26; border-color: #33414F; } .fcl.dark .seg.on { background: #2F6FD1; color: #fff; }
+.trip h3 { color: inherit; } .trip-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(320px, 3fr) minmax(130px, auto); gap: 14px; align-items: stretch; } .trip .kpi .v { font-size: 28px; }
+.fcl.dark button.pri { background: #2F6FD1; border-color: #2F6FD1; color: #fff; } .fcl.dark select { background: #141D26; color: #D6E0EA; border-color: #33414F; }
+@media (max-width: 900px) { .trip-row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .fcl-body { grid-template-columns: minmax(0, 1fr); } .fcl-side { order: 2; } }

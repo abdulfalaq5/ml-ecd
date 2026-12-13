@@ -19,6 +19,7 @@ Hasil adalah usulan untuk ditinjau RTO, bukan keputusan operasi.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime
 
 import numpy as np
@@ -102,25 +103,87 @@ def trajectory(sv: pd.DataFrame, vs_az: float | None = None) -> tuple[pd.DataFra
 
 
 # ---------------------------------------------------------------- OH log
+def _by_text(curves, words: tuple[str, ...], units: tuple[str, ...], skip: tuple[str, ...] = ()) -> str | None:
+    """Mnemonic di luar daftar: cocokkan dari keterangan kurva (mis. "HSGRD .GAPI : Gamma Ray") + satuannya bila ada."""
+    for c in curves[1:]:
+        txt, u = f"{c.mnem} {c.desc or ''}".upper(), (c.unit or "").upper().replace(".", "").replace("-", "")
+        if any(w in txt for w in words) and not any(w in txt for w in skip) and (not u or any(u.startswith(x) for x in units)):
+            return c.mnem.upper()
+    return None
+
+
+def parse_oh_logs(content: bytes, filename: str) -> list[tuple[str, dict]]:
+    """Satu file log (.las .asc .txt .csv .xlsx) atau .zip berisi beberapa log → [(nama file, data)]. File di dalam zip
+    yang bukan log GR / caliper dilewati; bila tidak ada satu pun yang terbaca, alasannya dilempar."""
+    from ..ingest.parser import iter_files   # noqa: PLC0415
+    out, errs = [], []
+    for name, data in iter_files(filename, content):
+        try:
+            out.append((name, parse_oh_log(data, name)))
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"{name}: {e}")
+    if not out:
+        raise ValueError("; ".join(errs[:3]) or "Tidak ada file log di dalam zip")
+    return out
+
+
+DEPTH_COL = re.compile(r"^(DEPT|DEPTH|MD|MEASURED DEPTH|TDEP)\b", re.I)
+
+
+def _ascii_table(content: bytes) -> bytes:
+    """ASCII bebas → judul kolom di baris pertama: baris keterangan di atasnya dibuang, spasi pemisah dijadikan tab."""
+    lines = content.decode("utf-8-sig", errors="replace").splitlines()
+    for i, ln in enumerate(lines[:200]):
+        if not any(c in ln for c in ",;\t"):
+            ln = re.sub(r"\s+(?=[(\[])", "", ln.strip().lstrip("#~").strip())      # "DEPT (ft)" = satu judul
+            cells = ln.split()
+        else:
+            cells = [c.strip().strip('"') for c in re.split(r"[,;\t]", ln.lstrip("#"))]
+        if len(cells) > 1 and any(DEPTH_COL.match(c) for c in cells):
+            body = lines[i + 1:]
+            if not any(c in lines[i] for c in ",;\t"):
+                return "\n".join(["\t".join(cells)] + ["\t".join(x.split()) for x in body if x.strip()]).encode()
+            return "\n".join([lines[i].lstrip("#")] + [x for x in body if x.strip()]).encode()
+    return content
+
+
 def parse_oh_log(content: bytes, filename: str) -> dict:
-    """LAS wireline / LWD: kolom depth + GR + caliper + resistivity. Depth meter dikonversi ke ft. Disimpan per 0,5 ft."""
-    from ..ingest.parser import parse_las, _to_num   # noqa: PLC0415
-    pt = parse_las(content, filename)
+    """Log wireline / LWD (LAS, atau ASCII berkolom .asc/.txt/.csv/.xlsx): kolom depth + GR + caliper + resistivity.
+    Kurva dikenali dari namanya, lalu dari keterangannya. Depth meter dikonversi ke ft. Disimpan per 0,5 ft."""
+    from ..ingest.parser import parse_bytes, parse_las, _to_num   # noqa: PLC0415
+    if re.search(rb"(?im)^\s*WRAP\s*\.\s*YES", content[:5000]):
+        raise ValueError("LAS format WRAP YES belum didukung: export ulang dengan WRAP NO")
+    las = re.search(rb"(?im)^\s*~A", content) and re.search(rb"(?im)^\s*~C", content)
+    if las:
+        pt = parse_las(content, filename)
+    else:
+        excel = filename.lower().endswith((".xlsx", ".xlsm", ".xls"))
+        pt = parse_bytes(filename, content if excel else _ascii_table(content))
+        for c in pt.curves:                            # "GR (gAPI)" → GR, satuan gAPI
+            m = re.match(r"^(.*?)\s*[(\[]([^)\]]*)[)\]]\s*$", c.mnem)
+            if m and m[1]:
+                c.mnem, c.unit = m[1], c.unit or m[2]
     raw = pt.raw
     names = {c.mnem.upper(): n for c, n in zip(pt.curves, raw.columns)}
     units = {c.mnem.upper(): (c.unit or "").upper() for c in pt.curves}
     dname = pt.curves[0].mnem.upper()
+    if not las:                                       # ASCII bebas: kolom depth tidak selalu pertama, satuan bisa di judul
+        dname = next((m for m in names if DEPTH_COL.match(m)), None)
+        if dname is None:
+            raise ValueError(f"Kolom depth (DEPT / DEPTH / MD) tidak ada. Kolom di file: {', '.join(names)}")
     pick = lambda prefs: next((p for p in prefs if p in names), None)
     gr, cal = pick(GR_PREFS), pick(CAL_PREFS)
     if cal is None:
         cal = next((m for m in names if m.startswith("CAL") or m.startswith("HCAL")), None)
+    if cal is None:
+        cal = _by_text(pt.curves, ("CALIPER", "HOLE DIAMETER"), ("IN", "MM", "CM"), ("VOLUME", "BIT SIZE"))
     if gr is None:
-        gr = next((m for m in names if "GR" in m), None)
-    res = pick(RES_PREFS)
+        gr = next((m for m in names if "GR" in m), None) or _by_text(pt.curves, ("GAMMA",), ("GAPI", "API"))
+    res = pick(RES_PREFS) or _by_text(pt.curves, ("RESISTIVITY",), ("OHM",))
     if cal is None and gr is None:
         raise ValueError(f"Tidak ada kurva GR / caliper. Kurva di file: {', '.join(names)}")
     d = _to_num(raw[names[dname]])
-    if units.get(dname, "") in ("M", "METER", "METRE", "MTR"):
+    if units.get(dname, "") in ("M", "METER", "METERS", "METRE", "METRES", "MTR"):
         d = d * 3.28084
     df = pd.DataFrame({"md": d, "gr": _to_num(raw[names[gr]]) if gr else np.nan,
                        "cal": _to_num(raw[names[cal]]) if cal else np.nan,

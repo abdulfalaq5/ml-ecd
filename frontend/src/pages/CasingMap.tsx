@@ -161,7 +161,7 @@ export default function CasingMap() {
                 <option value="">{t("(tanpa log)")}</option>
                 {init?.logs.map((l: any) => <option key={l.id} value={l.id}>{l.filename} · {ft(l.md_min)}–{ft(l.md_max)} ft</option>)}
               </select></label>
-            {can("upload") && <><input ref={fileRef} type="file" accept=".las,.LAS" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} /><button onClick={() => fileRef.current?.click()}>{t("Upload LAS")}</button></>}
+            {can("upload") && <><input ref={fileRef} type="file" accept=".las,.LAS,.asc,.ASC,.txt,.TXT,.csv,.CSV,.xlsx,.zip" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} /><button onClick={() => fileRef.current?.click()}>{t("Upload log (LAS / ASCII)")}</button></>}
             {inp.log_id && can("well_edit") && <button onClick={delLog} title={t("Hapus log terpilih")}>×</button>}
             {I("team", t("Label tim (opsional)"), 120, "text")}
             <span className="sp" />

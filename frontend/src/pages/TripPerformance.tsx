@@ -1,22 +1,55 @@
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, toLocalInput, wib } from "../lib/fmt";
-import { AX, EChart, Err, Kpi, TIP, WellSelect } from "../components/ui";
+import { EChart, Err, Kpi, WellSelect } from "../components/ui";
 import { t } from "../lib/i18n";
 import { TallyEditor } from "../components/Tally";
 
+/** Palet panel (klien 13 Des: Trip Performance dibuat eye catching seperti Live Monitor / ECD Forecast). */
+const LIGHT = { dark: false, bg: "#FFFFFF", panel: "#FFFFFF", grid: "#EEF1F5", line: "#D5DCE4", text: "#1B2430", muted: "#5B6775", empty: "#F7F9FB",
+  TIH: "#2F6FD1", TOH: "#E07A10", AM: "#5AA9E6", PM: "#1F3A93", target: "#E4572E", shoe: "#8A94A3", open: "rgba(224,122,16,0.06)",
+  red: "#C0362C", inc: "#1F2933", jar: "#8A4B00", pump: "#AAB4C0", nopump: "#1E9E5A" };
+const DARK: typeof LIGHT = { dark: true, bg: "#0E141B", panel: "#141D26", grid: "#1C2732", line: "#33414F", text: "#D6E0EA", muted: "#8594A3", empty: "#111A22",
+  TIH: "#35D0E6", TOH: "#FF9A3C", AM: "#FFD166", PM: "#5AA2FF", target: "#FF5D63", shoe: "#8FA0B2", open: "rgba(255,154,60,0.07)",
+  red: "#FF5D63", inc: "#F4F7FA", jar: "#FFD166", pump: "#8594A3", nopump: "#4ADE80" };
+type Pal = typeof LIGHT;
+const PalCtx = createContext<Pal>(LIGHT);
+const THEME_KEY = "ecd_trip_theme";
+const axOf = (P: Pal) => ({ axisLine: { lineStyle: { color: P.line } }, axisTick: { lineStyle: { color: P.line } }, axisLabel: { color: P.muted, fontSize: 11 },
+  splitLine: { lineStyle: { color: P.grid } }, nameTextStyle: { color: P.muted, fontSize: 11 } });
+const tipOf = (P: Pal) => ({ trigger: "axis", confine: true, backgroundColor: P.dark ? "#16202B" : "#FFFFFF", borderColor: P.line, textStyle: { color: P.text, fontSize: 12 }, axisPointer: { type: "line", lineStyle: { color: P.muted } } });
+const fade = (c: string, a: string) => ({ type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: c + a }, { offset: 1, color: c + "00" }] });
+const cap1 = (w: string) => w[0].toUpperCase() + w.slice(1);
+
+/** Satu garis per trip (dipisah null): trip berulang di kedalaman yang sama tidak tersambung zig-zag. */
+function perTrip(rows: any[], pt: (s: any) => any[]) {
+  const by = new Map<number, any[]>();
+  rows.forEach((s) => { const g = by.get(s.trip); if (g) g.push(s); else by.set(s.trip, [s]); });
+  return [...by.values()].flatMap((g) => [...[...g].sort((a, b) => a.md - b.md).map(pt), [null, null]]);
+}
+/** Median bergerak 5 stand (2 sebelum, 2 sesudah) dalam satu trip. */
+function med5(rows: any[], val: (s: any) => number | null) {
+  const out: any[] = []; const by = new Map<number, any[]>();
+  rows.filter((s) => val(s) != null).forEach((s) => { const g = by.get(s.trip); if (g) g.push(s); else by.set(s.trip, [s]); });
+  by.forEach((g) => {
+    g.sort((a, b) => a.md - b.md);
+    g.forEach((s, i) => { const w = g.slice(Math.max(0, i - 2), i + 3).map((x) => val(x) as number).sort((a, b) => a - b); out.push([w[Math.floor(w.length / 2)], s.md]); });
+    out.push([null, null]);
+  });
+  return out;
+}
+
 const DIR_COLOR: Record<string, string> = { TIH: "#2F6FD1", TOH: "#E07A10" };
 const DIR_LABEL: Record<string, string> = { TIH: t("Trip in (TIH)"), TOH: t("Trip out (TOH)") };
-const CREW_COLOR: Record<string, string> = { AM: "#5AA9E6", PM: "#1F3A93" };
-const LOC_LABEL: Record<string, string> = { all: "Semua", cased: t("Cased hole"), open: t("Open hole") };
-const TARGET_LINE = "#E4572E";
+const LOC_LABEL: Record<string, string> = { all: t("Semua"), cased: t("Cased hole"), open: t("Open hole") };
 const UNIT_WORD: Record<string, string> = { stand: "stand", joint: "joint" };
 
 // warna kotak selisih: lebih baik = hijau, lebih buruk ≤ 10% = kuning, lebih buruk > 10% = merah
-function vsColor(pct: number | null | undefined, higherBetter: boolean) {
-  if (pct == null) return { bg: t("var(--bg2, #F3F5F8)"), fg: "#3A4552" };
+function vsColor(pct: number | null | undefined, higherBetter: boolean, dark = false) {
+  if (pct == null) return dark ? { bg: "#1C2732", fg: "#D6E0EA" } : { bg: "#F3F5F8", fg: "#3A4552" };
   const worse = higherBetter ? -pct : pct;
+  if (dark) return worse <= 0 ? { bg: "#12372A", fg: "#4ADE80" } : worse <= 10 ? { bg: "#3A2F12", fg: "#FFD166" } : { bg: "#421E22", fg: "#FF8086" };
   if (worse <= 0) return { bg: "#DFF3E4", fg: "#1A7F37" };
   if (worse <= 10) return { bg: "#FFF4D6", fg: "#9A6700" };
   return { bg: "#FDE2E1", fg: "#C0362C" };
@@ -35,7 +68,7 @@ function histogram(vals: number[], bins = 20, cap?: number) {
 /** Kotak target format SLB (klien 10 Des): kode acuan (Rig_Section_P75), Median, "Comparison to Rig's P75".
  *  Rincian acuan (rig, sumur, ukuran lubang, n) di tooltip. */
 function TargetBox({ med, target, source, pct, higherBetter, kind, onSet, mode, rigLabel, isRig, isSection }: any) {
-  const c = vsColor(pct, higherBetter);
+  const P = useContext(PalCtx), c = vsColor(pct, higherBetter, P.dark);
   const who = isRig ? "Rig" : "Well";
   const code = source === "manual" ? t("Target manual") : source === "rig" ? `${who}${isSection ? "_Section" : ""}_${kind}` : `Period_${kind}`;
   const cmp = source === "manual" ? t("Dibanding target manual") : source === "rig"
@@ -45,17 +78,17 @@ function TargetBox({ med, target, source, pct, higherBetter, kind, onSet, mode, 
     ? (mode === "rig" ? t("Acuan rig belum cukup data (min 30)") : t("Target manual belum diisi")) : null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 130 }}>
-      <div title={tip} style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: "6px 8px", textAlign: "center" }}>
+      <div title={tip} style={{ border: `1px solid ${P.line}`, borderRadius: 8, padding: "6px 8px", textAlign: "center" }}>
         <div className="mono" style={{ fontSize: 18 }}>{target == null ? "—" : n(target)}</div>
         <div className="muted small">{code}</div>
         {missing && <div className="small" style={{ color: "var(--warn, #B26B00)", marginTop: 4 }}>{missing}
           {mode === "manual" && onSet && <>{" · "}<a href="#" onClick={(e) => { e.preventDefault(); onSet(); }}>{t("Atur target")}</a></>}</div>}
       </div>
       <div style={{ textAlign: "center" }}>
-        <div className="mono" style={{ fontSize: 26, fontWeight: 600 }}>{med == null ? "—" : n(med)}</div>
+        <div className="mono" style={{ fontSize: 30, fontWeight: 700 }}>{med == null ? "—" : n(med)}</div>
         <div className="muted small">{t("Median")}</div>
       </div>
-      <div style={{ background: c.bg, color: c.fg, borderRadius: 6, padding: "6px 8px", textAlign: "center" }}>
+      <div style={{ background: c.bg, color: c.fg, borderRadius: 8, padding: "6px 8px", textAlign: "center" }}>
         <div className="small">{cmp}</div>
         <div className="mono" style={{ fontSize: 22, fontWeight: 600 }}>{pct == null ? "—" : `${pct > 0 ? "+" : ""}${n(pct, 0)}%`}</div>
       </div>
@@ -64,9 +97,10 @@ function TargetBox({ med, target, source, pct, higherBetter, kind, onSet, mode, 
 }
 
 function KpiRow({ title, unit, hist, chart, box }: any) {
+  const P = useContext(PalCtx);
   return (
-    <div className="card" style={{ padding: 10 }}>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(180px, 1fr) minmax(320px, 3fr) auto", gap: 12, alignItems: "stretch" }}>
+    <div style={{ background: P.panel, border: `1px solid ${P.dark ? "#22303D" : "var(--border)"}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
+      <div className="trip-row">
         <div><h3 style={{ margin: "0 0 4px" }}>{title}</h3>{hist}</div>
         <div><h3 style={{ margin: "0 0 4px" }}>{title}{" "}{t("vs measured depth")}{" "}<span className="muted small">({unit})</span></h3>{chart}</div>
         {box}
@@ -111,11 +145,12 @@ function TargetEditor({ onSaved }: { onSaved: () => void }) {
 }
 
 const TRACK_H = 620;
-const depthY = (lo: number, hi: number) => ({ type: "value", inverse: true, min: lo, max: hi, ...AX, name: t("MD (ft)"), nameLocation: "start",
-  axisLabel: { ...(AX as any).axisLabel, formatter: (v: number) => ft(v) } });
+const depthYof = (P: Pal) => (lo: number, hi: number) => ({ type: "value", inverse: true, min: lo, max: hi, ...axOf(P), name: t("MD (ft)"), nameLocation: "start",
+  axisLabel: { ...axOf(P).axisLabel, formatter: (v: number) => ft(v) } });
 
 /** Log vs depth format SLB hal. 5: kolom T&D | Bending moment | Kecepatan turun | Deviation (DLS & inklinasi). Kedalaman ke bawah. */
-function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: number; stands: any[]; shoe: number | null; shoeLabel: string; word: string; t0?: string; t1?: string }) {
+function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1, dots }: { wellId: number; stands: any[]; shoe: number | null; shoeLabel: string; word: string; t0?: string; t1?: string; dots: boolean }) {
+  const P = useContext(PalCtx), AX = axOf(P), TIP = tipOf(P), depthY = depthYof(P);
   const { can } = useApp();
   const [tally, setTally] = useState("");
   const [editTally, setEditTally] = useState(false);
@@ -130,96 +165,96 @@ function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1 }: { wellId: n
   const pad = useWhole ? 0 : Math.max(100, ((tripHi as number) - (tripLo as number)) * 0.05);
   const lo = useWhole ? 0 : Math.max(0, Math.floor(((tripLo as number) - pad) / 100) * 100);
   const hi = useWhole ? Math.ceil(Math.max(svHi, tripHi ?? 0) / 100) * 100 || 1000 : Math.ceil(((tripHi as number) + pad) / 100) * 100;
-  const shoeMark = shoe ? { symbol: "none", silent: true, data: [{ yAxis: shoe, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: `${shoeLabel} ${ft(shoe)}`, position: "insideStartTop", color: "#5B6775", fontSize: 10 } }] } : undefined;
-  const openArea = shoe ? { silent: true, itemStyle: { color: "rgba(224,122,16,0.06)" }, data: [[{ yAxis: shoe }, { yAxis: hi }]] } : undefined;
+  const shoeMark = shoe ? { symbol: "none", silent: true, data: [{ yAxis: shoe, lineStyle: { color: P.shoe, type: "dashed" }, label: { formatter: `${shoeLabel} ${ft(shoe)}`, position: "insideStartTop", color: P.muted, fontSize: 10 } }] } : undefined;
+  const openArea = shoe ? { silent: true, itemStyle: { color: P.open }, data: [[{ yAxis: shoe }, { yAxis: hi }]] } : undefined;
   const grid = { left: 58, right: 12, top: 56, bottom: 16 };
   const tip = (unit: string) => ({ ...TIP, trigger: "axis", axisPointer: { type: "line", axis: "y" },
     formatter: (ps: any[]) => t("{p0} ft<br/>", { p0: ft(ps[0]?.value?.[1]) }) + ps.filter((p) => p.value?.[0] != null).map((p) => t("{p0}{p1}: {p2} {p3}", { p0: p.marker, p1: p.seriesName, p2: n(p.value[0], 1), p3: unit })).join("<br/>") });
 
   const tnd = {
-    animation: false, grid, tooltip: { ...TIP, trigger: "item", formatter: (p: any) => t("{p0}<br/>{p1} ft · {p2} klb", { p0: p.seriesName, p1: ft(p.value[1]), p2: n(p.value[0], 1) }) },
-    legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 10 },
+    animation: false, grid, tooltip: tip("klb"),
+    legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 10 }, itemWidth: 10, data: ["TIH", "TOH"].filter((d) => stands.some((x) => x.dir === d && x.hk != null)).map((d) => t("{p0} terukur", { p0: d })) },
     xAxis: { type: "value", position: "top", name: t("hookload (klb)"), nameLocation: "middle", nameGap: 22, scale: true, ...AX },
     yAxis: depthY(lo, hi),
     series: [
-      ...["TIH", "TOH"].map((d) => ({ name: t("{p0} terukur", { p0: d }), type: "scatter", symbolSize: 4, itemStyle: { color: DIR_COLOR[d], opacity: 0.75 },
-        data: stands.filter((x) => x.dir === d && x.hk != null).map((x) => [x.hk, x.md]) })),
+      ...["TIH", "TOH"].filter((d) => stands.some((x) => x.dir === d && x.hk != null)).flatMap((d) => [
+        { name: t("{p0} terukur", { p0: d }), type: "line", showSymbol: false, symbolSize: 6, connectNulls: false, lineStyle: { color: (P as any)[d], width: 2 }, itemStyle: { color: (P as any)[d] },
+          data: med5(stands.filter((x) => x.dir === d), (x) => x.hk) },
+        ...(dots ? [{ name: t("{p0} terukur", { p0: d }), type: "scatter", symbolSize: 4, itemStyle: { color: (P as any)[d], opacity: 0.6 }, data: stands.filter((x) => x.dir === d && x.hk != null).map((x) => [x.hk, x.md]) }] : []),
+      ]),
       { name: "shoe", type: "line", data: [], markLine: shoeMark, markArea: openArea, silent: true, showInLegend: false },
     ],
   };
   const devOpt = {
     animation: false, grid: { ...grid, bottom: 44 }, tooltip: tip(""),
-    legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 12, data: [t("Inklinasi (°)"), t("DLS (°/100 ft)")] },
+    legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 10 }, itemWidth: 12, data: [t("Inklinasi (°)"), t("DLS (°/100 ft)")] },
     xAxis: [
       { type: "value", position: "top", min: 0, max: 90, interval: 30, name: t("Inc (°)"), nameLocation: "middle", nameGap: 22, ...AX },
       { type: "value", position: "bottom", min: 0, max: (v: any) => Math.max(5, Math.ceil(v.max)), name: t("DLS (°/100 ft)"), nameLocation: "middle", nameGap: 22, ...AX,
-        axisLine: { show: true, lineStyle: { color: "#C0362C" } }, axisLabel: { color: "#C0362C", fontSize: 11 }, nameTextStyle: { color: "#C0362C", fontSize: 11 }, splitLine: { show: false } },
+        axisLine: { show: true, lineStyle: { color: P.red } }, axisLabel: { color: P.red, fontSize: 11 }, nameTextStyle: { color: P.red, fontSize: 11 }, splitLine: { show: false } },
     ],
     yAxis: depthY(lo, hi),
     series: [
-      { name: t("Inklinasi (°)"), type: "line", xAxisIndex: 0, symbol: "circle", symbolSize: 3, lineStyle: { color: "#1F2933", width: 1.5 }, itemStyle: { color: "#1F2933" },
+      { name: t("Inklinasi (°)"), type: "line", xAxisIndex: 0, showSymbol: false, lineStyle: { color: P.inc, width: 1.5 }, itemStyle: { color: P.inc },
         data: sv.map((x) => [x.inc, x.md]), markLine: shoeMark, markArea: openArea },
-      { name: t("DLS (°/100 ft)"), type: "line", xAxisIndex: 1, step: "end", symbol: "none", lineStyle: { color: "#C0362C", width: 1.5 }, itemStyle: { color: "#C0362C" },
+      { name: t("DLS (°/100 ft)"), type: "line", xAxisIndex: 1, step: "end", symbol: "none", lineStyle: { color: P.red, width: 1.5 }, itemStyle: { color: P.red },
         data: sv.map((x) => [x.dls, x.md]) },
     ],
   };
   const prof = bnd.data?.profile, br: any[] = prof?.rows || [];
   const bline = (key: string, name: string, color: string, w = 1.5) => ({ name, type: "line", symbol: "none", connectNulls: false, lineStyle: { color, width: w }, itemStyle: { color }, data: br.map((x) => [x[key], x.bit]) });
   const bndOpt = {
-    animation: false, grid, tooltip: tip("klbf·ft"), legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 12 },
+    animation: false, grid, tooltip: tip("klbf·ft"), legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 10 }, itemWidth: 12, data: [t("BHA bawah maks"), t("BHA bawah rata-rata"), ...(prof?.jar_from != null ? [t("Jar")] : [])] },
     xAxis: { type: "value", position: "top", min: 0, max: (v: any) => Math.max(30, Math.ceil(v.max / 5) * 5), name: t("bending (klbf·ft)"), nameLocation: "middle", nameGap: 22, ...AX },
     yAxis: depthY(lo, hi),
-    series: [bline("bha_max", t("BHA bawah maks"), "#C0362C"), bline("bha_avg", t("BHA bawah rata-rata"), "#2F6FD1", 1.2), ...(prof?.jar_from != null ? [bline("jar", t("Jar"), "#8A4B00", 1.2)] : []),
+    series: [bline("bha_max", t("BHA bawah maks"), P.red), bline("bha_avg", t("BHA bawah rata-rata"), P.TIH, 1.2), ...(prof?.jar_from != null ? [bline("jar", t("Jar"), P.jar, 1.2)] : []),
       { name: "shoe", type: "line", data: [], markLine: shoeMark, markArea: openArea, silent: true }],
   };
   // Kecepatan turun per stand (klien 10 Des: titik per menit bergerombol): panjang stand / waktu bergerak (out-of-slip → in-slip)
-  const sps = stands.filter((x) => x.dir === "TIH" && x.out_min > 0 && x.ft > 0).map((x) => ({ md: x.md, v: x.ft / x.out_min, t: x.t, pumping: x.pumping }))
-    .sort((a, b) => a.md - b.md);
-  const roll = sps.map((_, i) => { const w = sps.slice(Math.max(0, i - 2), i + 3).map((x) => x.v).sort((a, b) => a - b); return [w[Math.floor(w.length / 2)], sps[i].md]; });
+  const sps = stands.filter((x) => x.dir === "TIH" && x.out_min > 0 && x.ft > 0).map((x) => ({ md: x.md, v: x.ft / x.out_min, pumping: x.pumping, trip: x.trip }));
   const spOpt = {
-    animation: false, grid, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 10 }, itemWidth: 10 },
-    tooltip: { ...TIP, trigger: "item", formatter: (p: any) => p.value[2] ? `${p.seriesName}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} ft/mnt<br/>${wib(p.value[2], true)}` : `${ft(p.value[1])} ft · ${n(p.value[0], 1)} ft/mnt` },
+    animation: false, grid, legend: { type: "scroll", right: 66, top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 10 }, itemWidth: 12 }, tooltip: tip(t("ft/mnt")),
     xAxis: { type: "value", position: "top", min: 0, name: t("turun (ft/mnt)"), nameLocation: "middle", nameGap: 22, ...AX }, yAxis: depthY(lo, hi),
     series: [
-      ...[[false, t("per stand, tanpa pompa"), "#1E9E5A"], [true, t("per stand, sambil memompa"), "#AAB4C0"]].map(([pump, name, color]: any) => ({ name, type: "scatter", symbolSize: 5, itemStyle: { color, opacity: 0.85 },
-        data: sps.filter((x) => !!x.pumping === pump).map((x) => [x.v, x.md, x.t]) })),
-      { name: t("median 5 stand"), type: "line", data: roll, showSymbol: false, lineStyle: { width: 1.5, color: "#2F6FD1" } },
+      ...(dots ? [[false, t("per stand, tanpa pompa"), P.nopump], [true, t("per stand, sambil memompa"), P.pump]].map(([pump, name, color]: any) => ({ name, type: "scatter", symbolSize: 5, itemStyle: { color, opacity: 0.8 },
+        data: sps.filter((x) => !!x.pumping === pump).map((x) => [x.v, x.md]) })) : []),
+      { name: t("median 5 {p0}", { p0: word }), type: "line", data: med5(sps, (x) => x.v), showSymbol: false, connectNulls: false, lineStyle: { width: 2, color: P.nopump }, itemStyle: { color: P.nopump }, markLine: shoeMark, markArea: openArea },
     ],
   };
   const cell = (title: string, sub: string, body: any) => (
-    <div style={{ border: "1px solid var(--line, #D8DEE6)", borderRadius: 6, padding: 6, minWidth: 0 }}>
+    <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.panel, padding: 6, minWidth: 0 }}>
       <div style={{ textAlign: "center", fontWeight: 600 }}>{title}</div>
       <div className="muted small" style={{ textAlign: "center", minHeight: 18 }}>{sub}</div>
       {body}
     </div>);
   return (
-    <div className="card">
+    <div style={{ marginTop: 14 }}>
       <div className="row" style={{ alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <h3 style={{ margin: 0 }}>{t("Log vs depth")}</h3>
         <span className="muted small">{t("format laporan SLB hal. 5 · kedalaman ke bawah · area oranye = open hole (di bawah shoe)")}</span>
         <span className="sp" />
         {(bnd.data?.tallies || []).length > 1 && <select value={tally || bnd.data.tally || ""} onChange={(e) => setTally(e.target.value)}>{bnd.data.tallies.map((x: any) => <option key={x.name} value={x.name}>{x.name}</option>)}</select>}
         {can("well_edit") && <button onClick={() => setEditTally((x) => !x)}>{editTally ? t("Tutup tally") : t("Tally")}</button>}
-        <label className="small row" style={{ gap: 4 }}><input type="checkbox" checked={useWhole} disabled={tripLo == null} onChange={(e) => setWhole(e.target.checked)} />{" "}{t("seluruh sumur")}</label>
+        <label className="small row" style={{ gap: 4 }}><input type="checkbox" checked={useWhole} disabled={tripLo == null} onChange={(e) => setWhole(e.target.checked)} />{" "}{t("seluruh kedalaman sumur")}</label>
       </div>
       <Err e={dev.err || bnd.err} />
       {editTally && <TallyEditor wellId={wellId} onSaved={() => { setTally(""); bnd.reload(); }} />}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginTop: 8 }}>
-        {cell("T&D", t("hookload per {p0} saat bergerak", { p0: word }), <>
-          <EChart option={tnd} height={TRACK_H} />
+        {cell("T&D", t("hookload saat bergerak, median 5 {p0}", { p0: word }), <>
+          <EChart option={tnd} height={TRACK_H} bg={P.bg} />
           <div className="muted small">{t("Kurva model PU / SO / ROT (broomstick) belum tersedia.")}</div></>)}
         {cell(t("Bending moment"), bnd.data?.tally ? t("{p0} · estimasi dari survey", { p0: bnd.data.tally }) : t("estimasi dari survey"), prof ? <>
-          <EChart option={bndOpt} height={TRACK_H} />
+          <EChart option={bndOpt} height={TRACK_H} bg={P.bg} />
           <div className="muted small">{prof.bha_len != null ? t("BHA bawah = bit sampai {p0} ft. ", { p0: n(prof.bha_len, 0) }) : ""}{prof.jar_from != null ? t("Jar {p0}–{p1} ft di atas bit. ", { p0: n(prof.jar_from, 0), p1: n(prof.jar_to, 0) }) : ""}{t("Sumbu kedalaman = posisi bit.")}</div></> : (
-          <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16, background: "#F7F9FB", borderRadius: 4 }}>
+          <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16, background: P.empty, borderRadius: 4 }}>
             {bnd.data?.reason === "no_survey" ? t("Belum ada survey (MD, Inc, Azi) untuk menghitung bending.") : bnd.data?.reason === "no_tally" ? t("Belum ada pipe tally. Isi lewat tombol Tally.") : "…"}
           </div>))}
-        {cell(t("Kecepatan turun"), t("per stand: panjang stand / waktu bergerak (TIH)"), <EChart option={spOpt} height={TRACK_H} />)}
+        {cell(t("Kecepatan turun"), t("panjang {p0} / waktu bergerak (TIH)", { p0: word }), <EChart option={spOpt} height={TRACK_H} bg={P.bg} />)}
         {cell(t("Deviation data"), sv.length ? t("{p0} stasiun survey · Inc maks {p1}° · DLS maks {p2}°/100 ft{p3}", { p0: sv.length, p1: n(dev.data?.inc_max, 1), p2: n(dev.data?.dls_max, 1), p3: dev.data?.dls_computed ? " · DLS dihitung" : "" }) : "", sv.length
-          ? <EChart option={devOpt} height={TRACK_H} />
+          ? <EChart option={devOpt} height={TRACK_H} bg={P.bg} />
           : <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16 }}>{t("Belum ada survey. Upload survey (Navita Rec 07 atau CSV / Excel MD, Inc, Azi) di Data & Upload.")}</div>)}
       </div>
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Bending = M = E·I·κ dari bentuk lubang: tidak bergantung kecepatan, tanpa getaran, buckling, dan efek stabilizer; bukan sensor downhole. Bagian string di luar jangkauan survey tidak dihitung.")}{" "}{t("Deviation: inklinasi (hitam, sumbu 0–90°) dan DLS (merah, °/100 ft, berlaku per interval antar stasiun) dari survey. Default rentang = kedalaman trip di periode terpilih.")}</div>
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Bending = M = E·I·κ dari bentuk lubang: tidak bergantung kecepatan, tanpa getaran, buckling, dan efek stabilizer; bukan sensor downhole. Bagian string di luar jangkauan survey tidak dihitung.")}{" "}{t("Deviation: inklinasi (sumbu atas, 0–90°) dan DLS (merah, °/100 ft, berlaku per interval antar stasiun) dari survey. Default rentang = kedalaman trip di periode terpilih.")}</div>
     </div>
   );
 }
@@ -245,6 +280,10 @@ export default function TripPerformance() {
   const [dir, setDir] = useState<"TIH" | "TOH">("TIH");
   const [loc, setLoc] = useState("all");
   const [showTargets, setShowTargets] = useState(false);
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem(THEME_KEY) !== "light"; } catch { return true; } });
+  const theme = (d: boolean) => { setDark(d); try { localStorage.setItem(THEME_KEY, d ? "dark" : "light"); } catch { /* */ } };
+  const [dots, setDots] = useState(false);       // klien 13 Des: titik per stand di sekitar garis mengganggu → default hanya garis
+  const P = dark ? DARK : LIGHT, AX = axOf(P), TIP = tipOf(P), dirC = (P as any)[dir] as string;
   const { data, err, loading, reload } = useFetch<any>(() => (wellId ? api.get(`/wells/${wellId}/trips`, applied) : null), [wellId, applied]);
   useEffect(() => { setApplied({ t0: "", t1: "", unit, target: tmode, basis }); setT0(""); setT1(""); }, [wellId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (data && !data.empty && !t0) { setT0(toLocalInput(data.t0)); setT1(toLocalInput(data.t1)); } }, [data, t0]);
@@ -276,50 +315,49 @@ export default function TripPerformance() {
     const h = histogram(vals, 20, cap);
     return { animation: false, grid: { left: 36, right: 6, top: 8, bottom: 34 }, tooltip: { ...TIP, trigger: "axis" },
       xAxis: { type: "category", data: h.x, ...AX, name, nameLocation: "middle", nameGap: 22 },
-      yAxis: { type: "value", ...AX, name: "jumlah" }, series: [{ type: "bar", data: h.y, itemStyle: { color: DIR_COLOR[dir] }, barCategoryGap: "10%" }] };
+      yAxis: { type: "value", ...AX, name: t("jumlah") }, series: [{ type: "bar", data: h.y, itemStyle: { color: dirC, borderRadius: [2, 2, 0, 0] }, barCategoryGap: "10%" }] };
   };
-  const shoeLine = data?.shoe_md ? [{ xAxis: data.shoe_md, lineStyle: { color: "#8A94A3", type: "dashed" }, label: { formatter: data.shoe_label || "shoe", color: "#8A94A3" } }] : [];
+  const shoeLine = data?.shoe_md ? [{ xAxis: data.shoe_md, lineStyle: { color: P.shoe, type: "dashed" }, label: { formatter: data.shoe_label || "shoe", color: P.shoe } }] : [];
   /** Garis target. Filter "Semua" dengan target cased & open berbeda: dua segmen (cased sampai shoe, open setelahnya). */
   const tgtLines = (metric: "jph" | "in_min" | "move_min", target: number | null, nd: number) => {
     const by = k?.target_by_loc, shoe = data?.shoe_md;
     const c = by?.cased?.[metric], o = by?.open?.[metric];
     if (by && shoe && c != null && o != null && c !== o && st.length) {
       const mds = st.map((x: any) => x.md), x0 = Math.min(...mds), x1 = Math.max(...mds);
-      const seg = (a: number, b: number, v: number, lbl: string) => [{ coord: [a, v], lineStyle: { color: TARGET_LINE, width: 2, type: "solid" }, label: { formatter: `${lbl} ${n(v, nd)}`, position: "insideEndTop" } }, { coord: [b, v] }];
+      const seg = (a: number, b: number, v: number, lbl: string) => [{ coord: [a, v], lineStyle: { color: P.target, width: 2, type: "solid" }, label: { color: P.target, fontWeight: 600, textBorderColor: P.panel, textBorderWidth: 3, formatter: `${lbl} ${n(v, nd)}`, position: "insideEndTop" } }, { coord: [b, v] }];
       return [...(x0 < shoe ? [seg(x0, shoe, c, t("cased"))] : []), ...(x1 > shoe ? [seg(shoe, x1, o, t("open"))] : [])];
     }
-    return target != null ? [{ yAxis: target, lineStyle: { color: TARGET_LINE, width: 2, type: "solid" }, label: { formatter: n(target, nd) } }] : [];
+    return target != null ? [{ yAxis: target, lineStyle: { color: P.target, width: 2, type: "solid" }, label: { color: P.target, fontWeight: 600, textBorderColor: P.panel, textBorderWidth: 3, position: "insideEndTop", formatter: `Target ${n(target, nd)}` } }] : [];
   };
-  const depthOpt = (key: string, yname: string, target: number | null, cap: number) => ({
-    animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 11 } },
+  const depthOpt = (key: string, target: number | null, cap: number) => ({
+    animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 11 } },
     tooltip: { ...TIP, trigger: "item", formatter: (p: any) => t("{p0}<br/>{p1} ft · {p2}{p3}", { p0: p.seriesName, p1: ft(p.value[0]), p2: n(p.value[1]), p3: p.value[2] ? `<br/>${wib(p.value[2], true)}` : "" }) },
     xAxis: { type: "value", ...AX, name: t("Measured depth (ft)"), nameLocation: "middle", nameGap: 22, scale: true },
-    yAxis: { type: "value", ...AX, name: yname, max: (v: any) => Math.min(Math.ceil(v.max), cap) },
+    yAxis: { type: "value", ...AX, max: (v: any) => Math.min(Math.ceil(v.max), cap) },
     series: [
-      ...["AM", "PM"].map((c) => ({ name: t("{p0} crew", { p0: c }), type: "bar", barWidth: 2, itemStyle: { color: CREW_COLOR[c] },
+      ...["AM", "PM"].map((c) => ({ name: t("{p0} crew", { p0: c }), type: "bar", barWidth: 2, itemStyle: { color: (P as any)[c] },
         data: st.filter((s: any) => s.crew === c && s[key] != null).map((s: any) => [s.md, Math.min(s[key], cap), s.t]) })),
-      { name: target == null ? t("P25 data") : "Target", type: "line", symbol: "none", data: [], markLine: { symbol: "none", silent: true,
+      { name: target == null ? t("P25 data") : "Target", type: "line", itemStyle: { color: P.target }, symbol: "none", data: [], markLine: { symbol: "none", silent: true,
         data: [...tgtLines(key === "in_min" ? "in_min" : "move_min", target, 2), ...shoeLine] } },
     ],
   });
   const jphOpt = useMemo(() => {
     if (!st.length) return null;
     const tgt = k?.target?.jph ?? null;
-    const sorted = [...st].sort((a: any, b: any) => a.md - b.md);
     return {
-      animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, textStyle: { color: "#3A4552", fontSize: 11 } },
-      tooltip: { ...TIP, trigger: "item", formatter: (p: any) => t("{p0}<br/>{p1} ft · {p2} {p3}/jam", { p0: p.seriesName, p1: ft(p.value[0]), p2: n(p.value[1], 1), p3: word }) },
+      animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 11 } },
+      tooltip: { ...TIP, formatter: (ps: any[]) => { const v = ps.filter((p) => p.value?.[1] != null); return v.length ? `${ft(v[0].value[0])} ft<br/>` + v.map((p) => `${p.marker}${p.seriesName}: ${n(p.value[1], 1)} ${t("{p0}/jam", { p0: word })}`).join("<br/>") : ""; } },
       xAxis: { type: "value", ...AX, name: t("Measured depth (ft)"), nameLocation: "middle", nameGap: 22, scale: true },
-      yAxis: { type: "value", ...AX, name: `${word}/jam`, min: 0, max: (v: any) => Math.min(Math.ceil(v.max), 40) },
+      yAxis: { type: "value", ...AX, min: 0, max: (v: any) => Math.min(Math.ceil(v.max), 40) },
       series: [
-        { name: t("Per {p0}", { p0: word }), type: "scatter", symbolSize: 3, itemStyle: { color: DIR_COLOR[dir], opacity: 0.35 }, data: sorted.filter((s: any) => s.jph != null).map((s: any) => [s.md, s.jph]) },
-        { name: t("Rolling 5 {p0}", { p0: word }), type: "line", symbol: "none", connectNulls: false, lineStyle: { color: DIR_COLOR[dir], width: 1.5 },
-          data: sorted.map((s: any) => [s.md, s.jph_roll]) },
-        { name: tgt == null ? t("P75 data") : "Target", type: "line", symbol: "none", data: [], markLine: { symbol: "none", silent: true,
+        ...(dots ? [{ name: t("Per {p0}", { p0: word }), type: "scatter", symbolSize: 4, itemStyle: { color: dirC, opacity: 0.4 }, data: st.filter((s: any) => s.jph != null).map((s: any) => [s.md, s.jph]) }] : []),
+        { name: t("Estimasi (rata-rata 5 {p0})", { p0: word }), type: "line", showSymbol: false, connectNulls: false, itemStyle: { color: dirC }, lineStyle: { color: dirC, width: 2.5 }, areaStyle: { color: fade(dirC, "55") },
+          data: perTrip(st, (s: any) => [s.md, s.jph_roll]) },
+        { name: tgt == null ? t("P75 data") : "Target", type: "line", itemStyle: { color: P.target }, symbol: "none", data: [], markLine: { symbol: "none", silent: true,
           data: [...tgtLines("jph", tgt, 1), ...shoeLine] } },
       ],
     };
-  }, [st, k, dir, word]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [st, k, dir, word, dark, dots]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
   const has = data && !data.empty && Object.keys(data.kpi || {}).length > 0;
@@ -373,46 +411,54 @@ export default function TripPerformance() {
       </div>
       {showTargets && <div className="card" id="trip-targets"><h3>{t("Target trip performance")}</h3><TargetEditor onSaved={reload} /></div>}
       <Err e={err} />
+      {data && !data.empty && <PalCtx.Provider value={P}><div className={`fcl trip${dark ? " dark" : ""}`} style={{ background: P.bg, color: P.text }}>
       {has && (<>
-        <div className="card" style={{ padding: 10 }}>
+        <div style={{ marginBottom: 12 }}>
           <div className="row" style={{ gap: 16, flexWrap: "wrap", alignItems: "center" }}>
             <div className="row" style={{ gap: 4 }}>{(["TIH", "TOH"] as const).map((d) => (
               <button key={d} className={dir === d ? "pri" : ""} disabled={!data.kpi[d]} onClick={() => setDir(d)}>{DIR_LABEL[d]}</button>))}</div>
             <div className="row" style={{ gap: 4 }}>{["all", "cased", "open"].map((l) => (
               <button key={l} className={loc === l ? "pri" : ""} disabled={!locs.includes(l)} onClick={() => setLoc(l)}>{LOC_LABEL[l]}</button>))}</div>
             <span className="muted small">{t("Lingkup:")}{" "}{data.well} · {DIR_LABEL[dir]} · {LOC_LABEL[loc]} · {k?.n ?? 0} {word}</span>
+            <span className="sp" />
+            <label className="small row" style={{ gap: 4 }}><input type="checkbox" checked={dots} onChange={(e) => setDots(e.target.checked)} />{" "}{t("titik per {p0}", { p0: word })}</label>
+            <span className="segs"><button className={`seg${dark ? " on" : ""}`} onClick={() => theme(true)}>{t("Gelap")}</button><button className={`seg${dark ? "" : " on"}`} onClick={() => theme(false)}>{t("Terang")}</button></span>
           </div>
         </div>
-        {!k ? <div className="card muted">{t("Tidak ada")}{" "}{word} {DIR_LABEL[dir]}{" "}{t("di")}{" "}{LOC_LABEL[loc].toLowerCase()}{" "}{t("pada rentang ini.")}</div> : (<>
+        {!k ? <div className="muted">{t("Tidak ada")}{" "}{word} {DIR_LABEL[dir]}{" "}{t("di")}{" "}{LOC_LABEL[loc].toLowerCase()}{" "}{t("pada rentang ini.")}</div> : (<>
           <div className="kpis">
-            <Kpi l={t("Gross trip speed")} v={`${ft(k.gross_ft_h)} ft/jam`} color={vsColor(k.vs.gross_ft_h, true).fg}
+            <Kpi l={t("Gross trip speed")} v={`${ft(k.gross_ft_h)} ${t("ft/jam")}`} color={vsColor(k.vs.gross_ft_h, true, dark).fg}
               s={k.target.gross_ft_h != null ? t("target {p0} ft/jam · {p1}{p2}%", { p0: ft(k.target.gross_ft_h), p1: k.vs.gross_ft_h > 0 ? "+" : "", p2: n(k.vs.gross_ft_h, 0) }) : t("belum ada target")} />
-            <Kpi l={t("Median {p0}/jam", { p0: word })} v={n(k.jph_med, 1)} s={t("{p0} {p1} · {p2} ft dalam {p3} jam", { p0: k.n, p1: word, p2: ft(k.ft), p3: n(k.hours, 1) })} color={DIR_COLOR[dir]} />
-            <Kpi l={t("Median in-slip")} v={`${n(k.in_med)} mnt`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.in_p25_data), p1: n(k.in_p75) })} />
-            <Kpi l={t("Median moving time")} v={`${n(k.move_med)} mnt`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.move_p25_data), p1: n(k.move_p75) })} />
+            <Kpi l={t("Estimasi median {p0}/jam", { p0: word })} v={n(k.jph_med, 1)} s={t("{p0} {p1} · {p2} ft dalam {p3} jam", { p0: k.n, p1: word, p2: ft(k.ft), p3: n(k.hours, 1) })} color={dirC} />
+            <Kpi l={t("Median in-slip")} v={`${n(k.in_med)} ${t("mnt")}`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.in_p25_data), p1: n(k.in_p75) })} />
+            <Kpi l={t("Median moving time")} v={`${n(k.move_med)} ${t("mnt")}`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.move_p25_data), p1: n(k.move_p75) })} />
           </div>
-          {k.notes.length > 0 && <div className="card" style={{ borderLeft: "4px solid #9A6700" }}>
+          {k.notes.length > 0 && <div style={{ background: P.panel, border: `1px solid ${P.line}`, borderLeft: `4px solid ${dark ? "#FFD166" : "#9A6700"}`, borderRadius: 8, padding: "10px 14px", marginBottom: 10 }}>
             <h3 style={{ marginTop: 0 }}>{t("Interpretasi")}</h3>{k.notes.map((t: string, i: number) => <div key={i}>⚠ {t}</div>)}</div>}
-          <KpiRow title={t("{p0} per jam", { p0: word[0].toUpperCase() + word.slice(1) })} unit={`${word}/jam`}
-            hist={<EChart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), `${word}/jam`, 40)} height={210} />}
-            chart={jphOpt && <EChart option={jphOpt} height={210} />}
-            box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title={`${word}/jam`} unit={`${word}/jam`} med={k.jph_med} target={k.target.jph} source={k.target.source?.jph ?? (k.target.manual.jph ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.jph} higherBetter kind={pctl("P75")} />} />
-          <KpiRow title={t("In-slip time")} unit={`menit per ${word}`}
-            hist={<EChart option={histOpt(st.map((s: any) => s.in_min).filter((x: any) => x != null), "menit", 15)} height={210} />}
-            chart={<EChart option={depthOpt("in_min", "menit", k.target.in_min, 15)} height={210} />}
+          <KpiRow title={t("Estimasi {p0} per jam", { p0: word })} unit={t("{p0}/jam", { p0: word })}
+            hist={<EChart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), t("{p0}/jam", { p0: word }), 40)} height={230} bg={P.bg} />}
+            chart={jphOpt && <EChart option={jphOpt} height={230} bg={P.bg} />}
+            box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title={t("{p0}/jam", { p0: word })} unit={t("{p0}/jam", { p0: word })} med={k.jph_med} target={k.target.jph} source={k.target.source?.jph ?? (k.target.manual.jph ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.jph} higherBetter kind={pctl("P75")} />} />
+          <KpiRow title={t("In-slip time")} unit={t("menit per {p0}", { p0: word })}
+            hist={<EChart option={histOpt(st.map((s: any) => s.in_min).filter((x: any) => x != null), t("menit"), 15)} height={230} bg={P.bg} />}
+            chart={<EChart option={depthOpt("in_min", k.target.in_min, 15)} height={230} bg={P.bg} />}
             box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title="in-slip" unit="mnt" med={k.in_med} target={k.target.in_min} source={k.target.source?.in_min ?? (k.target.manual.in_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.in_min} higherBetter={false} kind={pctl("P25")} />} />
-          <KpiRow title={t("Moving time")} unit={`menit per ${word}`}
-            hist={<EChart option={histOpt(st.map((s: any) => s.out_min).filter((x: any) => x != null), "menit", 15)} height={210} />}
-            chart={<EChart option={depthOpt("out_min", "menit", k.target.move_min, 15)} height={210} />}
+          <KpiRow title={t("Moving time")} unit={t("menit per {p0}", { p0: word })}
+            hist={<EChart option={histOpt(st.map((s: any) => s.out_min).filter((x: any) => x != null), t("menit"), 15)} height={230} bg={P.bg} />}
+            chart={<EChart option={depthOpt("out_min", k.target.move_min, 15)} height={230} bg={P.bg} />}
             box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title="moving" unit="mnt" med={k.move_med} target={k.target.move_min} source={k.target.source?.move_min ?? (k.target.manual.move_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.move_min} higherBetter={false} kind={pctl("P25")} />} />
           <div className="muted small" style={{ margin: "0 0 12px" }}>
             {t("Kotak kanan: hijau = lebih baik dari target, kuning = lebih buruk ≤ 10%, merah = lebih buruk > 10%. Moving time naik → drag / restriction / surge; in-slip naik → crew / handling / make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang.")}
           </div>
         </>)}
+      </>)}
+      {wellId && data && !data.empty && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} dots={dots} />}
+      </div></PalCtx.Provider>}
+      {has && (<>
         <div className="card">
           <h3>{t("Daftar trip (")}{data.trips.length})</h3>
           <div style={{ overflowX: "auto" }}>
-            <table><thead><tr><th>{t("Mulai (WIB)")}</th><th>{t("Arah")}</th><th>{t("Jenis trip")}</th><th>{t("Dari → ke (ft)")}</th><th>{t("Jam")}</th><th>{word[0].toUpperCase() + word.slice(1)}</th><th>{word}{t("/jam (median)")}</th><th>{t("Gross ft/jam")}</th><th>{t("ft/jam saat bergerak")}</th><th>{t("In-slip med")}</th><th>{t("Moving med")}</th><th>{t("Berhenti")}</th><th>{t("Pompa")}</th></tr></thead>
+            <table><thead><tr><th>{t("Mulai (WIB)")}</th><th>{t("Arah")}</th><th>{t("Jenis trip")}</th><th>{t("Dari → ke (ft)")}</th><th>{t("Jam")}</th><th>{word[0].toUpperCase() + word.slice(1)}</th><th>{t("Estimasi {p0}/jam (median)", { p0: word })}</th><th>{t("Gross ft/jam")}</th><th>{t("ft/jam saat bergerak")}</th><th>{t("In-slip med")}</th><th>{t("Moving med")}</th><th>{t("Berhenti")}</th><th>{t("Pompa")}</th></tr></thead>
               <tbody>{data.trips.map((t: any, i: number) => (
                 <tr key={i}><td className="mono">{wib(t.start, true)}</td><td style={{ color: DIR_COLOR[t.dir] }}>{t.dir}</td><td><TripLabelCell trip={t} labels={data.trip_labels || {}} canEdit={can("event_label")} onSet={(v) => setLabel(t, v)} /></td><td className="mono">{ft(t.md_from)} → {ft(t.md_to)}</td>
                   <td className="mono">{n(t.hours, 1)}</td><td className="mono">{t.stands}</td><td className="mono">{n(t.jph_med, 1)}</td><td className="mono">{ft(t.ft_per_h)}</td><td className="mono">{ft(t.ft_per_h_moving)}</td>
@@ -423,7 +469,6 @@ export default function TripPerformance() {
           <div className="muted small">{t("Berhenti = in-slip > 15 menit. Pompa = %")}{" "}{word}{" "}{t("yang dipindahkan sambil memompa (pump out / pump in).")}</div>
         </div>
       </>)}
-      {wellId && data && !data.empty && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} />}
       {data && !data.empty && !has && !(data.warnings || []).length && <div className="card muted">{t("Tidak ada trip di rentang ini.")}</div>}
     </>
   );
