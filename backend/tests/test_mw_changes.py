@@ -91,3 +91,16 @@ def test_refresh_mw_hole_after_late_upload(monkeypatch):
     monkeypatch.setattr(data, "hole_at", lambda db, wid, ts: depth[ts.hour])
     assert data.refresh_mw_hole(NS(scalars=lambda q: rows), 30) == 1
     assert [r.hole_md for r in rows] == [2257.26, 2505.2, 2257.26]         # selisih kecil & tanpa data: tidak diubah
+
+
+def test_time_only_mw_without_rec04_holds_in_short_window():
+    # KB 581: Rec 04 dihapus, MW hanya per waktu. Jendela 12 j dimulai 4 hari sesudah isian terakhir -> tetap terbaca
+    table = pd.DataFrame({"md": pd.Series(dtype=float), "mw": pd.Series(dtype=float)})
+    T = lambda h: pd.Timestamp(h, tz="Asia/Jakarta")
+    ch = pd.DataFrame({"ts": [T("2026-09-13 00:25"), T("2026-09-13 15:00"), T("2026-09-17 01:30")],
+                       "mw": [9.4, 9.5, 9.9], "hole_md": [82.0, np.nan, 2500.0]})
+    idx = _idx(3, "2026-09-17 00:00")
+    s, hole = pd.Series(np.nan, index=idx), pd.Series([2327.0, 2400.0, 2500.0], index=idx)
+    assert apply_mw_changes(s, ch, hole, table, 10).tolist() == [9.5, 9.5, 9.9]
+    idx = _idx(2, "2026-09-12 12:00")        # sebelum isian pertama: tetap kosong
+    assert apply_mw_changes(pd.Series(np.nan, index=idx), ch, pd.Series(50.0, index=idx), table, 10).isna().all()

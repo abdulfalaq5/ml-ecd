@@ -170,7 +170,10 @@ def apply_mw_changes(mw_depth: pd.Series, changes: pd.DataFrame | None, hole_rea
     Rec 04 tidak punya titik lebih dalam dengan MW lain → tetap.
 
     Cadangan (perubahan tanpa hole_md, mis. tidak ada data di jam itu): berlaku sampai NILAI MW per kedalaman berubah
-    sesudah ts, hanya dihitung saat lubang baru (di atas puncak sebelumnya)."""
+    sesudah ts, hanya dihitung saat lubang baru (di atas puncak sebelumnya).
+
+    Tabel Rec 04 kosong (KB 581 13 Des: Rec 04 dihapus, MW diisi per waktu saja): tidak ada yang bisa menggantikan,
+    jadi isian berwaktu berlaku sampai isian berikutnya, juga bila isiannya sebelum awal jendela data."""
     if changes is None or not len(changes) or not isinstance(mw_depth.index, pd.DatetimeIndex) or not len(mw_depth):
         return mw_depth
     ch = changes.dropna(subset=["ts", "mw"]).sort_values("ts").reset_index(drop=True)
@@ -195,6 +198,8 @@ def apply_mw_changes(mw_depth: pd.Series, changes: pd.DataFrame | None, hole_rea
     changed[0] = True
     t_dep = pd.Series(np.where(changed, t, np.nan)).ffill().to_numpy()
     use = has & (np.where(has, cts[kk], -np.inf) >= t_dep)
+    if table is not None and not len(table.dropna(subset=["md", "mw"])):
+        use = has
 
     # utama: titik lepas per perubahan dari hole_md
     if "hole_md" in ch and table is not None and len(table) and hole_reached is not None:
