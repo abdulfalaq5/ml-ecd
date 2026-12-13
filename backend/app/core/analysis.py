@@ -10,10 +10,11 @@ from sqlalchemy.orm import Session
 from ..anomaly import detectors
 from ..config import get_settings
 from ..ml.pipeline import CAL_LOOKBACK_H, active_model, predict_frame
+from ..ml.readiness import SPIKE_PPG
 from ..models import MLModel, Setting, Well
 from .alerts import RANK, classify, thresholds
 from .data import active_ppfg, load_mw, load_survey, load_time, time_range
-from .features import add_features
+from .features import PUMPS_ON_STATES, add_features
 from .margins import add_margins
 
 WARMUP = timedelta(hours=2)  # data sebelum t0 untuk baseline detektor (tetap masa lalu)
@@ -60,6 +61,22 @@ def rathole_zone(well: Well, md, ts) -> str | None:
     if md < r["top_md"]:
         return "atas_shoe"
     return "rathole" if md <= r["base_md"] else "bawah_rathole"
+
+
+def delta_ecd_range(df: pd.DataFrame, t0, t1) -> dict | None:
+    """ECD terukur (PWD) − MW selama pompa hidup di rentang t0..t1: nilai tengah dan tertinggi + jamnya (klien 13 Des).
+    Lonjakan > SPIKE_PPG di atas MW (salah baca PWD) tidak ikut, hanya dihitung jumlahnya."""
+    if "ecd" not in df or "mw" not in df:
+        return None
+    d = df[(df.index >= t0) & (df.index <= t1)]
+    d = d[d["ecd"].between(7, 20) & d["mw"].between(7, 20) & d["state"].isin(PUMPS_ON_STATES)]
+    x = (d["ecd"] - d["mw"]).astype(float)
+    spike = x > SPIKE_PPG
+    x = x[~spike]
+    if x.empty:
+        return None
+    return {"med": round(float(x.median()), 2), "max": round(float(x.max()), 2), "max_ts": x.idxmax().isoformat(),
+            "n": int(len(x)), "n_spike": int(spike.sum())}
 
 
 def compute(db: Session, well: Well, t0: datetime | None = None, t1: datetime | None = None,

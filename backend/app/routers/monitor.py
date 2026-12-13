@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core import wellbore as wbg
-from ..core.analysis import compute, f, rathole_zone, series
+from ..core.analysis import compute, delta_ecd_range, f, rathole_zone, series
 from ..core.data import active_ppfg, load_depth_profile, load_mw, load_survey, time_range
 from ..core import incidents as inc
 from ..core.features import STATES
@@ -80,6 +80,7 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
         "fg_bit": f(last.get("fg_bit")), "fg_oh": oh["fg_min"], "fg_oh_md": oh["fg_min_md"],
         "lower_bit": f(last.get("lower_bit")), "lower_oh": oh["lower_max"], "mw": f(last.get("mw")),
         "delta_ecd": f(last.get("ecd_ref") - last.get("mw")) if pd.notna(last.get("ecd_ref")) and pd.notna(last.get("mw")) else None,
+        "delta_range": delta_ecd_range(r["df_full"], r["t0"], r["t1"]),
         "margin_up_bit": f(last.get("fg_bit") - last.get("ecd_ref")) if pd.notna(last.get("fg_bit")) and pd.notna(last.get("ecd_ref")) else None,
         "margin_up_oh": f(oh["fg_min"] - last.get("ecd_ref")) if oh["fg_min"] is not None and pd.notna(last.get("ecd_ref")) else None,
         "margin_low": f(last.get("ecd_ref") - last.get("lower_bit")) if pd.notna(last.get("lower_bit")) and pd.notna(last.get("ecd_ref")) else None,
