@@ -16,6 +16,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from .rotary import RPM_TAGS, TORQUE_TAGS, fix_rotary
+
 NULLS = {"-999.25", "-999.2500", "-999", "-9999", "null", "NULL", "NaN", "nan", ""}
 DT_START = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})[ T]+(\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)")
 FREE_TEXT = {"REMARK", "FORMATION", "FORMATIONNAME", "COMMENT"}   # bisa berisi spasi
@@ -722,6 +724,9 @@ def canonicalize(pt: ParsedTable, source_tz: str) -> ParsedTable:
             if c in df:
                 df[c] = df[c].fillna(0.0)
     if pt.record in (1, 2):
+        cand = {k: {n: _to_num(raw[n]) * _unit_factor(k, c.unit) for c, n in zip(pt.curves, raw.columns)
+                    if c.mnem.strip().upper() in tags} for k, tags in (("rpm", RPM_TAGS), ("torque", TORQUE_TAGS))}
+        pt.notes += fix_rotary(df, cand, mapping)
         spm = [c for c in ("spm1", "spm2", "spm3") if c in df]
         if spm:
             df["spm_total"] = df[spm].sum(axis=1, min_count=1)
