@@ -186,7 +186,10 @@ def add_features(df: pd.DataFrame, mw: pd.DataFrame, survey: pd.DataFrame, secti
     mw_d = pd.Series(asof_step(hole_reached - MW_LAG_FT, mw["md"], mw["mw"]) if len(mw) else np.nan,
                      index=out.index, dtype=float)
     # perubahan MW berbasis waktu (DDR) menimpa sampai MW per kedalaman berubah lagi (displacement di shoe, lumpur baru)
-    out["mw"] = apply_mw_changes(mw_d, mw.attrs.get("changes"), hole_reached, mw, MW_LAG_FT)
+    ch = mw.attrs.get("changes")
+    out["mw"] = apply_mw_changes(mw_d, ch, hole_reached, mw, MW_LAG_FT)
+    # True = MW baris ini dari isian per waktu (aturan yang sama, nilai diganti penanda), untuk label sumber MW
+    out["mw_timed"] = apply_mw_changes(mw_d, ch.assign(mw=-1.0), hole_reached, mw, MW_LAG_FT).eq(-1.0) if ch is not None and len(ch) else False
     from .sections import hole_size_series
     out["hole_size"] = hole_size_series(sections, hole_reached)
     from .sections import section_value_series

@@ -11,13 +11,13 @@ from sqlalchemy.orm import Session
 
 from ..core import wellbore as wbg
 from ..core.analysis import compute, delta_ecd_range, f, rathole_zone, series
-from ..core.data import active_ppfg, load_depth_profile, load_mw, load_survey, time_range
+from ..core.data import active_ppfg, load_depth_profile, load_mw, load_mw_changes, load_survey, time_range
 from ..core import incidents as inc
 from ..core.features import STATES
 from ..core.rathole import analyze as rathole_analyze
 from ..core.margins import lower_bound, open_hole_extremes
 from ..db import get_db
-from ..models import Event, User, Well
+from ..models import Event, MudWeight, User, Well
 from ..security import current_user
 
 router = APIRouter(prefix="/api/wells", tags=["monitor"])
@@ -48,6 +48,18 @@ def _model_out(m):
     if not m:
         return None
     return {"id": m.id, "name": f"ecd-{m.algo} v{m.version}", "status": m.status}
+
+
+def mw_source(db: Session, wid: int, last: pd.Series, ts) -> dict | None:
+    """Asal MW di baris terakhir: isian per waktu (sejak jam isian itu), file Rec 04, atau isian per kedalaman."""
+    if pd.isna(last.get("mw")):
+        return None
+    if bool(last.get("mw_timed")):
+        ch = load_mw_changes(db, wid)
+        ch = ch[ch["ts"] <= ts]
+        return {"kind": "time", "since": ch["ts"].iloc[-1].isoformat() if len(ch) else None}
+    from_file = db.scalar(select(MudWeight.id).where(MudWeight.well_id == wid, MudWeight.file_id.is_not(None)).limit(1))
+    return {"kind": "file" if from_file else "manual", "since": None}
 
 
 @router.get("/{wid}/monitor")
@@ -96,6 +108,7 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
             "data_start": r["data_start"].isoformat(), "data_end": r["data_end"].isoformat(),
             "t0": r["t0"].isoformat(), "t1": r["t1"].isoformat(), "bucket_s": r["bucket_s"],
             "model": _model_out(r["model"]), "valid_features": valid_feats, "total_features": 12, "missing": missing,
+            "mw_source": mw_source(db, wid, last, df.index[-1]),
             "ppfg": {"id": ppfg.id, "version": ppfg.version, "status": ppfg.status, "approved_by": ppfg.approved_by,
                      "approved_at": ppfg.approved_at.isoformat() if ppfg.approved_at else None} if ppfg else None}
     s = series(df, TRACK_COLS)

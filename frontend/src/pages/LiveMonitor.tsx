@@ -71,7 +71,7 @@ export default function LiveMonitor() {
             <span className="chip">{t("Model:")}{" "}{meta.model ? `${meta.model.name} (${meta.model.status})` : t("belum ada model")}</span>
             <span className="chip" style={{ color: meta.missing.length ? "#E07A10" : undefined }}>{t("Fitur valid:")}{" "}{meta.valid_features}/{meta.total_features}{meta.missing.length ? ` · ${meta.missing.join(", ")} ⚠` : ""}</span>
             <span className="chip" style={{ color: meta.ppfg ? undefined : "#E07A10" }}>{t("PPFG:")}{" "}{meta.ppfg ? t("Rec 03 v{p0} · {p1}{p2}", { p0: meta.ppfg.version, p1: meta.ppfg.status, p2: meta.ppfg.approved_by ? " " + meta.ppfg.approved_by : "" }) : t("belum ada approved")}</span>
-            <span className="chip">{t("MW: Rec 04 · effective-from hole depth")}</span>
+            <span className="chip">{!meta.mw_source ? t("MW: belum ada") : meta.mw_source.kind === "time" ? t("MW: isian per waktu · sejak {p0}", { p0: wib(meta.mw_source.since, true) }) : meta.mw_source.kind === "manual" ? t("MW: isian per kedalaman · berlaku sejak hole depth tercapai") : t("MW: Rec 04 · berlaku sejak hole depth tercapai")}</span>
             {meta.rathole && <Link to="/rathole" className="chip" style={{ color: sn.zone === "rathole" ? "#8A4B00" : undefined, borderColor: sn.zone === "rathole" ? RATHOLE : undefined, background: sn.zone === "rathole" ? RATHOLE + "1A" : undefined }}>
               {sn.zone === "rathole" ? t("⚠ Bit di zona rathole") : t("Zona rathole")} {ft(meta.rathole.top_md)}–{ft(meta.rathole.base_md)}{" "}{t("ft")}</Link>}
             {sn.low_conf && <span className="chip" style={{ color: "#B98900" }}>{t("Low confidence")}{sn.ood ? t(" · di luar rentang training") : ""}</span>}

@@ -104,3 +104,16 @@ def test_time_only_mw_without_rec04_holds_in_short_window():
     assert apply_mw_changes(s, ch, hole, table, 10).tolist() == [9.5, 9.5, 9.9]
     idx = _idx(2, "2026-09-12 12:00")        # sebelum isian pertama: tetap kosong
     assert apply_mw_changes(pd.Series(np.nan, index=idx), ch, pd.Series(50.0, index=idx), table, 10).isna().all()
+
+
+def test_features_mark_rows_using_time_based_mw():
+    from app.core.features import add_features
+    idx = _idx(4, "2026-09-17 00:00")
+    df = pd.DataFrame({"hole_depth": 2000.0, "bit_depth": 2000.0, "flow_in": 600.0, "spp": 1800.0, "rpm": 60.0, "rop": 50.0, "wob": 10.0,
+                       "hookload": 100.0, "torque": 5.0, "block_pos": 50.0}, index=idx)
+    table = pd.DataFrame({"md": [0.0], "tvd": [0.0], "mw": [9.8]})
+    sv = pd.DataFrame({"md": [0.0, 3000.0], "tvd": [0.0, 2900.0], "inc": [0.0, 10.0], "azi": 0.0, "dls": 0.0})
+    table.attrs["changes"] = pd.DataFrame({"ts": [idx[2]], "mw": [9.8], "hole_md": [2000.0]})   # nilai sama, sumber beda
+    assert add_features(df, table, sv)["mw_timed"].tolist() == [False, False, True, True]
+    table.attrs["changes"] = None
+    assert not add_features(df, table, sv)["mw_timed"].any()
