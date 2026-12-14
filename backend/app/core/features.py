@@ -56,7 +56,7 @@ def derive_state(df: pd.DataFrame) -> pd.Series:
 def hole_reached_robust(hole: pd.Series, base_ft: float = 200.0, ft_per_h: float = 1000.0, confirm: int = 10,
                         reset_ft: float = 150.0, reset_h: float = 2.0, bit: pd.Series | None = None,
                         flow: pd.Series | None = None, bit_tol_ft: float = 50.0, flow_min: float | None = None,
-                        drilled_ft: float | None = None) -> pd.Series:
+                        drilled_ft: float | None = 50.0) -> pd.Series:
     """Hole depth tertinggi yang sudah dicapai, tahan glitch (kausal, untuk MW effective-from depth).
 
     cummax() polos terkunci selamanya oleh satu spike (mis. 635 → 3634 ft di GW339, 439.386 ft di BDSI 21) sehingga MW
@@ -75,8 +75,8 @@ def hole_reached_robust(hole: pd.Series, base_ft: float = 200.0, ft_per_h: float
     Dengan `bit` / `flow`, lompatan > base_ft + ft_per_h × jeda sejak sampel sebelumnya tidak dikonfirmasi (GW339 15 Nov
     9.909 ft = shifting depth tracking); konfirmasi hanya untuk data yang lanjut sesudah jeda.
 
-    Jalan kembali (`drilled_ft`, usulan 50 ft; None = NONAKTIF, menunggu persetujuan karena mengubah MW / prediksi
-    MINA-2223 +0,20 ppg sejak 7 Des; 24 sumur lain tidak berubah): kedalaman yang ditolak tetap diterima begitu ≥ `drilled_ft` ft BARU terbukti dibor menerus di atas nilai
+    Jalan kembali (`drilled_ft`, None = nonaktif; aktif sejak 14 Des 2026, uji 32 sumur: hanya MW KOTABATAK 00583 yang
+    berubah, 8,6 → 9,3 ppg, MAE v10 0,507 → 0,118): kedalaman yang ditolak tetap diterima begitu ≥ `drilled_ft` ft BARU terbukti dibor menerus di atas nilai
     tercapai (bit di dasar, pompa hidup, maju ≤ ft_per_h). Tanpa ini satu penolakan mengunci filter selamanya, karena semua
     sampel sesudahnya dibandingkan dengan puncak lama (KOTABATAK macet 141 ft dari 2.126; MINA-2223 4.037 dari 4.450).
     Lonjakan palsu tidak lolos: GW339 9.909 ft, BEKA-255 4.470 ft, BEKA 00257 hanya "dibor" 0–20 ft."""

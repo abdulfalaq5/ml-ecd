@@ -167,6 +167,10 @@ export function EChart({ option, height = 300, onReady, notMerge = true, png, bg
   );
 }
 
+/** Latar gradasi area grafik (klien 14 Des: Live Monitor, log PHR, dan Trip Performance senada ECD Forecast). */
+export const grad = (a: string, b: string, horizontal = false) => ({ type: "linear", x: 0, y: 0, x2: horizontal ? 1 : 0, y2: horizontal ? 0 : 1,
+  colorStops: [{ offset: 0, color: a }, { offset: 1, color: b }] });
+
 export const AX = {
   axisLine: { lineStyle: { color: "#D5DCE4" } }, axisTick: { lineStyle: { color: "#D5DCE4" } },
   axisLabel: { color: "#5B6775", fontSize: 11 }, splitLine: { lineStyle: { color: "#EEF1F5" } },

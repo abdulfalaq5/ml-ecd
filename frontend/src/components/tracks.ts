@@ -1,5 +1,6 @@
 import { t as L } from "../lib/i18n";
-import { AX, TIP } from "./ui";
+import { AX, grad, TIP } from "./ui";
+import { area, runs } from "./forecast";
 import { wib, C, LEVEL_COLOR } from "../lib/fmt";
 
 export type Ch = { key: string; name: string; unit: string; color: string; min?: number; max?: number; dash?: boolean; band?: [string, string] };
@@ -36,7 +37,7 @@ export const PRESETS: Record<string, string[][]> = {
 };
 
 type Opt = { vertical?: boolean; hidden?: Record<string, boolean>; marks?: { t0: string; t1?: string; label: string; level: string }[];
-  ppgRange?: [number, number]; cutoff?: string | null; after?: Record<string, any[]> | null };
+  ppgRange?: [number, number]; cutoff?: string | null; after?: Record<string, any[]> | null; tint?: boolean };
 
 /** Bangun option ECharts multi-track (horizontal: waktu → kanan; vertikal: format log, waktu ↓). */
 export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = {}) {
@@ -50,6 +51,7 @@ export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = 
     const start = pad + i * (size + gap);
     grid.push(V ? { left: `${start}%`, width: `${size}%`, top: 54, bottom: 28 } : { left: 64, right: 64, top: `${start + 3}%`, height: `${size - 3}%` });
     const timeAx = { type: "time", gridIndex: i, ...AX, axisLabel: { ...AX.axisLabel, show: V ? i === 0 : i === n - 1, formatter: (v: number) => wib(new Date(v).toISOString()) }, splitLine: { show: true, lineStyle: { color: "#F4F6F9" } }, inverse: V, min: "dataMin", max: "dataMax" };
+    if (o.tint) { const c = tr.ch[0]?.color || C.mw; Object.assign(grid[i], { show: true, borderWidth: 0, backgroundColor: grad(c + "24", c + "06", V) }); }
     const chs = tr.ch.filter((c) => !o.hidden?.[c.key] && s[c.key]);
     const ppgTrack = tr.ch.some((c) => c.unit === "ppg");
     const axes = ppgTrack ? [{ min: o.ppgRange?.[0] ?? 8, max: o.ppgRange?.[1] ?? 16, name: "ppg", key: "__ppg" }] :
@@ -68,6 +70,18 @@ export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = 
     valueAxes.forEach((ax: any, j: number) => { (V ? xAxis : yAxis).push(ax); axIdx[axes[j]?.key ?? "_"] = base + j; });
     if (V) yAxis.push(timeAx);
     const timeIndex = V ? yAxis.length - 1 : xAxis.length - 1;
+    // track ppg: zona seperti ECD Forecast (di bawah max(PP,SFG) ungu · window aman hijau · di atas FG merah)
+    if (o.tint && ppgTrack && s.lower_bit && s.fg_bit) {
+      const vi = axIdx["__ppg"], ax = V ? { xAxisIndex: vi, yAxisIndex: timeIndex } : { xAxisIndex: timeIndex, yAxisIndex: vi };
+      const [p0, p1] = o.ppgRange ?? [8, 16], T = t.map((x: string) => +new Date(x)), at = (k: number, v: number) => (V ? [v, T[k]] : [T[k], v]);
+      const clamp = (v: number) => Math.min(p1, Math.max(p0, v));
+      const zone = (name: string, f: (k: number) => [number, number] | null, color: string, op: number) =>
+        series.push(area(name, runs(t.length, (k: number) => { const r = f(k); return r && r[1] > r[0] ? [at(k, clamp(r[0])), at(k, clamp(r[1]))] : null; }), color, op, { ...ax, z: 0, tooltip: { show: false } }));
+      grid[i].backgroundColor = "transparent";
+      zone("_low", (k) => (s.lower_bit[k] == null ? null : [p0, s.lower_bit[k]]), C.pp, 0.1);
+      zone("_safe", (k) => (s.lower_bit[k] == null || s.fg_bit[k] == null ? null : [s.lower_bit[k], s.fg_bit[k]]), "#2BA55D", 0.16);
+      zone("_loss", (k) => (s.fg_bit[k] == null ? null : [s.fg_bit[k], p1]), C.fg, 0.12);
+    }
     chs.forEach((c) => {
       const vi = ppgTrack ? axIdx["__ppg"] : (axIdx[c.key] ?? base);
       const pts = t.map((tt: string, k: number) => V ? [s[c.key][k], tt] : [tt, s[c.key][k]]);
@@ -89,7 +103,7 @@ export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = 
     // judul track
     grid[i].title = tr.title;
   });
-  const titles = grid.map((g, i) => ({ text: tracks[i].title, textStyle: { color: "#5B6775", fontSize: 11, fontWeight: 500 },
+  const titles = grid.map((g, i) => ({ text: tracks[i].title, textStyle: { color: "#5B6775", fontSize: 11, fontWeight: 500, ...(V ? { width: Math.floor(760 / n) - 20, overflow: "truncate" } : {}) },
     ...(V ? { left: g.left, top: 0 } : { left: "center", top: `${parseFloat(g.top) - 2.6}%` }) }));
   return {
     backgroundColor: "transparent", animation: false, title: titles, grid: grid.map(({ title, ...g }) => g), xAxis, yAxis, series,

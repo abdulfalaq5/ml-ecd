@@ -96,7 +96,8 @@ def test_drilled_footage_unlocks_stuck_filter():
     flow = pd.Series(np.concatenate([np.full(61, 0.0), np.full(399, 600.0)]), index=idx)
     r = hole_reached_robust(hole, bit=hole, flow=flow, drilled_ft=50)
     assert r.iloc[-1] == 2126 and r.iloc[60] == 142
-    assert hole_reached_robust(hole, bit=hole, flow=flow).max() == 142      # default: aturan belum diaktifkan
+    assert hole_reached_robust(hole, bit=hole, flow=flow, drilled_ft=None).max() == 142      # tanpa jalan kembali: macet
+    assert hole_reached_robust(hole, bit=hole, flow=flow).equals(r)
 
 
 def test_drilled_footage_keeps_rejecting_depth_shift():

@@ -122,9 +122,65 @@ def find_symptom(text: str) -> tuple[str, str, int] | None:
     return None
 
 
+_N = r"(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
+PSI_RX = re.compile(r"(?:pressure|spik\w*|increas\w*)[^.;\n]{0,60}?\bto\s+" + _N + r"(?:\s*-\s*" + _N + r")?\s*psi", re.I)
+TQ_RX = re.compile(r"torque\b[^.;\n]{0,40}?\bfrom\b[^.;\n\d]{0,30}" + _N + r"\s*k[^\s]*\s*(?:to)\s*" + _N, re.I)
+LOSS_RX = re.compile(_N + r"\s*(bph|bbl\s*/\s*hr|bbls?)\b", re.I)
+MW_RX = re.compile(r"(?:increase|raise|weight\s*up)\w*\s+(?:the\s+)?MW\s+from\s+" + _N + r"\s*(?:ppg)?\s*to\s*" + _N, re.I)
+SLOUGH_RX = re.compile(r"\b(major|medium|minor)\b[^.;\n]{0,25}\bsloughing|\bsloughing\b", re.I)
+SIZE_RX = re.compile(r"size\s*:?\s*([\d.]+(?:\s*-\s*[\d.]+)?)\s*\"", re.I)
+
+
+def _num(x: str) -> float:
+    return float(x.replace(",", ""))
+
+
+def _span(v: list[float], unit: str) -> str:
+    lo, hi = min(v), max(v)
+    return f"{lo:g}–{hi:g} {unit}" if hi > lo else f"{hi:g} {unit}"
+
+
+def summarize(cat: str, texts: list[str], mds: list[float]) -> str:
+    """Ringkasan pendek satu event (klien 14 Des: "sifatnya summary saja"): fakta berangka dari kalimat DDR, istilah lapangan
+    apa adanya. Tanpa fakta yang dikenali → potongan kalimat di sekitar gejala. Tidak menambah kesimpulan."""
+    t = " ".join(" ".join(x.split()) for x in texts)
+    f = []
+    if op := [float(x) for x in OP_KLB.findall(t)]:
+        f.append(f"Overpull {_span(op, 'klb')}")
+    if cat == "Loss" and (ls := LOSS_RX.findall(t)):
+        f.append(f"Loss {_num(ls[0][0]):g} {ls[0][1].lower().replace(' ', '')}")
+    if cat == "Influx" and (ls := LOSS_RX.findall(t)):
+        f.append(f"Influx {_num(ls[0][0]):g} {ls[0][1].lower().replace(' ', '')}")
+    if ps := [_num(x) for m in PSI_RX.findall(t) for x in m if x]:
+        f.append(f"pressure up to {max(ps):g} psi")
+    if m := TQ_RX.search(t):
+        f.append(f"torque {_num(m[1]):g} → {_num(m[2]):g} klb·ft")
+    if re.search(r"\bstall", t, re.I):
+        f.append("TDS stall")
+    if sl := list(SLOUGH_RX.finditer(t)):
+        sev = next((s for s in ("major", "medium", "minor") if any((m[1] or "").lower() == s for m in sl)), "")
+        size = SIZE_RX.findall(t)
+        f.append(f"{sev} sloughing".strip() + (f" (cutting {size[-1].replace(' ', '')}\")" if size else ""))
+    if re.search(r"unable\s+(?:to\s+)?(?:go|pass)", t, re.I):
+        f.append("unable to go through")
+    if m := MW_RX.search(t):
+        f.append(f"MW {_num(m[1]):g} → {_num(m[2]):g} ppg")
+    if cat in ("Stuck", "Differential sticking"):
+        f.insert(0, cat)
+    if not f:
+        hit = next(((x, h) for x in texts if (h := find_symptom(x))), None)
+        x, pos = (" ".join(hit[0].split()), hit[1][2]) if hit else (t, 0)
+        a = max(x.rfind(". ", 0, pos) + 2, 0) if ". " in x[:pos] else 0
+        f.append(x[a:a + 100].rstrip() + ("…" if len(x) > a + 100 else ""))
+    out = ", ".join(f)
+    return out[0].upper() + out[1:] + (f" @ {_span(mds, 'ft')}" if mds else "")
+
+
 def events(rows: list[dict]) -> list[dict]:
+    """Satu event per gejala per baris Time Log: butir yang mengulang gejala yang sama digabung, kalimat aslinya tetap disimpan."""
     out = []
     for r in rows:
+        grp: dict[str, dict] = {}
         for p in points(MIDNIGHT.sub("", r["com"])):
             hit = find_symptom(p)
             if not hit:
@@ -133,8 +189,15 @@ def events(rows: list[dict]) -> list[dict]:
             op = [float(x) for x in OP_KLB.findall(p)]
             if level == "ADVISORY" and op and max(op) >= OP_WARN_KLB:
                 level = "WARNING"
-            out.append({"onset": r["t0"], "end": r["t1"], "md": depth_near(p, pos),
-                        "level": level, "category": cat, "mode": r["activity"], "evidence": p[:1500]})
+            g = grp.setdefault(cat, {"level": level, "texts": [], "mds": []})
+            if level == "WARNING" and g["level"] == "ADVISORY":
+                g["level"] = level
+            g["texts"].append(p[:1500])
+            if (md := depth_near(p, pos)) is not None:
+                g["mds"].append(md)
+        for cat, g in grp.items():
+            out.append({"onset": r["t0"], "end": r["t1"], "md": g["mds"][0] if g["mds"] else None, "level": g["level"], "category": cat,
+                        "mode": r["activity"], "summary": summarize(cat, g["texts"], g["mds"]), "evidence": "\n".join(g["texts"])[:4000]})
     return out
 
 

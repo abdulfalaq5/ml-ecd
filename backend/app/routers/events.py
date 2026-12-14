@@ -109,7 +109,7 @@ def import_ddr(well_id: int = Form(...), force: bool = Form(False), files: list[
             seen.add(k)
             db.add(Event(well_id=well_id, onset=k[0], end=_ts(x["end"].isoformat()) if x["end"] else None, md=x["md"], level=x["level"],
                          category=x["category"], confidence="Sedang", evidence=x["evidence"], mode=x["mode"], review_status="Draft",
-                         detail="Usulan dari catatan Time Log DDR; waktu = jam aktivitas, bukan jam kejadian persis.",
+                         detail=x["summary"],
                          source=f"DDR {d['date']}", created_by=u.username, history=[{"at": now, "by": u.username, "action": "dibuat", "note": name}]))
             n += 1
         res.append({"file": name, "status": "ok", "date": d["date"], "events": n, "duplicates": dup})

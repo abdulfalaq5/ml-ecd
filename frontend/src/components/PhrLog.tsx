@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { EChart, TIP } from "./ui";
+import { EChart, grad, TIP } from "./ui";
 import { ft, n, TZ, wib } from "../lib/fmt";
 import { lang, t } from "../lib/i18n";
 
@@ -28,6 +28,8 @@ const TRACKS: Cv[][] = [
     { k: "anp", name: "Annular Pressure", unit: "psi", color: BLACK, min: 0, max: 3000 }],
   [{ k: null, name: "Bottom Hole Temperature", unit: "°F", color: RED, min: 0, max: 312 }],
 ];
+// latar gradasi tiap track (klien 14 Des); urutan track, warna kurva, dan skala tetap mengikuti standar
+const TINT = ["#5B6775", BLUE, GREEN, "#E07A10", SKY];
 const ROMAN = ["I", "II", "III", "IV", "V"], W = [12, 22, 22, 22, 22], LEFT = W.map((_, i) => W.slice(0, i).reduce((a, b) => a + b, 0));
 const MIN10 = 600_000, PX10 = 96, MAX_PX = 12_000, GAP = 300_000, PAD = 10;
 
@@ -42,7 +44,7 @@ export function PhrLog({ s, events, hidden, toggle, viewKey, atEnd }: { s: Recor
   const has = useMemo(() => Object.fromEntries(TRACKS.flat().filter((c) => c.k).map((c) => [c.k!, (s[c.k!] || []).some((v) => v != null)])), [s]);
 
   const option = useMemo(() => {
-    const grid = W.map((w, i) => ({ left: `${LEFT[i]}%`, width: `${w}%`, top: PAD, bottom: PAD, show: true, borderColor: "#9AA5B1", borderWidth: 1 }));
+    const grid = W.map((w, i) => ({ left: `${LEFT[i]}%`, width: `${w}%`, top: PAD, bottom: PAD, show: true, borderColor: "#9AA5B1", borderWidth: 1, backgroundColor: grad(TINT[i] + "26", TINT[i] + "08", true) }));
     const hhmm = (v: number) => { const d = new Date(v), h = wib(d.toISOString());
       return h === "00:00" || v === y0 ? `{b|${d.toLocaleDateString(lang === "en" ? "en-GB" : "id-ID", { timeZone: TZ, day: "2-digit", month: "short" })}}\n${h}` : h; };
     const yAxis = W.map((_, i) => ({ gridIndex: i, type: "value", inverse: true, min: y0, max: y1, interval: step, axisLine: { show: false }, axisTick: { show: false },
@@ -101,8 +103,8 @@ export function PhrLog({ s, events, hidden, toggle, viewKey, atEnd }: { s: Recor
       <div ref={box} style={{ maxHeight: 780, overflowY: "auto", border: "1px solid #9AA5B1" }}>
         <div style={{ position: "sticky", top: 0, zIndex: 2, background: "#fff", display: "grid", gridTemplateColumns: W.map((w) => `${w}%`).join(" "), borderBottom: "1px solid #1B2430" }}>
           {TRACKS.map((tr, i) => (
-            <div key={i} style={{ borderRight: i < 4 ? "1px solid #9AA5B1" : undefined, fontSize: 11, textAlign: "center", minWidth: 0 }}>
-              <div style={{ fontWeight: 700, borderBottom: "1px solid #9AA5B1", padding: "3px 0" }}>TRACK {ROMAN[i]}</div>
+            <div key={i} style={{ background: `linear-gradient(90deg, ${TINT[i]}26, ${TINT[i]}08)`, borderRight: i < 4 ? "1px solid #9AA5B1" : undefined, fontSize: 11, textAlign: "center", minWidth: 0 }}>
+              <div style={{ fontWeight: 700, color: "#FFFFFF", background: "linear-gradient(90deg, #14304F, #2F6FD1)", padding: "4px 0" }}>TRACK {ROMAN[i]}</div>
               {i === 0 && <div style={{ padding: "3px 2px" }}><div style={{ color: RED, fontWeight: 600 }}>Time and Date</div><div>{full > MAX_PX ? t("skala dirapatkan") : "1 inch : 10 min"}</div><div style={{ marginTop: 8, fontWeight: 600 }}>Bit Depth (ft)</div></div>}
               {tr.map((c) => {
                 const off = !c.k || !has[c.k];

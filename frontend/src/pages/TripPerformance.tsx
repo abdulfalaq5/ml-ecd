@@ -2,20 +2,29 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, toLocalInput, wib } from "../lib/fmt";
-import { EChart, Err, Kpi, WellSelect } from "../components/ui";
+import { EChart, Err, grad, Kpi, WellSelect } from "../components/ui";
 import { t } from "../lib/i18n";
 import { TallyEditor } from "../components/Tally";
 
 /** Palet panel (klien 13 Des: Trip Performance dibuat eye catching seperti Live Monitor / ECD Forecast). */
-const LIGHT = { dark: false, bg: "#FFFFFF", panel: "#FFFFFF", grid: "#EEF1F5", line: "#D5DCE4", text: "#1B2430", muted: "#5B6775", empty: "#F7F9FB",
+const LIGHT = { dark: false, page: "linear-gradient(160deg, #E6F0FC 0%, #F7FAFD 45%, #FDF0E1 100%)", card: "rgba(255,255,255,0.78)", plot: ["rgba(47,111,209,0.13)", "rgba(47,111,209,0.02)"], bg: "#FFFFFF", panel: "#FFFFFF", grid: "#EEF1F5", line: "#D5DCE4", text: "#1B2430", muted: "#5B6775", empty: "#F7F9FB",
   TIH: "#2F6FD1", TOH: "#E07A10", AM: "#5AA9E6", PM: "#1F3A93", target: "#E4572E", shoe: "#8A94A3", open: "rgba(224,122,16,0.06)",
   red: "#C0362C", inc: "#1F2933", jar: "#8A4B00", pump: "#AAB4C0", nopump: "#1E9E5A" };
-const DARK: typeof LIGHT = { dark: true, bg: "#0E141B", panel: "#141D26", grid: "#1C2732", line: "#33414F", text: "#D6E0EA", muted: "#8594A3", empty: "#111A22",
+const DARK: typeof LIGHT = { dark: true, page: "linear-gradient(160deg, #0B1017 0%, #12273C 55%, #1D2433 100%)", card: "rgba(16,26,37,0.72)", plot: ["rgba(90,162,255,0.16)", "rgba(90,162,255,0.02)"], bg: "#0E141B", panel: "#141D26", grid: "#1C2732", line: "#33414F", text: "#D6E0EA", muted: "#8594A3", empty: "#111A22",
   TIH: "#35D0E6", TOH: "#FF9A3C", AM: "#FFD166", PM: "#5AA2FF", target: "#FF5D63", shoe: "#8FA0B2", open: "rgba(255,154,60,0.07)",
   red: "#FF5D63", inc: "#F4F7FA", jar: "#FFD166", pump: "#8594A3", nopump: "#4ADE80" };
 type Pal = typeof LIGHT;
 const PalCtx = createContext<Pal>(LIGHT);
 const THEME_KEY = "ecd_trip_theme";
+/** EChart dengan area gambar bergradasi mengikuti palet panel. */
+function Chart(p: Parameters<typeof EChart>[0]) {
+  const { plot } = useContext(PalCtx);
+  const option = useMemo(() => {
+    const g = (x: any) => ({ ...x, show: true, borderWidth: 0, backgroundColor: grad(plot[0], plot[1]) });
+    return p.option?.grid ? { ...p.option, grid: Array.isArray(p.option.grid) ? p.option.grid.map(g) : g(p.option.grid) } : p.option;
+  }, [p.option, plot]);
+  return <EChart {...p} option={option} />;
+}
 const axOf = (P: Pal) => ({ axisLine: { lineStyle: { color: P.line } }, axisTick: { lineStyle: { color: P.line } }, axisLabel: { color: P.muted, fontSize: 11 },
   splitLine: { lineStyle: { color: P.grid } }, nameTextStyle: { color: P.muted, fontSize: 11 } });
 const tipOf = (P: Pal) => ({ trigger: "axis", confine: true, backgroundColor: P.dark ? "#16202B" : "#FFFFFF", borderColor: P.line, textStyle: { color: P.text, fontSize: 12 }, axisPointer: { type: "line", lineStyle: { color: P.muted } } });
@@ -99,7 +108,7 @@ function TargetBox({ med, target, source, pct, higherBetter, kind, onSet, mode, 
 function KpiRow({ title, unit, hist, chart, box }: any) {
   const P = useContext(PalCtx);
   return (
-    <div style={{ background: P.panel, border: `1px solid ${P.dark ? "#22303D" : "var(--border)"}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
+    <div style={{ background: P.card, border: `1px solid ${P.dark ? "#22303D" : "var(--border)"}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
       <div className="trip-row">
         <div><h3 style={{ margin: "0 0 4px" }}>{title}</h3>{hist}</div>
         <div><h3 style={{ margin: "0 0 4px" }}>{title}{" "}{t("vs measured depth")}{" "}<span className="muted small">({unit})</span></h3>{chart}</div>
@@ -222,7 +231,7 @@ function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1, dots }: { wel
     ],
   };
   const cell = (title: string, sub: string, body: any) => (
-    <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.panel, padding: 6, minWidth: 0 }}>
+    <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, minWidth: 0 }}>
       <div style={{ textAlign: "center", fontWeight: 600 }}>{title}</div>
       <div className="muted small" style={{ textAlign: "center", minHeight: 18 }}>{sub}</div>
       {body}
@@ -241,17 +250,17 @@ function DepthLog({ wellId, stands, shoe, shoeLabel, word, t0, t1, dots }: { wel
       {editTally && <TallyEditor wellId={wellId} onSaved={() => { setTally(""); bnd.reload(); }} />}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginTop: 8 }}>
         {cell("T&D", t("hookload saat bergerak, median 5 {p0}", { p0: word }), <>
-          <EChart option={tnd} height={TRACK_H} bg={P.bg} />
+          <Chart option={tnd} height={TRACK_H} bg={P.bg} />
           <div className="muted small">{t("Kurva model PU / SO / ROT (broomstick) belum tersedia.")}</div></>)}
         {cell(t("Bending moment"), bnd.data?.tally ? t("{p0} · estimasi dari survey", { p0: bnd.data.tally }) : t("estimasi dari survey"), prof ? <>
-          <EChart option={bndOpt} height={TRACK_H} bg={P.bg} />
+          <Chart option={bndOpt} height={TRACK_H} bg={P.bg} />
           <div className="muted small">{prof.bha_len != null ? t("BHA bawah = bit sampai {p0} ft. ", { p0: n(prof.bha_len, 0) }) : ""}{prof.jar_from != null ? t("Jar {p0}–{p1} ft di atas bit. ", { p0: n(prof.jar_from, 0), p1: n(prof.jar_to, 0) }) : ""}{t("Sumbu kedalaman = posisi bit.")}</div></> : (
           <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16, background: P.empty, borderRadius: 4 }}>
             {bnd.data?.reason === "no_survey" ? t("Belum ada survey (MD, Inc, Azi) untuk menghitung bending.") : bnd.data?.reason === "no_tally" ? t("Belum ada pipe tally. Isi lewat tombol Tally.") : "…"}
           </div>))}
-        {cell(t("Kecepatan turun"), t("panjang {p0} / waktu bergerak (TIH)", { p0: word }), <EChart option={spOpt} height={TRACK_H} bg={P.bg} />)}
+        {cell(t("Kecepatan turun"), t("panjang {p0} / waktu bergerak (TIH)", { p0: word }), <Chart option={spOpt} height={TRACK_H} bg={P.bg} />)}
         {cell(t("Deviation data"), sv.length ? t("{p0} stasiun survey · Inc maks {p1}° · DLS maks {p2}°/100 ft{p3}", { p0: sv.length, p1: n(dev.data?.inc_max, 1), p2: n(dev.data?.dls_max, 1), p3: dev.data?.dls_computed ? " · DLS dihitung" : "" }) : "", sv.length
-          ? <EChart option={devOpt} height={TRACK_H} bg={P.bg} />
+          ? <Chart option={devOpt} height={TRACK_H} bg={P.bg} />
           : <div className="muted small" style={{ height: TRACK_H, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 16 }}>{t("Belum ada survey. Upload survey (Navita Rec 07 atau CSV / Excel MD, Inc, Azi) di Data & Upload.")}</div>)}
       </div>
       <div className="muted small" style={{ marginTop: 6 }}>{t("Bending = M = E·I·κ dari bentuk lubang: tidak bergantung kecepatan, tanpa getaran, buckling, dan efek stabilizer; bukan sensor downhole. Bagian string di luar jangkauan survey tidak dihitung.")}{" "}{t("Deviation: inklinasi (sumbu atas, 0–90°) dan DLS (merah, °/100 ft, berlaku per interval antar stasiun) dari survey. Default rentang = kedalaman trip di periode terpilih.")}</div>
@@ -411,7 +420,7 @@ export default function TripPerformance() {
       </div>
       {showTargets && <div className="card" id="trip-targets"><h3>{t("Target trip performance")}</h3><TargetEditor onSaved={reload} /></div>}
       <Err e={err} />
-      {data && !data.empty && <PalCtx.Provider value={P}><div className={`fcl trip${dark ? " dark" : ""}`} style={{ background: P.bg, color: P.text }}>
+      {data && !data.empty && <PalCtx.Provider value={P}><div className={`fcl trip${dark ? " dark" : ""}`} style={{ background: P.page, color: P.text }}>
       {has && (<>
         <div style={{ marginBottom: 12 }}>
           <div className="row" style={{ gap: 16, flexWrap: "wrap", alignItems: "center" }}>
@@ -433,19 +442,19 @@ export default function TripPerformance() {
             <Kpi l={t("Median in-slip")} v={`${n(k.in_med)} ${t("mnt")}`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.in_p25_data), p1: n(k.in_p75) })} />
             <Kpi l={t("Median moving time")} v={`${n(k.move_med)} ${t("mnt")}`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.move_p25_data), p1: n(k.move_p75) })} />
           </div>
-          {k.notes.length > 0 && <div style={{ background: P.panel, border: `1px solid ${P.line}`, borderLeft: `4px solid ${dark ? "#FFD166" : "#9A6700"}`, borderRadius: 8, padding: "10px 14px", marginBottom: 10 }}>
+          {k.notes.length > 0 && <div style={{ background: P.card, border: `1px solid ${P.line}`, borderLeft: `4px solid ${dark ? "#FFD166" : "#9A6700"}`, borderRadius: 8, padding: "10px 14px", marginBottom: 10 }}>
             <h3 style={{ marginTop: 0 }}>{t("Interpretasi")}</h3>{k.notes.map((t: string, i: number) => <div key={i}>⚠ {t}</div>)}</div>}
           <KpiRow title={t("Estimasi {p0} per jam", { p0: word })} unit={t("{p0}/jam", { p0: word })}
-            hist={<EChart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), t("{p0}/jam", { p0: word }), 40)} height={230} bg={P.bg} />}
-            chart={jphOpt && <EChart option={jphOpt} height={230} bg={P.bg} />}
+            hist={<Chart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), t("{p0}/jam", { p0: word }), 40)} height={230} bg={P.bg} />}
+            chart={jphOpt && <Chart option={jphOpt} height={230} bg={P.bg} />}
             box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title={t("{p0}/jam", { p0: word })} unit={t("{p0}/jam", { p0: word })} med={k.jph_med} target={k.target.jph} source={k.target.source?.jph ?? (k.target.manual.jph ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.jph} higherBetter kind={pctl("P75")} />} />
           <KpiRow title={t("In-slip time")} unit={t("menit per {p0}", { p0: word })}
-            hist={<EChart option={histOpt(st.map((s: any) => s.in_min).filter((x: any) => x != null), t("menit"), 15)} height={230} bg={P.bg} />}
-            chart={<EChart option={depthOpt("in_min", k.target.in_min, 15)} height={230} bg={P.bg} />}
+            hist={<Chart option={histOpt(st.map((s: any) => s.in_min).filter((x: any) => x != null), t("menit"), 15)} height={230} bg={P.bg} />}
+            chart={<Chart option={depthOpt("in_min", k.target.in_min, 15)} height={230} bg={P.bg} />}
             box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title="in-slip" unit="mnt" med={k.in_med} target={k.target.in_min} source={k.target.source?.in_min ?? (k.target.manual.in_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.in_min} higherBetter={false} kind={pctl("P25")} />} />
           <KpiRow title={t("Moving time")} unit={t("menit per {p0}", { p0: word })}
-            hist={<EChart option={histOpt(st.map((s: any) => s.out_min).filter((x: any) => x != null), t("menit"), 15)} height={230} bg={P.bg} />}
-            chart={<EChart option={depthOpt("out_min", k.target.move_min, 15)} height={230} bg={P.bg} />}
+            hist={<Chart option={histOpt(st.map((s: any) => s.out_min).filter((x: any) => x != null), t("menit"), 15)} height={230} bg={P.bg} />}
+            chart={<Chart option={depthOpt("out_min", k.target.move_min, 15)} height={230} bg={P.bg} />}
             box={<TargetBox isRig={!!data?.bench?.rig} isSection={isSection(k)} onSet={openTargets} title="moving" unit="mnt" med={k.move_med} target={k.target.move_min} source={k.target.source?.move_min ?? (k.target.manual.move_min ? "manual" : "period")} mode={data.target_mode} rigLabel={rigLabel(k)} pct={k.vs.move_min} higherBetter={false} kind={pctl("P25")} />} />
           <div className="muted small" style={{ margin: "0 0 12px" }}>
             {t("Kotak kanan: hijau = lebih baik dari target, kuning = lebih buruk ≤ 10%, merah = lebih buruk > 10%. Moving time naik → drag / restriction / surge; in-slip naik → crew / handling / make-up; gross turun tapi moving normal → connection; gross turun dan moving naik → kondisi lubang.")}

@@ -268,6 +268,8 @@ export const EN: Record<string, string> = {
   "Dataset per sumur": "Dataset per well",
   "Dengan sambung pipa": "With connections",
   "Detail": "Details",
+  "Ringkasan": "Summary",
+  "Kalimat asli DDR": "Original DDR remarks",
   "Detail harian fase 1 & 2 ada di file Excel dan di halaman Studi Kasus Rathole.": "Daily details for phases 1 & 2 are in the Excel file and on the Rathole Case Study page.",
   "Deteksi (": "Detections (",
   "Deviation: inklinasi (sumbu atas, 0–90°) dan DLS (merah, °/100 ft, berlaku per interval antar stasiun) dari survey. Default rentang = kedalaman trip di periode terpilih.": "Deviation: inclination (top axis, 0–90°) and DLS (red, °/100 ft, per interval between stations) from the survey. Default range = trip depths in the selected period.",

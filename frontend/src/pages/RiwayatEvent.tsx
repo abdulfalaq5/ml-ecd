@@ -63,15 +63,15 @@ export default function RiwayatEvent() {
         </div>
       )}
       <div className="grid" style={{ gridTemplateColumns: sel ? "minmax(0, 1.4fr) minmax(0, 1fr)" : "1fr", alignItems: "start" }}>
-        <div className="card">
+        <div className="card" style={{ overflowX: "auto" }}>
           <table>
-            <thead><tr><th>{t("Onset (WIB)")}</th><th>{t("Sumur")}</th><th>{t("MD ft")}</th><th>{t("Level")}</th><th>{t("Kategori")}</th><th>{t("Confidence")}</th><th>{t("Review")}</th><th>{t("Sumber")}</th></tr></thead>
+            <thead><tr><th>{t("Onset (WIB)")}</th><th>{t("Sumur")}</th><th>{t("MD ft")}</th><th>{t("Level")}</th><th>{t("Kategori")}</th><th>{t("Ringkasan")}</th><th>{t("Confidence")}</th><th>{t("Review")}</th><th>{t("Sumber")}</th></tr></thead>
             <tbody>
-              {data?.length === 0 && <tr><td colSpan={8} className="muted">{t("Belum ada event.")}</td></tr>}
+              {data?.length === 0 && <tr><td colSpan={9} className="muted">{t("Belum ada event.")}</td></tr>}
               {data?.map((e) => (
                 <tr key={e.id} className="click" onClick={() => setSel(e)}>
                   <td className="mono">{wib(e.onset, true)}</td><td>{e.well}</td><td className="mono">{ft(e.md)}</td><td><Level v={e.level} /></td>
-                  <td>{e.category}</td><td>{e.confidence}</td><td style={{ color: REVIEW_COLOR[e.review_status] }}>{e.review_status}</td><td className="muted small">{e.source}</td>
+                  <td>{e.category}</td><td className="small" title={e.detail} style={{ minWidth: 160, maxWidth: 420 }}>{e.detail || "—"}</td><td>{e.confidence}</td><td style={{ color: REVIEW_COLOR[e.review_status] }}>{e.review_status}</td><td className="muted small">{e.source}</td>
                 </tr>
               ))}
             </tbody>
@@ -81,8 +81,10 @@ export default function RiwayatEvent() {
           <div className="card">
             <div className="row"><h3 style={{ margin: 0 }}>{sel.category}</h3><Level v={sel.level} /><span className="sp" /><button onClick={() => setSel(null)}>{t("Tutup")}</button></div>
             <div className="muted small" style={{ margin: "6px 0" }}>{sel.well} · {wib(sel.onset, true)}{sel.end ? ` – ${wib(sel.end)}` : ""}{" "}{t("· MD")}{" "}{ft(sel.md)}{" "}{t("ft ·")}{" "}{sel.mode || "—"}</div>
-            <p><b className="small muted">{t("Bukti")}</b><br />{sel.evidence || "—"}</p>
-            <p><b className="small muted">{t("Detail")}</b><br />{sel.detail || "—"}</p>
+            <p><b className="small muted">{t("Ringkasan")}</b><br />{sel.detail || "—"}</p>
+            {sel.evidence && (String(sel.source).startsWith("DDR")
+              ? <details className="small"><summary>{t("Kalimat asli DDR")}</summary><div style={{ whiteSpace: "pre-wrap", marginTop: 6 }}>{sel.evidence}</div></details>
+              : <p><b className="small muted">{t("Bukti")}</b><br />{sel.evidence}</p>)}
             <div className="row small"><span>{t("Status:")}{" "}<b style={{ color: REVIEW_COLOR[sel.review_status] }}>{sel.review_status}</b></span></div>
             <div className="row" style={{ marginTop: 10 }}>
               {sel.review_status === "Draft" && can("event_label") && <button onClick={() => review(t("Menunggu review"))}>{t("Ajukan review")}</button>}
@@ -110,7 +112,7 @@ export default function RiwayatEvent() {
             <label className="f">{t("Sumber")}<input value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} /></label>
           </div>
           <label className="f" style={{ marginTop: 8 }}>{t("Bukti (DDR, laporan PHR, catatan RTO)")}<textarea value={form.evidence} onChange={(e) => setForm({ ...form, evidence: e.target.value })} /></label>
-          <label className="f">{t("Detail")}<textarea value={form.detail} onChange={(e) => setForm({ ...form, detail: e.target.value })} /></label>
+          <label className="f">{t("Ringkasan")}<textarea value={form.detail} onChange={(e) => setForm({ ...form, detail: e.target.value })} /></label>
           <div className="row" style={{ marginTop: 8 }}><button className="pri" onClick={save} disabled={!form.onset || !form.well_id}>{t("Simpan sebagai Draft")}</button><button onClick={() => setForm(null)}>{t("Batal")}</button></div>
         </div>
       )}

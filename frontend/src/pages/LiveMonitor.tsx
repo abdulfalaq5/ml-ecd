@@ -43,7 +43,7 @@ export default function LiveMonitor() {
     return [Math.floor(Math.min(...vals) - 0.5), Math.ceil(Math.max(...vals) + 0.5)];
   }, [data]);
   const marks = (data?.detections || []).map((d: any) => ({ t0: d.start, t1: d.end, label: d.label, level: d.level }));
-  const option = useMemo(() => data?.series && preset !== PHR ? buildTracks(data.series, tracks, { vertical: view === "v", hidden, marks, ppgRange }) : null, [data, tracks, view, hidden, ppgRange, preset]);
+  const option = useMemo(() => data?.series && preset !== PHR ? buildTracks(data.series, tracks, { vertical: view === "v", hidden, marks, ppgRange, tint: true }) : null, [data, tracks, view, hidden, ppgRange, preset]);
   const events = useFetch<any[]>(() => (wellId && preset === PHR ? api.get("/events", { well_id: wellId }) : null), [wellId, preset]);
   const remarks = useMemo(() => (events.data || []).filter((e) => e.review_status !== "Ditolak"), [events.data]);
   const allKeys = Array.from(new Set((PRESETS[preset] ?? []).flat()));

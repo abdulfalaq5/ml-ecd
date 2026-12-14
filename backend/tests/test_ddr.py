@@ -28,7 +28,22 @@ def test_events_from_remarks():
            "===AFTER MIDNIGHT===\n- Got overpull 25 Klbs at 5411 ftMD")
     e = ddr.events(_rows(["12:00", "20:00", "8.00", "PROD", "REAM", "5,651", com, None]))
     assert [(x["category"], x["level"], x["md"]) for x in e] == [("Tight hole / sloughing", "WARNING", 5386.0), ("Loss", "WARNING", 5470.0)]
+    assert [x["summary"] for x in e] == ["Overpull 103 klb, pressure up to 3000 psi, TDS stall @ 5386 ft", "Loss 15 bph @ 5470 ft"]
     assert e[0]["onset"] == datetime(2026, 11, 17, 12) and "overpull 103 klbs" in e[0]["evidence"]
+
+
+def test_one_event_per_symptom_per_activity():
+    """Butir berulang digabung: satu ringkasan, kalimat asli tetap lengkap, level tertinggi dipakai."""
+    com = ("- Got overpull 25 Klbs at 5411 ftMD\n- Got overpull 50 Klbs at 5354 ftMD\n- String stuck at 5300 ft\n"
+           "- Found major sloughing, increase MW from 9.7 ppg to 10.0 ppg")
+    e = ddr.events(_rows(["12:00", "20:00", "8.00", "PROD", "TOH", "5,651", com, None]))
+    assert [(x["category"], x["level"], x["md"]) for x in e] == [("Tight hole / sloughing", "WARNING", 5411.0), ("Stuck", "STUCK", 5300.0)]
+    assert e[0]["summary"] == "Overpull 25–50 klb, major sloughing, MW 9.7 → 10 ppg @ 5354–5411 ft" and e[1]["summary"] == "Stuck @ 5300 ft"
+    assert e[0]["evidence"].count("\n") == 2 and "5354 ftMD" in e[0]["evidence"]
+
+
+def test_summary_falls_back_to_sentence():
+    assert ddr.summarize("Loss", ["Continue drilling. Lost circulation, pump LCM"], []) == "Lost circulation, pump LCM"
 
 
 @pytest.mark.parametrize("text,cat", [
