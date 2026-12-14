@@ -63,6 +63,30 @@ def labeled(df: pd.DataFrame, need_mw: bool = True) -> pd.DataFrame:
     return df[m]
 
 
+MISREAD_PPG = 1.5           # ECD − MW di atas nilai wajar sekitarnya
+MISREAD_PSI = 50.0          # setara tekanan minimum yang pasti terlihat di SPP
+MISREAD_SPP_FRAC = 0.5      # SPP harus ikut naik ≥ separuh tekanan itu
+MISREAD_WINDOW = "12h"      # acuan wajar = median sekitar titik; lebih panjang dari PWD macet 2,5 jam (MUTI 011)
+
+
+def misread_ecd(d: pd.DataFrame) -> pd.Series:
+    """True = ECD terukur salah baca: melonjak jauh di atas sekitarnya tanpa SPP ikut naik. `d` = keluaran labeled() satu sumur.
+
+    Tekanan annulus yang benar-benar naik (pack-off, cutting menumpuk) diteruskan ke SPP. MUTI 011 23 Sep: 19,95 ppg di 650 ft
+    = +330 psi, SPP tetap 400 psi → mustahil. Lonjakan yang SPP-nya ikut naik, atau setara tekanan kecil di lubang dangkal
+    (BEKA-255 144 ft: 3,5 ppg = 26 psi), tidak bisa dibantah dan TIDAK ditandai. Hanya untuk data training & kesiapan:
+    penilaian blind, tampilan, dan kalibrasi tetap memakai semua titik. Jendela memakai titik sesudahnya (non-kausal)."""
+    if d.empty or not isinstance(d.index, pd.DatetimeIndex):
+        return pd.Series(False, index=d.index)
+    roll = dict(window=MISREAD_WINDOW, center=True, min_periods=20)
+    x = d["ecd"] - d["mw"]
+    up = x - x.rolling(**roll).median()
+    q = d["flow_in"].clip(lower=1) ** 1.8                       # SPP ~ flow^1,8: ganti flow bukan kenaikan tekanan annulus
+    spp_up = d["spp"] - (d["spp"] / q).rolling(**roll).median() * q
+    psi = 0.052 * (d["tvd_bit"].fillna(d["bit_depth"]) if "tvd_bit" in d else d["bit_depth"]) * up
+    return (up > MISREAD_PPG) & (psi > MISREAD_PSI) & (spp_up < MISREAD_SPP_FRAC * psi)
+
+
 def persistence(frame: pd.DataFrame, step_s: int) -> dict:
     """Baseline A persistence: ECD(t) = ECD terukur sebelumnya (hanya bila tepat 1 bucket sebelumnya)."""
     parts = []
@@ -202,6 +226,9 @@ def train_job(model_id: int, algo: str, blind: list[str], train: list[str], lowo
             below = len(base) - len(d) - no_mw
             why = [f"{no_mw} tanpa MW Rec 04"] if no_mw else []
             why += [f"{below} ECD < MW (loss / MW salah titik)"] if below else []
+            if w.name in train and (bad := misread_ecd(d)).any():      # blind tetap dinilai apa adanya
+                d = d[~bad]
+                why.append(f"{int(bad.sum())} ECD salah baca (melonjak, SPP tetap)")
             say(f"{w.name}: {len(d)} baris berlabel" + (f" (dibuang: {', '.join(why)})" if why else ""))
             if len(d):
                 frames[w.name] = d

@@ -430,6 +430,7 @@ export const EN: Record<string, string> = {
   "shoe {p0} ft": "shoe {p0} ft",
   "Cek ulang": "Check again",
   "Kesiapan": "Readiness",
+  "{p0} titik ({p1}%) ECD salah baca (melonjak sampai {p2} ppg padahal SPP tetap): tidak dipakai untuk training": "{p0} points ({p1}%) with misread ECD (spiking up to {p2} ppg while SPP stays flat): not used for training",
   "{p0} titik ({p1}%) ECD melonjak lebih dari 3 ppg di atas MW, sampai {p2} ppg: cek PWD": "{p0} points ({p1}%) with ECD spiking more than 3 ppg above MW, up to {p2} ppg: check PWD",
   "bit {p0}–{p1} ft: ECD {p2} ppg di atas MW, cek MW di mud report": "bit {p0}–{p1} ft: ECD {p2} ppg above MW, check MW in the mud report",
   "ECD − MW (ppg)": "ECD − MW (ppg)",

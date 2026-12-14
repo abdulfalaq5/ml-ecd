@@ -23,6 +23,7 @@ function why(c: any): string {
     case "below_mw": return t("{p0} titik ({p1}%) ECD terukur di bawah MW dibuang: cek MW atau loss", { p0: ft(v.n), p1: v.pct });
     case "depth_jump": return t("{p0} titik dengan bit depth melonjak melewati dasar lubang", { p0: ft(v.n) });
     case "ecd_spike": return t("{p0} titik ({p1}%) ECD melonjak lebih dari 3 ppg di atas MW, sampai {p2} ppg: cek PWD", { p0: ft(v.n), p1: num(v.pct, 1), p2: num(v.max, 1) });
+    case "ecd_misread": return t("{p0} titik ({p1}%) ECD salah baca (melonjak sampai {p2} ppg padahal SPP tetap): tidak dipakai untuk training", { p0: ft(v.n), p1: num(v.pct, 1), p2: num(v.max, 1) });
     case "ecd_high": return t("bit {p0}–{p1} ft: ECD {p2} ppg di atas MW, cek MW di mud report", { p0: ft(v.from), p1: ft(v.to), p2: num(v.d, 1) });
     default: return "";
   }

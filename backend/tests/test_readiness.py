@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 
+from app.ml.pipeline import misread_ecd
 from app.ml.readiness import evaluate
 
 SV = pd.DataFrame({"md": [0.0, 5000.0], "tvd": [0.0, 4800.0], "inc": [0.0, 20.0]})
@@ -56,16 +57,40 @@ def test_quality_normal():
     assert "quality" not in evaluate(frame(mw=np.nan), SV)
 
 
-def test_quality_spike_flagged_without_changing_readiness():
+def spike(n, spp):
     f = frame()
-    f.iloc[:40, f.columns.get_loc("ecd")] = 17.0
-    r = evaluate(f, SV)
+    f.iloc[300:300 + n, f.columns.get_loc("ecd")] = 17.0         # 6,5 ppg di 5.000 ft = ±1.690 psi
+    f.iloc[300:300 + n, f.columns.get_loc("spp")] = spp
+    return f
+
+
+def test_quality_spike_flagged_without_changing_readiness():
+    """SPP ikut naik: bisa nyata, jadi tetap dipakai dan hanya ditandai."""
+    r = evaluate(spike(40, 3700.0), SV)
     assert r["status"] == "ready" and r["n_label"] == 1000
     assert r["quality"]["status"] == "check" and r["quality"]["notes"][0]["v"] == {"n": 40, "pct": 4.0, "max": 17.0}
-    f = frame()
-    f.iloc[:5, f.columns.get_loc("ecd")] = 17.0     # sedikit: disebut saja
-    q = evaluate(f, SV)["quality"]
+    q = evaluate(spike(5, 3700.0), SV)["quality"]                # sedikit: disebut saja
     assert q["status"] == "ok" and q["notes"][0]["code"] == "ecd_spike"
+
+
+def test_misread_ecd_noted_and_not_counted_as_spike():
+    q = evaluate(spike(195, 2000.0), SV)["quality"]              # MUTI 011: PWD macet, SPP tetap
+    assert q["status"] == "ok" and q["p95"] == 0.5
+    assert q["notes"] == [{"code": "ecd_misread", "status": "ok", "v": {"n": 195, "pct": 19.5, "max": 17.0}}]
+
+
+def test_misread_rule_keeps_what_cannot_be_disproved():
+    assert misread_ecd(spike(40, 2000.0)).sum() == 40
+    assert not misread_ecd(spike(40, 3700.0)).any()              # pack-off: SPP ikut naik
+    shallow = spike(40, 2000.0)
+    shallow["bit_depth"] = 100.0                                 # 6,5 ppg di 100 ft hanya ±34 psi
+    assert not misread_ecd(shallow).any()
+    flow = spike(40, 2000.0 * 1.2 ** 1.8)                        # SPP naik karena flow naik, bukan karena annulus
+    flow.iloc[300:340, flow.columns.get_loc("flow_in")] = 720.0
+    assert misread_ecd(flow).sum() == 40
+    high = frame(ecd=12.0)                                       # selisih tinggi terus-menerus (MW salah / lateral panjang)
+    assert not misread_ecd(high).any()
+    assert misread_ecd(frame().iloc[0:0]).empty
 
 
 def test_quality_high_interval_merged():

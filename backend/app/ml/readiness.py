@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from ..core.data import load_survey
 from ..models import IngestFile, MudWeight, MudWeightChange, Survey, Well
-from .pipeline import labeled, well_frame
+from .pipeline import labeled, misread_ecd, well_frame
 
 MIN_LABEL = 500          # ±4 jam pompa hidup pada resolusi 30 detik
 MISS = 0.05              # bagian baris berlabel yang boleh kosong
@@ -35,10 +35,15 @@ LABELS = {"rec01": "Rec 01 time base", "rec02": "Rec 02 ECD terukur", "mw": "Mud
 
 def label_quality(d: pd.DataFrame) -> dict:
     """Mutu label ECD dari baris siap latih: status ok / check, sebaran ECD − MW, dan alasan bila perlu dicek."""
+    notes: list[dict] = []
+    bad = misread_ecd(d)
+    if bad.any():                # otomatis tidak ikut training (pipeline.run_training); sisanya yang dinilai di bawah
+        notes.append({"code": "ecd_misread", "status": "ok",
+                      "v": {"n": int(bad.sum()), "pct": round(100 * float(bad.mean()), 1), "max": round(float(d["ecd"][bad].max()), 1)}})
+        d = d[~bad]
     x = d["ecd"] - d["mw"]
     spike = x > SPIKE_PPG
     n = int(spike.sum())
-    notes: list[dict] = []
     if n:
         notes.append({"code": "ecd_spike", "status": "warn" if n > SPIKE_FRAC * len(d) else "ok",
                       "v": {"n": n, "pct": round(100 * n / len(d), 1), "max": round(float(d["ecd"][spike].max()), 1)}})
