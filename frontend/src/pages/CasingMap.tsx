@@ -11,7 +11,7 @@ import { t } from "../lib/i18n";
  *  overpull wiper trip, GR / caliper bila ada), masing-masing dengan rekomendasi otomatis yang bisa diedit → disimpan,
  *  diunduh sebagai PowerPoint untuk dikirim ke grup rig sebelum RIH casing. */
 
-type Zone = { type: string; a: number; b: number; title: string; color: string; desc: string; rec: string; level: string };
+type Zone = { type: string; a: number; b: number; title: string; color: string; desc: string; rec: string; level: string; show?: boolean; score?: number | null };
 type Notes = { tight_spot: string; mud: string; break_circ: string };
 const PALETTE = ["5B7A99", "8A6D3B", "7E57C2", "E53935", "1AA39A", "D9822B", "C62828"];
 const LVL: Record<string, string> = { WARNING: "#D63A40", ADVISORY: "#E0A100" };
@@ -21,6 +21,7 @@ const CUT_LABEL: Record<string, string> = {
   collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", ecd_fg_margin: "ECD saat bor: FG − ECD < (ppg)",
   dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)",
   hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
+  show_top: "Alert prioritas di peta (jumlah)", dls_smooth_ft: "Garis DLS halus: jendela (ft)",
 };
 const hex = (c: string) => `#${c}`;
 /** 9.625 → 9-5/8" */
@@ -48,6 +49,7 @@ export default function CasingMap() {
   const [zones, setZones] = useState<Zone[]>([]);
   const [notes, setNotes] = useState<Notes>({ tight_spot: "", mud: "", break_circ: "" });
   const [mapId, setMapId] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export default function CasingMap() {
         log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o,
       });
       setRes(d);
-      setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level })));
+      setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z, show: z.show !== false })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level, show: z.show !== false, score: z.score })));
       setNotes(keep ? keep.notes : { tight_spot: d.suggest.tight_spot, mud: d.suggest.mud, break_circ: d.suggest.break_circ });
     } catch (e: any) { setErr(e.message); }
     setBusy("");
@@ -120,17 +122,21 @@ export default function CasingMap() {
   };
 
   const setZ = (i: number, k: keyof Zone, v: any) => setZones(zones.map((z, j) => (j === i ? { ...z, [k]: v } : z)));
-  const addZ = () => setZones([...zones, { type: "custom", a: res?.shoe ?? 0, b: res?.td ?? 0, title: t("Alert baru"), color: PALETTE[(zones.length + 4) % PALETTE.length], desc: "", rec: "", level: "ADVISORY" }]);
+  const addZ = () => setZones([...zones, { type: "custom", a: res?.shoe ?? 0, b: res?.td ?? 0, title: t("Alert baru"), color: PALETTE[(zones.length + 4) % PALETTE.length], desc: "", rec: "", level: "ADVISORY", show: true }]);
+  // klien 16 Des: hanya alert prioritas di peta & PowerPoint; sisanya tetap di daftar dan bisa ditampilkan lagi
+  const shown = useMemo(() => zones.filter((z) => z.show !== false), [zones]);
+  const num = useMemo(() => { let k = 0; return zones.map((z) => (z.show !== false ? ++k : null)); }, [zones]);
+  const hidden = zones.length - shown.length;
 
   const ctally = init?.casing_tallies?.find((x: any) => x.name === inp?.casing_tally);
   const heading = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} ${t("Casing Alert Map")}`;
   const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);
-  const trkOpt = useMemo(() => res && tracks(res, zones), [res, zones]);
+  const trkOpt = useMemo(() => res && tracks(res, shown), [res, shown]);
 
   const pptx = async () => {
     if (!schRef.current || !trkRef.current) return;
     setBusy(t("membuat PowerPoint…"));
-    try { await buildPptx({ heading, sub: ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : "", team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
+    try { await buildPptx({ heading, sub: ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : "", team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
     catch (e: any) { setErr(e.message || String(e)); }
     setBusy("");
   };
@@ -190,29 +196,32 @@ export default function CasingMap() {
           <div className="card" style={{ marginBottom: 12 }}>
             <h2 style={{ margin: "0 0 8px", color: "#1F3B5B" }}>{heading}</h2>
             <div className="grid" style={{ gridTemplateColumns: "minmax(260px, 30%) 1fr", alignItems: "start" }}>
-              <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={430} onReady={(c) => { schRef.current = c; }} /></div>
-              <div><EChart option={trkOpt} height={430} onReady={(c) => { trkRef.current = c; }} /></div>
+              <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={TRK_H} onReady={(c) => { schRef.current = c; }} /></div>
+              <div><EChart option={trkOpt} height={TRK_H} onReady={(c) => { trkRef.current = c; }} /></div>
             </div>
             <div className="small muted">{[res.stats.pp_min != null && t("PP min {p0} ppg", { p0: n(res.stats.pp_min, 1) }), res.stats.dp_max != null && t("ΔP maks {p0} psi", { p0: ft(res.stats.dp_max) }),
               res.stats.fg_min != null && t("FG min {p0} ppg", { p0: n(res.stats.fg_min, 1) }), res.stats.sfg_max != null && t("SFG maks {p0} ppg", { p0: n(res.stats.sfg_max, 1) }),
               res.stats.ecd_max != null && t("ECD saat bor maks {p0} ppg", { p0: n(res.stats.ecd_max, 2) }), res.stats.dls_max != null && t("DLS maks {p0}°/100 ft", { p0: n(res.stats.dls_max, 1) }),
               res.stats.rop_med != null && t("ROP median {p0} ft/jam", { p0: ft(res.stats.rop_med) }),
+              res.stats.tort_oh != null && t("Tortuosity open hole {p0}° (TI {p1}°/100 ft), total dari permukaan {p2}°", { p0: n(res.stats.tort_oh, 1), p1: n(res.stats.ti_oh, 2), p2: n(res.stats.tort_total, 1) }),
               t("{p0} indikasi kondisi lubang saat bor", { p0: res.tracks.events?.length ?? 0 })].filter(Boolean).join(" · ")}</div>
           </div>
 
           <div className="card" style={{ marginBottom: 12 }}>
             <div className="row"><h3 style={{ margin: 0 }}>{t("Alert persiapan running casing")}</h3>
-              <span className="lvl" style={{ background: LVL.WARNING + "22", color: LVL.WARNING }}>{zones.filter((z) => z.level === "WARNING").length} WARNING</span>
-              <span className="lvl" style={{ background: LVL.ADVISORY + "22", color: "#8A6500" }}>{zones.filter((z) => z.level !== "WARNING").length} ADVISORY</span>
-              <span className="muted small">{t("Dari data saat bor; rekomendasi terisi otomatis dan bisa diedit. Hapus alert yang tidak relevan.")}</span><span className="sp" />
+              <span className="lvl" style={{ background: LVL.WARNING + "22", color: LVL.WARNING }}>{shown.filter((z) => z.level === "WARNING").length} WARNING</span>
+              <span className="lvl" style={{ background: LVL.ADVISORY + "22", color: "#8A6500" }}>{shown.filter((z) => z.level !== "WARNING").length} ADVISORY</span>
+              {hidden > 0 && <span className="segs"><button className={`seg${all ? "" : " on"}`} onClick={() => setAll(false)}>{t("Prioritas ({p0})", { p0: shown.length })}</button><button className={`seg${all ? " on" : ""}`} onClick={() => setAll(true)}>{t("Semua ({p0})", { p0: zones.length })}</button></span>}
+              <span className="muted small">{hidden > 0 ? t("{p0} alert lain disembunyikan dari peta & PowerPoint (risiko lebih kecil); centang kolom Peta untuk menampilkan.", { p0: hidden }) + " " : ""}{t("Dari data saat bor; rekomendasi terisi otomatis dan bisa diedit. Hapus alert yang tidak relevan.")}</span><span className="sp" />
               <button onClick={() => addZ()}>{t("+ Alert")}</button></div>
             {zones.length === 0 ? <p className="muted small">{t("Tidak ada alert dari data yang tersedia.")}</p> : (
               <div style={{ overflowX: "auto", marginTop: 8 }}>
                 <table className="plan" style={{ width: "100%" }}>
-                  <thead><tr><th>#</th><th>{t("Level")}</th><th>{t("Alert")}</th><th>{t("Interval (ft MD)")}</th><th>{t("Bukti dari data")}</th><th>{t("Rekomendasi")}</th><th /></tr></thead>
-                  <tbody>{zones.map((z, i) => (
-                    <tr key={i} style={{ verticalAlign: "top" }}>
-                      <td><span style={{ background: hex(z.color), color: "#fff", borderRadius: 10, padding: "0 7px", fontWeight: 700 }}>{i + 1}</span></td>
+                  <thead><tr><th>#</th><th title={t("Tampil di peta & PowerPoint")}>{t("Peta")}</th><th>{t("Level")}</th><th>{t("Alert")}</th><th>{t("Interval (ft MD)")}</th><th>{t("Bukti dari data")}</th><th>{t("Rekomendasi")}</th><th /></tr></thead>
+                  <tbody>{zones.map((z, i) => (all || z.show !== false) && (
+                    <tr key={i} style={{ verticalAlign: "top", opacity: z.show === false ? 0.55 : 1 }}>
+                      <td>{num[i] != null ? <span style={{ background: hex(z.color), color: "#fff", borderRadius: 10, padding: "0 7px", fontWeight: 700 }}>{num[i]}</span> : <span className="muted">–</span>}</td>
+                      <td><input type="checkbox" checked={z.show !== false} onChange={(e) => setZ(i, "show", e.target.checked)} /></td>
                       <td><select value={z.level} onChange={(e) => setZ(i, "level", e.target.value)} style={{ color: LVL[z.level] || "#8A6500", fontWeight: 600 }}><option value="WARNING">WARNING</option><option value="ADVISORY">ADVISORY</option></select></td>
                       <td><input value={z.title} onChange={(e) => setZ(i, "title", e.target.value)} style={{ width: 200, fontWeight: 600, color: hex(z.color) }} /></td>
                       <td style={{ whiteSpace: "nowrap" }}><input type="number" value={z.a} onChange={(e) => setZ(i, "a", Number(e.target.value))} style={{ width: 70 }} />–<input type="number" value={z.b} onChange={(e) => setZ(i, "b", Number(e.target.value))} style={{ width: 70 }} /></td>
@@ -248,6 +257,14 @@ export default function CasingMap() {
 }
 
 /* ------------------------------------------------------------------ grafik */
+const TRK_H = 560;
+/** skala inklinasi dari min–max aktual (dibulatkan ke 5°) supaya lengkungnya terlihat (klien 16 Des) */
+function incRange(v: any[]) {
+  const x = v.filter((a) => a != null) as number[];
+  if (!x.length) return {};
+  const lo = Math.floor(Math.min(...x) / 5) * 5, hi = Math.ceil(Math.max(...x) / 5) * 5;
+  return { min: lo, max: hi > lo ? hi : lo + 5 };
+}
 
 function schematic(r: any, casing: string) {
   const s = r.schematic;
@@ -289,18 +306,20 @@ function tracks(r: any, zones: Zone[]) {
   if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: 1 });
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
   if (hasRop) rows.push({ key: "rop", name: "ROP (ft/jam)", h: 0.9 });
-  if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.7 });
+  if (sv && sv.inc?.some((v: any) => v != null)) rows.push({ key: "inc", name: "Inc (°)", h: 0.6 });
+  if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.8 });
   rows.push({ key: "ev", name: t("Indikasi"), h: 0.45 });
-  const top0 = 44, bottom = 40, H = 430 - top0 - bottom, gap = 10;
+  const top0 = 44, bottom = 40, H = TRK_H - top0 - bottom, gap = 10;
   const unit = (H - gap * (rows.length - 1)) / rows.reduce((a, x) => a + x.h, 0);
   let y = top0;
-  const grids = rows.map((x) => { const g = { left: 56, right: 14, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
+  const grids = rows.map((x) => { const g = { left: 56, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   const x0 = r.shoe, x1 = r.td;
   const zoneArea = (gi: number) => ({
     silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: z.level === "WARNING" ? 0.16 : 0.08 },
       label: gi === 0 ? { show: true, position: "insideTop", formatter: `${i + 1}`, color: hex(z.color), fontWeight: 700, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
   });
   const series: any[] = [];
+  const extraY: { gi: number; name: string; color: string }[] = [];
   const line = (gi: number, name: string, data: any[], color: string, o: any = {}) => series.push({ name, type: "line", xAxisIndex: gi, yAxisIndex: gi, data, showSymbol: false, connectNulls: false, lineStyle: { width: 1.2, color }, itemStyle: { color }, ...o });
   const zip = (md: number[], v: any[]) => md.map((m, i) => [m, v[i]]);
   rows.forEach((row, gi) => {
@@ -326,6 +345,7 @@ function tracks(r: any, zones: Zone[]) {
       if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.4, color: "#E8710A" } });
       if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
     }
+    if (row.key === "inc") line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
     if (row.key === "rop") {
       line(gi, "ROP", zip(dr.md, dr.rop), "#5B7A99", { step: "middle", areaStyle: { color: "#5B7A99", opacity: 0.25 },
         markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.slow_rop, lineStyle: { color: "#9AA5B1", type: "dashed" }, label: { formatter: `${r.opt.slow_rop}`, color: "#5B6775", fontSize: 10 } }] } });
@@ -333,6 +353,10 @@ function tracks(r: any, zones: Zone[]) {
     if (row.key === "dls") {
       series.push({ name: "DLS", type: "bar", xAxisIndex: gi, yAxisIndex: gi, barWidth: 4, data: zip(sv.md, sv.dls).map(([m, v]) => ({ value: [m, v], itemStyle: { color: v >= r.opt.dls_warn ? "#D63A40" : v >= r.opt.dls_adv ? "#E0A100" : "#2E75B6" } })),
         markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.dls_adv, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.dls_adv}`, fontSize: 10 } }] } });
+      if (sv.dls_smooth?.length) line(gi, t("DLS halus ({p0} ft)", { p0: r.opt.dls_smooth_ft }), zip(sv.t_md, sv.dls_smooth), "#1B2430", { smooth: true, lineStyle: { width: 1.6, color: "#1B2430" } });
+      if (sv.tort?.length) { extraY.push({ gi, name: t("Tortuosity (°)"), color: "#7E57C2" });
+        series.push({ name: t("Tortuosity kumulatif (°)"), type: "line", xAxisIndex: gi, yAxisIndex: rows.length + extraY.length - 1, data: zip(sv.t_md, sv.tort), showSymbol: false,
+          lineStyle: { width: 1.4, type: "dashed", color: "#7E57C2" }, itemStyle: { color: "#7E57C2" } }); }
     }
     if (row.key === "ev") {
       const col: Record<string, string> = { packoff: "#E07A10", torque: "#D63A7A", overpull: "#1E9E5A", tag: "#5B6775" };
@@ -359,7 +383,11 @@ function tracks(r: any, zones: Zone[]) {
     yAxis: rows.map((row, gi) => row.key === "ev"
       ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX }
-      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined, ...AX, splitNumber: 3 }),
+      : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, splitNumber: 2, ...incRange(sv.inc) }
+      // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
+      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
+          max: row.key === "rop" ? 600 : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
+          min: 0, ...AX, axisLabel: { ...AX.axisLabel, color: e.color, fontSize: 9 }, nameTextStyle: { color: e.color, fontSize: 10 }, splitLine: { show: false }, splitNumber: 2 }) as any)),
     series,
   };
 }

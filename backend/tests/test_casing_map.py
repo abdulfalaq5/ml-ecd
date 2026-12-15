@@ -65,6 +65,23 @@ def test_analyze_alerts_from_drilling_data():
     assert "slow" not in by and "loss" not in by                    # ROP lambat bukan alert
     assert r["tracks"]["log"]["invalid"] and r["tracks"]["drill"]["rop"]
     assert r["schematic"]["callouts"]["td"]["md"] == 4400
+    # prioritas (klien 16 Des): show_top alert dengan skor tertinggi tampil, sisanya tetap di daftar
+    assert sum(z["show"] for z in r["zones"]) == min(8, len(r["zones"]))
+    r3 = cm.analyze(shoe=3180, td=4400, bit=8.5, mw=9.0, survey=sv, ppfg=ppfg, drill=_drill(), log=log, detections=dets, wiper=wiper, opt={"show_top": 3})
+    shown = [z for z in r3["zones"] if z["show"]]
+    assert len(shown) == 3 and len({z["type"] for z in shown}) == 3          # tiap jenis terwakili dulu
+    best = max(r3["zones"], key=lambda z: z["score"])
+    assert best["show"] and best["level"] == "WARNING"
+    dup = [cm._al("hole", "WARNING", 100 * i, 100 * i + 50, "x", "y", mag=2) for i in range(5)] + [cm._al("loss", "ADVISORY", 900, 950, "x", "y")]
+    p = cm.prioritize(dup, 3)
+    assert [z["type"] for z in p if z["show"]].count("loss") == 1 and sum(z["show"] for z in p) == 3
+    # tortuosity: dogleg 6°/100 ft di 3.800 & 3.900 (course 100 ft) + 1°/100 ft di stasiun lain
+    s = r["tracks"]["survey"]
+    assert len(s["t_md"]) == len(s["dls_smooth"]) == len(s["tort"]) and s["tort"] == sorted(s["tort"])
+    assert abs(r["stats"]["tort_total"] - (44 * 1.0 + 2 * 5.0)) < 0.01      # 44 course × 1° + 2 × (6 − 1)°
+    assert r["stats"]["ti_oh"] > 1.0 and r["stats"]["tort_oh"] < r["stats"]["tort_total"]
+    sm = dict(zip(s["t_md"], s["dls_smooth"]))
+    assert sm[3700.0] == 3.5 and sm[3800.0] == 6.0 and sm[4100.0] == 1.0     # rata-rata course 3.700–3.800 (1°) dan 3.800–3.900 (6°)
 
 
 def test_break_circulation_avoids_depleted():

@@ -242,7 +242,8 @@ def _clean_zones(z: list[dict]) -> list[dict]:
             raise HTTPException(400, f"Zona {i + 1}: To harus lebih dalam dari From")
         out.append({"type": str(x.get("type") or "custom"), "a": round(a), "b": round(b), "title": str(x.get("title") or "")[:80],
                     "color": str(x.get("color") or "1AA39A")[:6], "desc": str(x.get("desc") or "")[:400],
-                    "rec": str(x.get("rec") or "")[:800], "level": x.get("level") if x.get("level") in cm.LEVEL_W else "ADVISORY"})
+                    "rec": str(x.get("rec") or "")[:800], "level": x.get("level") if x.get("level") in cm.LEVEL_W else "ADVISORY",
+                    "show": x.get("show") is not False, "score": float(x["score"]) if isinstance(x.get("score"), (int, float)) else None})
     return out
 
 

@@ -39,6 +39,8 @@ DEFAULTS = {
     "hole_min_n": 3,                             # indikasi pack-off / torque / overpull berdekatan (atau satu CRITICAL)
     "cluster_gap": 150.0, "min_zone": 30.0,      # ft
     "break_circ_ft": 1000.0,                     # jarak usulan break circulation
+    "show_top": 8,                               # alert prioritas yang tampil di peta & PowerPoint (klien 16 Des); sisanya bisa dibuka
+    "dls_smooth_ft": 200.0,                      # jendela garis DLS halus (ft MD)
 }
 TYPES = {   # judul default, warna
     "collapse": ("Shale collapse / tight hole", "8A6D3B"),
@@ -65,6 +67,8 @@ REC = {
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
+# bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
+TYPE_W = {"collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -239,9 +243,42 @@ def _zones_from(d, mask, o) -> list[dict]:
 
 
 # ---------------------------------------------------------------- analisa
-def _al(typ: str, level: str, a: float, b: float, evidence: str, rec: str, title: str | None = None) -> dict:
+def _al(typ: str, level: str, a: float, b: float, evidence: str, rec: str, title: str | None = None, mag: float = 1.0) -> dict:
+    """mag 0–3 = besarnya (mis. jumlah indikasi, kelebihan SFG, DLS) untuk skor prioritas."""
+    score = LEVEL_W[level] * 10 + TYPE_W.get(typ, 1) + float(np.clip(mag, 0, 3))
     return {"type": typ, "level": level, "a": round(a), "b": round(b), "title": title or TYPES[typ][0],
-            "color": TYPES[typ][1], "desc": evidence, "rec": rec}
+            "color": TYPES[typ][1], "desc": evidence, "rec": rec, "score": round(score, 1)}
+
+
+def prioritize(alerts: list[dict], top: int) -> list[dict]:
+    """Tandai `show` untuk `top` alert prioritas (klien 16 Des: 16 WARNING + 8 ADVISORY terlalu banyak): yang terberat dari
+    tiap jenis dulu, sisanya menurut skor.
+    Urutan tetap per kedalaman; alert lain tetap ada di tabel dan bisa ditampilkan lagi."""
+    ranked = sorted(alerts, key=lambda a: (-a["score"], a["a"]))
+    first = {}
+    for a in ranked:                         # tiap jenis risiko terwakili dulu (collapse, loss, sticking, DLS, wiper, …)
+        first.setdefault(a["type"], a)
+    order = list(first.values()) + [a for a in ranked if a is not first[a["type"]]]
+    keep = {id(a) for a in order[:max(int(top), 0)]}
+    return [{**a, "show": id(a) in keep} for a in alerts]
+
+
+def tortuosity(sv: pd.DataFrame) -> pd.DataFrame:
+    """Dogleg per course (°) = DLS × ΔMD / 100; tortuosity kumulatif dari permukaan (°)."""
+    s = sv.dropna(subset=["md", "dls"]).sort_values("md").drop_duplicates("md")
+    dl = (s["dls"].clip(lower=0) * s["md"].diff().fillna(s["md"].iloc[0] if len(s) else 0) / 100).fillna(0)
+    return s.assign(dl=dl, tort=dl.cumsum())
+
+
+def smooth_dls(md: np.ndarray, dl: np.ndarray, window: float) -> np.ndarray:
+    """DLS rata-rata berbobot panjang course dalam jendela ±window/2 (°/100 ft)."""
+    out = np.full(len(md), np.nan)
+    for i, m in enumerate(md):
+        k = (md > m - window / 2) & (md <= m + window / 2)
+        j = np.flatnonzero(k)
+        span = md[j[-1]] - (md[j[0] - 1] if j[0] > 0 else md[j[0]])
+        out[i] = dl[j].sum() / span * 100 if span > 0 else np.nan
+    return out
 
 
 def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.DataFrame, ppfg: pd.DataFrame,
@@ -277,17 +314,17 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 mx = np.nanmax(dp[ii])
                 alerts.append(_al("diff", "WARNING" if mx > 1.5 * o["dp_limit"] else "ADVISORY", z["a"], z["b"],
                                   f"PP turun ke {np.nanmin(pp[ii]):.1f} ppg; ΔP sampai {round(mx, -1):,.0f} psi (MW {mw:.1f}).",
-                                  REC["diff"].format(top=f"{max(shoe, z['a'] - 100):,.0f}")))
+                                  REC["diff"].format(top=f"{max(shoe, z['a'] - 100):,.0f}"), mag=(mx / o["dp_limit"] - 1) * 4))
             for z in _zones_from(d, np.isfinite(sfg) & (sfg > mw - o["collapse_margin"]), o):
                 ii = (d >= z["a"]) & (d <= z["b"])
                 ex = np.nanmax(sfg[ii]) - mw
                 alerts.append(_al("collapse", "WARNING" if ex >= 0.5 else "ADVISORY", z["a"], z["b"],
-                                  f"SFG sampai {np.nanmax(sfg[ii]):.1f} ppg > MW {mw:.1f} ppg (+{ex:.1f}).", REC["collapse"]))
+                                  f"SFG sampai {np.nanmax(sfg[ii]):.1f} ppg > MW {mw:.1f} ppg (+{ex:.1f}).", REC["collapse"], mag=ex * 2))
             for z in _zones_from(d, np.isfinite(fg) & (fg - mw < o["loss_margin"]), o):
                 ii = (d >= z["a"]) & (d <= z["b"])
                 lo = np.nanmin(fg[ii])
                 alerts.append(_al("loss", "WARNING" if lo - mw < 0.5 else "ADVISORY", z["a"], z["b"],
-                                  f"FG min {lo:.1f} ppg, hanya {lo - mw:.1f} ppg di atas MW {mw:.1f}.", REC["loss"]))
+                                  f"FG min {lo:.1f} ppg, hanya {lo - mw:.1f} ppg di atas MW {mw:.1f}.", REC["loss"], mag=(o["loss_margin"] - (lo - mw)) * 2))
             stats.update({"pp_min": _f(np.nanmin(pp), 1) if np.isfinite(pp).any() else None,
                           "dp_max": _f(np.nanmax(dp), 0) if np.isfinite(dp).any() else None,
                           "fg_min": _f(np.nanmin(fg), 1) if np.isfinite(fg).any() else None,
@@ -307,7 +344,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 ii = (md_arr >= z["a"]) & (md_arr <= z["b"])
                 m = np.nanmin(mg[ii])
                 alerts.append(_al("ecd_fg", "WARNING" if m < 0.2 else "ADVISORY", z["a"] - 2.5, z["b"] + 2.5,
-                                  f"ECD terukur saat bor sampai {np.nanmax(dr['ecd'].to_numpy(float)[ii]):.2f} ppg; margin ke FG min {m:.2f} ppg.", REC["ecd_fg"]))
+                                  f"ECD terukur saat bor sampai {np.nanmax(dr['ecd'].to_numpy(float)[ii]):.2f} ppg; margin ke FG min {m:.2f} ppg.", REC["ecd_fg"],
+                                  mag=(o["ecd_fg_margin"] - m) * 6))
             stats["ecd_max"] = _f(dr["ecd"].max(), 2)
         stats["rop_med"] = _f(dr["rop"].median(), 0)
 
@@ -315,13 +353,24 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
     sv = survey.dropna(subset=["md"]).sort_values("md") if len(survey) else survey
     if len(sv) and "dls" in sv:
         s2 = sv[(sv["md"] > shoe) & (sv["md"] <= td + 50)]
-        tracks["survey"] = {"md": s2["md"].round(1).tolist(), "dls": [_f(x, 2) for x in s2["dls"]], "inc": [_f(x, 1) for x in s2["inc"]]}
+        tq = tortuosity(sv)
+        t2 = tq[(tq["md"] > shoe) & (tq["md"] <= td + 50)]
+        sm = smooth_dls(tq["md"].to_numpy(float), tq["dl"].to_numpy(float), o["dls_smooth_ft"])[tq.index.get_indexer(t2.index)] if len(t2) else []
+        tracks["survey"] = {"md": s2["md"].round(1).tolist(), "dls": [_f(x, 2) for x in s2["dls"]], "inc": [_f(x, 1) for x in s2["inc"]],
+                            "t_md": t2["md"].round(1).tolist(), "dls_smooth": [_f(x, 2) for x in sm], "tort": [_f(x, 1) for x in t2["tort"]]}
+        if len(tq) > 1:
+            oh = tq[(tq["md"] > shoe) & (tq["md"] <= td)]
+            oh_len = float(oh["md"].max() - shoe) if len(oh) else 0.0
+            stats["tort_total"] = _f(tq["tort"].iloc[-1], 1)
+            stats["tort_oh"] = _f(oh["dl"].sum(), 1) if len(oh) else None
+            stats["ti_oh"] = _f(oh["dl"].sum() / oh_len * 100, 2) if oh_len > 0 else None
         hi = s2[s2["dls"] >= o["dls_adv"]]
         for z in cluster([[m - 15, m + 15] for m in hi["md"]], 60):
             seg = s2[(s2["md"] >= z["a"]) & (s2["md"] <= z["b"])]
             k = seg["dls"].idxmax()
             alerts.append(_al("dls", "WARNING" if seg["dls"].max() >= o["dls_warn"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
-                              f"DLS sampai {seg['dls'].max():.1f}°/100 ft di {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°).", REC["dls"]))
+                              f"DLS sampai {seg['dls'].max():.1f}°/100 ft di {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°).", REC["dls"],
+                              mag=seg["dls"].max() - o["dls_adv"]))
         stats["dls_max"] = _f(s2["dls"].max(), 1) if len(s2) else None
         stats["inc_max"] = _f(s2["inc"].max(), 1) if len(s2) else None
 
@@ -345,7 +394,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 ii = (lm >= z["a"]) & (lm <= z["b"])
                 med_gr = np.nanmedian(g[ii]) if np.isfinite(g[ii]).any() else np.nan
                 alerts.append(_al("washout", "ADVISORY", z["a"], z["b"], f"Caliper {wo_cut:.1f}–{np.nanmax(c[ii]):.1f} in (bit {bit}).",
-                                  REC["washout"], "Washed-out shale" if med_gr > o["sand_gr"] else None))
+                                  REC["washout"], "Washed-out shale" if med_gr > o["sand_gr"] else None, mag=np.nanmax(c[ii]) - wo_cut))
             for z in cluster(intervals(lm, c < ug_cut, 3, 5), o["cluster_gap"]):
                 if z["b"] - z["a"] < o["min_zone"]:
                     continue
@@ -354,7 +403,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 mn = np.nanpercentile(c[ii], 2) if ii.any() else ug_cut
                 alerts.append(_al("undergauge", "WARNING" if sand >= 0.5 else "ADVISORY", z["a"], z["b"],
                                   f"Caliper {mn:.1f}–{ug_cut:.1f} in{' di sand (GR < ' + str(int(o['sand_gr'])) + ')' if sand >= 0.5 else ''}.",
-                                  REC["undergauge"], "Undergauge sands" if sand >= 0.5 else None))
+                                  REC["undergauge"], "Undergauge sands" if sand >= 0.5 else None, mag=(ug_cut - mn) * 4))
 
     # --- kejadian saat bor (sistem ini)
     dd = [x for x in detections if x.get("md") is not None and shoe <= x["md"] <= td and x.get("detector") in HOLE_DETECTORS]
@@ -374,7 +423,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         first = min(pd.Timestamp(x["start"]) for x in ev)
         alerts.append(_al("hole", "WARNING" if strong else "ADVISORY", z["a"], z["b"],
                           f"{len(ev)} indikasi saat bor ({', '.join(f'{k} {v}×' for k, v in labels.head(3).items())}); pertama {first.tz_convert('Asia/Jakarta'):%d %b %H:%M} WIB.",
-                          REC[key], {"hole_packoff": "Pack-off / hole cleaning", "hole_torque": "Torque tinggi saat bor"}.get(key, "Tight spot saat bor")))
+                          REC[key], {"hole_packoff": "Pack-off / hole cleaning", "hole_torque": "Torque tinggi saat bor"}.get(key, "Tight spot saat bor"),
+                          mag=len(ev) / 3 + len(strong) / 3))
 
     # --- overpull / set-down setelah TD (wiper trip)
     def amt(x):
@@ -386,11 +436,12 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         mx = max(ev, key=amt)
         lst = ", ".join(f"{amt(x):.0f} @ {x['md']:,.0f}" for x in sorted(ev, key=lambda x: x["md"])[:6])
         alerts.append(_al("wiper", "WARNING" if amt(mx) >= o["wiper_warn_klb"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
-                          f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).", REC["wiper"]))
+                          f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).", REC["wiper"],
+                          mag=amt(mx) / 10))
 
     alerts = [a for a in alerts if a["b"] > a["a"]]
     alerts.sort(key=lambda a: (a["a"], -LEVEL_W[a["level"]]))
-    alerts = alerts[:MAX_ALERTS]
+    alerts = prioritize(alerts[:MAX_ALERTS], o["show_top"])
 
     # --- skema & callout
     sch = {"md": traj["md"].round(1).tolist(), "tvd": traj["tvd"].round(1).tolist(), "vs": traj["vs"].round(1).tolist(),
