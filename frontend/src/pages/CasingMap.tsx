@@ -22,7 +22,7 @@ const CUT_LABEL: Record<string, string> = {
   dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)",
   hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
   show_top: "Alert prioritas di peta (jumlah)", dls_smooth_ft: "Garis DLS halus: jendela (ft)",
-  po_min_flow_frac: "Pack-off: abaikan bila flow < (× flow normal)", po_onbottom_pct: "Pack-off saat bor: SPP naik ≥ (%)",
+  po_min_flow_frac: "Pack-off: abaikan bila flow < (× flow normal)", po_onbottom_pct: "Pack-off saat bor: SPP naik ≥ (%, 0 = mati)",
 };
 /** klien 17 Des: judul halaman / peta / PowerPoint */
 export const PAGE_TITLE = "Post-Drilling Wellbore Quality & Casing Readiness Assessment";
@@ -231,7 +231,9 @@ export default function CasingMap() {
               res.stats.rop_med != null && t("ROP median {p0} ft/jam", { p0: ft(res.stats.rop_med) }),
               ...facts].filter(Boolean).join(" · ")}</div>
             {nFlt > 0 && <div className="small muted" style={{ marginTop: 4 }}>
-              {t("{p0} dari {p1} indikasi pack-off tidak dipakai (bukan pack-off): {p2} saat pompa belum penuh (flow < {p3}× flow normal), {p4} saat bor dengan SPP naik < {p5}% (tekanan motor saat bit di dasar). Pack-off berulang di kedalaman yang sama tetap dipakai.", { p0: nFlt, p1: res.stats.po_total, p2: poF.low_flow || 0, p3: res.opt.po_min_flow_frac, p4: poF.on_bottom || 0, p5: res.opt.po_onbottom_pct })}{" "}
+              {poF.on_bottom > 0
+                ? t("{p0} dari {p1} indikasi pack-off tidak dipakai (bukan pack-off): {p2} saat pompa belum penuh (flow < {p3}× flow normal), {p4} saat bor dengan SPP naik < {p5}% (tekanan motor saat bit di dasar). Pack-off berulang di kedalaman yang sama tetap dipakai.", { p0: nFlt, p1: res.stats.po_total, p2: poF.low_flow || 0, p3: res.opt.po_min_flow_frac, p4: poF.on_bottom || 0, p5: res.opt.po_onbottom_pct })
+                : t("{p0} dari {p1} indikasi pack-off tidak dipakai: terjadi saat pompa belum penuh (flow < {p2}× flow normal). Pack-off berulang di kedalaman yang sama tetap dipakai.", { p0: nFlt, p1: res.stats.po_total, p2: res.opt.po_min_flow_frac })}{" "}
               <label className="row" style={{ display: "inline-flex", gap: 4 }}><input type="checkbox" checked={showFlt} onChange={(e) => setShowFlt(e.target.checked)} />{t("tampilkan di track (titik kosong)")}</label></div>}
           </div>
 

@@ -66,7 +66,8 @@ def _po(md, state, value, flow, base, t="2026-12-11T00:00:00+00:00", level="WARN
 
 
 def test_packoff_filter_rules():
-    o = cm.DEFAULTS
+    assert cm.packoff_filter(_po(2000, "DRILL_ROT", 16, 525, 526), cm.DEFAULTS) is None   # default: saringan saat bor mati
+    o = {**cm.DEFAULTS, "po_onbottom_pct": 30.0}
     assert cm.packoff_filter(_po(2000, "CIRC", 90, 200, 520), o) == "low_flow"        # pompa dinaikkan bertahap
     assert cm.packoff_filter(_po(2000, "DRILL_ROT", 16, 525, 526), o) == "on_bottom"   # tekanan motor saat bor
     assert cm.packoff_filter(_po(2000, "DRILL_ROT", 35, 525, 526), o) is None
@@ -93,7 +94,7 @@ def test_analyze_filters_packoff_plan_and_english():
     plan = wpl.frame(wpl.parse_plan(_plan_xlsx(), "plan.xlsx"))
     markers = wpl.parse_plan(_plan_xlsx(), "plan.xlsx")["markers"]
     kw = dict(shoe=2500, td=4000, bit=8.5, mw=9.0, survey=_sv(), ppfg=pd.DataFrame(), drill=None, log=None, detections=dets,
-              wiper=[], plan=plan, markers=markers)
+              wiper=[], plan=plan, markers=markers, opt={"po_onbottom_pct": 30.0})
     r = cm.analyze(**kw)
     st = r["stats"]
     assert st["po_total"] == 12 and st["po_filtered"] == {"low_flow": 6, "on_bottom": 3}

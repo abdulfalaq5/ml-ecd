@@ -44,7 +44,9 @@ DEFAULTS = {
     # saringan pack-off di peta (klien 17 Des: KOTABATAK 78 pack-off, kebanyakan bukan pack-off): detektor tetap sama,
     # di sini yang tersaring tidak dijadikan alert dan disembunyikan dari track (bisa ditampilkan)
     "po_min_flow_frac": 0.8,                     # flow < 80 % flow baseline = pompa belum penuh (staging setelah sambungan)
-    "po_onbottom_pct": 30.0,                     # saat bor (DRILL_ROT/SLIDE): kenaikan SPP < 30 % = tekanan motor saat bit di dasar
+    # saat bor (DRILL_ROT/SLIDE): kenaikan SPP < x % = tekanan motor saat bit di dasar. 0 = mati (klien 17 Des: ambang
+    # pack-off ≥ 300 psi di Pengaturan sudah menyaring; saringan ini membuang pack-off 4.504 ft yang lolos 300 psi)
+    "po_onbottom_pct": 0.0,
 }
 TYPES = {   # judul default, warna
     "collapse": ("Shale collapse / tight hole", "8A6D3B"),
@@ -300,7 +302,7 @@ def packoff_filter(x: dict, o: dict) -> str | None:
     v, e = fl.get("v"), fl.get("exp")
     if v is not None and e and v < o["po_min_flow_frac"] * e:
         return "low_flow"
-    if x.get("state") in ("DRILL_ROT", "SLIDE") and (x.get("value") or 0) < o["po_onbottom_pct"]:
+    if o["po_onbottom_pct"] > 0 and x.get("state") in ("DRILL_ROT", "SLIDE") and (x.get("value") or 0) < o["po_onbottom_pct"]:
         return "on_bottom"
     return None
 
