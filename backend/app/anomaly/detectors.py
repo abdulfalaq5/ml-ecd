@@ -17,7 +17,9 @@ DEFAULTS = {
     "baseline_min": 60,          # panjang jendela baseline (mnt)
     "lag_min": 10,               # jeda baseline -> sekarang
     "spp_rise_pct": 10.0,        # pack-off: SPP ternormalisasi naik ≥ x %
+    "spp_rise_psi": 350.0,       # klien 17 Des: pack-off juga harus ≥ x psi di atas SPP normal pada flow sama (0 = tidak dipakai)
     "torque_k": 4.0,             # torque spike: median + k·MAD
+    "torque_rise_kftlb": 3.0,    # klien 17 Des: torque spike juga harus ≥ x kft·lb di atas torque normal (0 = tidak dipakai)
     "overpull_klb": 10.0,          # klien 5 Des: alert bila hookload > 10 klbf di atas pick-up
     "tag_wob_klb": 5.0,
     "ecdv_rise_ppg": 0.2,        # lonjakan ECD ⓥ ≥ x ppg ...
@@ -95,9 +97,10 @@ def flags(df: pd.DataFrame, p: dict) -> dict[str, tuple[pd.Series, pd.Series, pd
     sppn = spp / ((flow / qref).clip(lower=0.2) ** 1.8)
     base = _past_median(sppn.where(pumps), nb, lag)
     rise = (sppn / base - 1) * 100
+    excess = (sppn - base) * ((flow / qref).clip(lower=0.2) ** 1.8)    # psi di atas SPP normal pada flow saat itu
     tq_base = _past_median(tq.where(pumps), nb, lag)
     tq_up = tq > tq_base * 1.2
-    m = pumps & (rise >= p["spp_rise_pct"])
+    m = pumps & (rise >= p["spp_rise_pct"]) & (excess >= p.get("spp_rise_psi", 0))
     lvl = pd.Series(np.where(tq_up, "WARNING", "ADVISORY"), index=df.index)
     out["packoff"] = (m, lvl, rise, pd.Series(p["spp_rise_pct"], index=df.index))
 
@@ -106,7 +109,7 @@ def flags(df: pd.DataFrame, p: dict) -> dict[str, tuple[pd.Series, pd.Series, pd
     thr = tmed + p["torque_k"] * (tmad * 1.4826).clip(lower=0.3)
     rpm_prev = _past_median(rpm, _n(df, 5), 1)
     stall = (rpm_prev > 10) & (rpm < 0.3 * rpm_prev) & (tq > tmed)
-    m = ((tq > thr) & (rpm > 5)) | stall
+    m = ((tq > thr) & (tq - tmed >= p.get("torque_rise_kftlb", 0)) & (rpm > 5)) | stall
     out["torque"] = (m, pd.Series(np.where(stall, "WARNING", "ADVISORY"), index=df.index), tq, thr)
 
     # overpull: saat pipa bergerak naik (block_vel < 0)
@@ -267,9 +270,10 @@ def criteria(p: dict | None = None) -> list[dict]:
     b, lag = p["baseline_min"], p["lag_min"]
     base = f"baseline = median {b} mnt sebelumnya (jeda {lag} mnt)"
     rows = {
-        "packoff": (f"Pompa hidup; SPP (dinormalisasi ke flow, SPP ∝ Q^1,8) naik ≥ {p['spp_rise_pct']:g}% dari {base}.",
+        "packoff": (f"Pompa hidup; SPP (dinormalisasi ke flow, SPP ∝ Q^1,8) naik ≥ {p['spp_rise_pct']:g}% dan ≥ {p['spp_rise_psi']:g} psi dari {base}.",
                     "ADVISORY; WARNING bila torque juga > 1,2 × baseline."),
-        "torque": (f"RPM > 5; torque > median + {p['torque_k']:g} × MAD ({base}), atau RPM tiba-tiba turun < 30% (stall).",
+        "torque": (f"RPM > 5; torque > median + {p['torque_k']:g} × MAD dan ≥ {p['torque_rise_kftlb']:g} kft·lb di atas median ({base}), "
+                   "atau RPM tiba-tiba turun < 30% (stall).",
                    "ADVISORY; WARNING bila stall."),
         "overpull": (f"Pipa bergerak naik; hookload ≥ {p['overpull_klb']:g} klb di atas pick-up baseline ({2 * b} mnt).",
                      f"ADVISORY; WARNING bila ≥ {2 * p['overpull_klb']:g} klb."),

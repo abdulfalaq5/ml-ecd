@@ -1274,6 +1274,8 @@ export const EN: Record<string, string> = {
   "statis vs PP/SFG": "static vs PP/SFG",
   // Persiapan Running Casing (Casing Alert Map)
   // klien 17 Des: wellplan, drilling hours, saringan pack-off
+  "Pack-off: SPP naik ≥ (psi dari normal)": "Pack-off: SPP rise ≥ (psi above normal)",
+  "Torque spike: naik ≥ (kft·lb dari normal)": "Torque spike: rise ≥ (kft·lb above normal)",
   "Wellbore Quality & Casing Readiness": "Wellbore Quality & Casing Readiness",
   "Pack-off: abaikan bila flow < (× flow normal)": "Pack-off: ignore when flow < (× normal flow)",
   "Pack-off saat bor: SPP naik ≥ (%)": "Pack-off while drilling: SPP rise ≥ (%)",

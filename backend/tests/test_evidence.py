@@ -30,3 +30,20 @@ def test_repeats_same_depth():
     dets = [mk(1, 5300.0), mk(5, 5350.0), mk(9, 6000.0), mk(12, 5320.0)]
     r = E.repeats(dets, dets[-1])
     assert r == {"n_24h": 3, "n_depth": 2, "depth_ft": 100.0}
+
+
+def test_absolute_thresholds_packoff_psi_and_torque_kftlb():
+    """Klien 17 Des: pack-off ≥ 350 psi di atas SPP normal, torque spike ≥ 3 kft·lb di atas torque normal."""
+    n = lambda d, p=None: sum(x["detector"] == "packoff" for x in D.run(d, p)["detections"])
+    assert n(_frame(300.0)) == 0                                   # +13,6 % tetapi hanya 300 psi
+    assert n(_frame(400.0)) == 1
+    assert n(_frame(300.0), {"spp_rise_psi": 0}) == 1              # 0 = hanya ambang persen
+    rng = np.random.default_rng(1)
+
+    def tq(jump):
+        d = _frame(0.0)
+        d["torque"] = 5.0 + rng.normal(0, 0.2, len(d))
+        d.loc[d.index[200:210], "torque"] = 5.0 + jump
+        return sum(x["detector"] == "torque" for x in D.run(d)["detections"])
+    assert tq(2.0) == 0 and tq(3.5) == 1                           # 2 kft·lb > 4×MAD, tetapi < 3 kft·lb
+    assert "350 psi" in next(c["rule"] for c in D.criteria() if c["detector"] == "packoff")
