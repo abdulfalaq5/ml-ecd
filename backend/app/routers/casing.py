@@ -1,7 +1,7 @@
 """Casing Alert Map (persiapan RIH casing): OH log, analisa zona bahaya, dan peta tersimpan. Lihat core/casing_map.py."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ from ..core import casing_map as cm
 from ..core import drilldepth as dd
 from ..core import tally as tly
 from ..core import wellbore as wbg
+from ..core import wellplan as wpl
 from ..core.analysis import compute, f
 from ..core.data import active_ppfg, apply_mw_changes, load_mw, load_survey, load_time
 from ..core.features import MW_LAG_FT, hole_reached_robust
@@ -132,6 +133,69 @@ def _detections(db: Session, w: Well, shoe: float, td: float) -> tuple[list[dict
     return drilling, wiper
 
 
+def drill_hours(db: Session, wid: int, shoe: float, td: float) -> dict | None:
+    """Jam pengeboran section (klien 17 Des no. 9) dari Rec 01 time-based:
+      on-bottom   = bit ≤ 1 ft dari dasar, ROP > 0, flow > 100 gpm (jeda data > 5 mnt tidak dihitung)
+      mulai       = pertama kali mengebor lubang baru di bawah shoe (+5 ft); TD = pertama hole depth ≥ TD − 5 ft
+      open hole   = mulai → data terakhir section ini (hole depth belum melewati TD + 50 ft, yaitu sebelum section berikutnya)
+    Hole depth > TD + 50 ft = lonjakan sensor / section berikutnya, tidak dipakai."""
+    q = text("""
+        WITH x AS (
+          SELECT ts, hole_depth, hole_depth - bit_depth AS off, rop, flow_in,
+                 lead(ts) OVER (ORDER BY ts) - ts AS dt
+          FROM ts_data WHERE well_id = :w AND record = 1 AND hole_depth > :s AND hole_depth <= :m)
+        SELECT min(ts) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND hole_depth > :s5),
+               min(ts) FILTER (WHERE hole_depth >= :t5),
+               max(ts),
+               extract(epoch FROM sum(dt) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND dt < interval '5 min')) / 3600,
+               min(hole_depth) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND hole_depth > :s5)
+        FROM x""")
+    r = db.execute(q, {"w": wid, "s": shoe, "s5": shoe + 5, "m": td + 50, "t5": td - 5}).first()
+    if not r or not r[0] or not r[3]:
+        return None
+    t0, t_td, t_last, h_on, d0 = r
+    hrs = lambda a, b: round((b - a).total_seconds() / 3600, 1) if a and b and b > a else None
+    return {"start": t0.isoformat(), "td_at": t_td.isoformat() if t_td else None, "last": t_last.isoformat(),
+            "on_bottom_h": round(float(h_on), 1), "section_h": hrs(t0, t_td), "oh_h": hrs(t0, t_last),
+            "after_td_h": hrs(t_td, t_last), "rop_avg": round((td - float(d0)) / float(h_on), 0) if h_on and d0 else None}
+
+
+def _plan_out(p: dict | None) -> dict | None:
+    if not p:
+        return None
+    return {"filename": p.get("filename"), "well": p.get("well"), "name": p.get("name"), "n": len(p.get("points") or []),
+            "md_max": p.get("md_max"), "n_formations": sum(m.get("kind") == "formation" for m in p.get("markers") or []),
+            "uploaded_by": p.get("uploaded_by"), "at": p.get("at")}
+
+
+@router.post("/{wid}/well-plan")
+async def upload_plan(wid: int, file: UploadFile = File(...), db: Session = Depends(get_db), u: User = Depends(require("upload"))):
+    """Wellplan / directional plan dari DD (klien 17 Des), terpisah dari survey aktual. Upload ulang = mengganti."""
+    w = _well(db, wid)
+    try:
+        p = wpl.parse_plan(await file.read(), file.filename or "plan.xlsx")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Wellplan tidak terbaca: {e}")
+    p.update(uploaded_by=u.username, at=datetime.now(timezone.utc).isoformat())
+    w.well_plan = p
+    audit(db, u.username, "well_plan_upload", f"{w.name}: {p['filename']} ({p.get('well') or '-'}, {p.get('name') or '-'}) "
+          f"{len(p['points'])} titik s.d. {p['md_max']:.0f} ft, {sum(m['kind'] == 'formation' for m in p['markers'])} formasi")
+    db.commit()
+    return _plan_out(p)
+
+
+@router.delete("/{wid}/well-plan")
+def delete_plan(wid: int, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    w = _well(db, wid)
+    if w.well_plan:
+        audit(db, u.username, "well_plan_delete", f"{w.name}: {w.well_plan.get('filename')}")
+    w.well_plan = None
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/{wid}/casing-map/init")
 def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
     w = _well(db, wid)
@@ -145,7 +209,7 @@ def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user
         rig = r.name if r else None
     return {"well": w.name, "rig": rig, "defaults": {**defaults(db, w), "rig": rig}, "cutoffs": cm.DEFAULTS,
             "ppfg": {"id": ver.id, "version": ver.version} if ver else None, "has_survey": not load_survey(db, wid).empty,
-            "logs": [_log_out(x) for x in logs], "maps": [_map_out(x) for x in maps],
+            "logs": [_log_out(x) for x in logs], "maps": [_map_out(x) for x in maps], "plan": _plan_out(w.well_plan),
             "casing_tallies": [tly.summary(t) for t in w.tallies or [] if t.get("kind") == "casing"]}
 
 
@@ -202,6 +266,7 @@ class AnalyzeIn(BaseModel):
     vs_az: float | None = None
     events: bool = True
     opt: dict | None = None
+    lang: str = "id"
 
 
 @router.post("/{wid}/casing-map/analyze")
@@ -219,9 +284,12 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
         log = x.data
     _v, ppfg = active_ppfg(db, wid)
     drilling, wiper = _detections(db, w, body.shoe, body.td) if body.events else ([], [])
-    return cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
-                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
-                      vs_az=body.vs_az)
+    out = cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
+                     drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
+                     vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang)
+    out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td)
+    out["plan"] = _plan_out(w.well_plan)
+    return out
 
 
 class MapIn(BaseModel):

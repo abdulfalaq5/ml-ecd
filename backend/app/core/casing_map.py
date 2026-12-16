@@ -41,6 +41,10 @@ DEFAULTS = {
     "break_circ_ft": 1000.0,                     # jarak usulan break circulation
     "show_top": 8,                               # alert prioritas yang tampil di peta & PowerPoint (klien 16 Des); sisanya bisa dibuka
     "dls_smooth_ft": 200.0,                      # jendela garis DLS halus (ft MD)
+    # saringan pack-off di peta (klien 17 Des: KOTABATAK 78 pack-off, kebanyakan bukan pack-off): detektor tetap sama,
+    # di sini yang tersaring tidak dijadikan alert dan disembunyikan dari track (bisa ditampilkan)
+    "po_min_flow_frac": 0.8,                     # flow < 80 % flow baseline = pompa belum penuh (staging setelah sambungan)
+    "po_onbottom_pct": 30.0,                     # saat bor (DRILL_ROT/SLIDE): kenaikan SPP < 30 % = tekanan motor saat bit di dasar
 }
 TYPES = {   # judul default, warna
     "collapse": ("Shale collapse / tight hole", "8A6D3B"),
@@ -66,12 +70,35 @@ REC = {
     "washout": "Lubang membesar: ledges mungkin; RIH pelan melewati batas washout, jangan putar paksa. Perhitungkan volume semen tambahan.",
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
 }
+TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
+    "Shale collapse / tight hole": "Shale collapse / tight hole", "Depleted sand: differential sticking": "Depleted sand: differential sticking",
+    "Loss risk: FG rendah": "Loss risk: low FG", "ECD saat bor dekat FG": "Drilling ECD close to FG", "Dogleg tinggi": "High dogleg",
+    "Masalah lubang saat bor": "Hole problems while drilling", "Tight spot saat wiper trip": "Tight spot on wiper trip",
+    "Washout": "Washout", "Undergauge": "Undergauge", "Pack-off / hole cleaning": "Pack-off / hole cleaning",
+    "Torque tinggi saat bor": "High torque while drilling", "Tight spot saat bor": "Tight spot while drilling",
+    "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands",
+}
+REC_EN = {
+    "collapse": "Run casing slowly through this interval. If set-down exceeds 15–20 klb do not force it: pick up, break circulation in stages and retry; have a washdown option ready. Consider raising MW / conditioning circulation before POOH if cavings are heavy.",
+    "diff": "Keep the casing moving through this interval: no long stops, fill-up or break circulation here (do it above {top} ft). Have spotting fluid / a jarring plan ready in case of sticking.",
+    "loss": "Limit running speed through this interval (surge). Break circulation by raising pump rate in stages; watch returns and pit volume.",
+    "ecd_fg": "Small ECD-to-FG margin while drilling: surge while running casing plus circulation may exceed FG. Run slower, start pumps slowly after fill-up, keep circulating rate ≤ drilling rate.",
+    "dls": "Stiff casing through a dogleg: reduce running speed, watch set-down / hookload; consider centralizers and a reamer shoe; do not force it if it hangs up.",
+    "hole_packoff": "Pack-off indications while drilling: make sure the hole is clean (circulate until shakers are clean) before POOH; when running casing, break circulation above this interval.",
+    "hole_tight": "Overpull / tag while drilling: wipe / ream this interval before POOH for casing; run casing slowly, be ready to wash down.",
+    "hole_torque": "High torque while drilling (ledges / tight hole): watch for set-down while running casing; wipe / ream if needed.",
+    "wiper": "Tight spot on wiper trip: ream / back-ream until free before POOH, or repeat the wiper trip; run casing slowly through this interval, be ready to wash down.",
+    "washout": "Enlarged hole: ledges likely; run slowly past the washout boundaries, do not force rotation. Allow for extra cement volume.",
+    "undergauge": "Undergauge hole: tight spot / differential sticking; ream before running casing, keep the casing moving.",
+}
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
 TYPE_W = {"collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
+EVENT_EN = {"SPP naik di flow sama (indikasi pack-off)": "SPP rise at same flow (pack-off)", "Torque spike / stall": "Torque spike / stall",
+            "Overpull P/U": "Overpull P/U", "Tag / set-down": "Tag / set-down"}
 GR_PREFS = ["GGCE", "GRGC", "GR", "GRC", "GRD", "GAPI", "SGR", "CGR", "HGR", "ECGR", "GR_EDTC", "GRS"]
 CAL_PREFS = ["CLDC", "CALI", "CAL", "HCAL", "C1", "CALX", "DCAL", "CALS", "LCAL", "CAL1", "CALIPER"]
 # resistivity paling dalam dulu (info litologi/fluida di track; tidak membuat alert)
@@ -263,6 +290,48 @@ def prioritize(alerts: list[dict], top: int) -> list[dict]:
     return [{**a, "show": id(a) in keep} for a in alerts]
 
 
+def packoff_filter(x: dict, o: dict) -> str | None:
+    """Alasan indikasi pack-off TIDAK dipakai di peta, atau None. KOTABATAK 8,5" (78 pack-off): 44 terjadi saat flow
+    12–45 % flow normal (pompa dinaikkan bertahap; normalisasi SPP ∝ Q^1,8 meleset di flow rendah), 30 saat bor dengan
+    SPP naik 11–25 % (tekanan motor / bit saat on-bottom dibanding baseline yang ikut off-bottom)."""
+    if x.get("detector") != "packoff":
+        return None
+    fl = next((f for f in x.get("facts") or [] if f.get("k") == "flow_in"), None) or {}
+    v, e = fl.get("v"), fl.get("exp")
+    if v is not None and e and v < o["po_min_flow_frac"] * e:
+        return "low_flow"
+    if x.get("state") in ("DRILL_ROT", "SLIDE") and (x.get("value") or 0) < o["po_onbottom_pct"]:
+        return "on_bottom"
+    return None
+
+
+def repeated_here(x: dict, others: list[dict], ft_: float = 30.0, gap_min: float = 30.0) -> bool:
+    """Pack-off lain di kedalaman yang sama (±ft_) tetapi pada waktu berbeda (≥ gap_min menit): wash / ream berulang di satu
+    titik = masalah lubang, walau pompa belum penuh (KOTABATAK 4.435 ft, 12–13 Des: 5× dalam 15 jam). Satu sambungan
+    (beberapa menit) tidak dihitung berulang."""
+    t = pd.Timestamp(x["start"])
+    return any(y is not x and y.get("detector") == "packoff" and abs(y["md"] - x["md"]) <= ft_
+               and abs((pd.Timestamp(y["start"]) - t).total_seconds()) >= gap_min * 60 for y in others)
+
+
+def plan_tracks(plan: pd.DataFrame, shoe: float, td: float, o: dict) -> tuple[dict, dict]:
+    """Wellplan: DLS, inklinasi, tortuosity kumulatif plan di rentang shoe → TD, dan ringkasan open hole."""
+    if plan is None or len(plan) < 2:
+        return {}, {}
+    tq = tortuosity(plan)
+    t2 = tq[(tq["md"] > shoe - 100) & (tq["md"] <= td + 100)]
+    sm = smooth_dls(tq["md"].to_numpy(float), tq["dl"].to_numpy(float), o["dls_smooth_ft"])[tq.index.get_indexer(t2.index)] if len(t2) else []
+    # tortuosity open hole plan = integral dogleg shoe → TD (interpolasi kumulatif, titik plan tidak jatuh tepat di shoe/TD)
+    at = lambda m: float(np.interp(m, tq["md"], tq["tort"]))
+    oh = at(td) - at(shoe)
+    seg = plan[(plan["md"] > shoe) & (plan["md"] <= td)]
+    st = {"plan_tort_oh": _f(oh, 1), "plan_ti_oh": _f(oh / (td - shoe) * 100, 2) if td > shoe else None,
+          "plan_dls_max": _f(seg["dls"].max(), 1) if len(seg) else None, "plan_tort_total": _f(at(td), 1),
+          "plan_inc_td": _f(float(np.interp(td, plan["md"], plan["inc"])), 1)}
+    return {"md": t2["md"].round(1).tolist(), "dls": [_f(x, 2) for x in t2["dls"]], "inc": [_f(x, 1) for x in t2["inc"]],
+            "dls_smooth": [_f(x, 2) for x in sm], "tort": [_f(x, 1) for x in t2["tort"]]}, st
+
+
 def tortuosity(sv: pd.DataFrame) -> pd.DataFrame:
     """Dogleg per course (°) = DLS × ΔMD / 100; tortuosity kumulatif dari permukaan (°)."""
     s = sv.dropna(subset=["md", "dls"]).sort_values("md").drop_duplicates("md")
@@ -283,8 +352,11 @@ def smooth_dls(md: np.ndarray, dl: np.ndarray, window: float) -> np.ndarray:
 
 def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.DataFrame, ppfg: pd.DataFrame,
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
-            vs_az: float | None = None) -> dict:
+            vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id") -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
+    en = lang == "en"
+    tx = (lambda i, e: e) if en else (lambda i, e: i)
+    R = REC_EN if en else REC
     traj, vs_az = trajectory(survey, vs_az)
     tvd_at = (lambda m: np.interp(m, traj["md"], traj["tvd"])) if len(traj) > 1 else (lambda m: np.asarray(m, float))
     d = np.arange(math.ceil(shoe + 2), math.floor(td) + 1, 2.0)
@@ -313,18 +385,19 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 ii = (d >= z["a"]) & (d <= z["b"])
                 mx = np.nanmax(dp[ii])
                 alerts.append(_al("diff", "WARNING" if mx > 1.5 * o["dp_limit"] else "ADVISORY", z["a"], z["b"],
-                                  f"PP turun ke {np.nanmin(pp[ii]):.1f} ppg; ΔP sampai {round(mx, -1):,.0f} psi (MW {mw:.1f}).",
-                                  REC["diff"].format(top=f"{max(shoe, z['a'] - 100):,.0f}"), mag=(mx / o["dp_limit"] - 1) * 4))
+                                  tx(f"PP turun ke {np.nanmin(pp[ii]):.1f} ppg; ΔP sampai {round(mx, -1):,.0f} psi (MW {mw:.1f}).",
+                                     f"PP down to {np.nanmin(pp[ii]):.1f} ppg; ΔP up to {round(mx, -1):,.0f} psi (MW {mw:.1f})."),
+                                  R["diff"].format(top=f"{max(shoe, z['a'] - 100):,.0f}"), mag=(mx / o["dp_limit"] - 1) * 4))
             for z in _zones_from(d, np.isfinite(sfg) & (sfg > mw - o["collapse_margin"]), o):
                 ii = (d >= z["a"]) & (d <= z["b"])
                 ex = np.nanmax(sfg[ii]) - mw
                 alerts.append(_al("collapse", "WARNING" if ex >= 0.5 else "ADVISORY", z["a"], z["b"],
-                                  f"SFG sampai {np.nanmax(sfg[ii]):.1f} ppg > MW {mw:.1f} ppg (+{ex:.1f}).", REC["collapse"], mag=ex * 2))
+                                  tx(f"SFG sampai {np.nanmax(sfg[ii]):.1f} ppg > MW {mw:.1f} ppg (+{ex:.1f}).", f"SFG up to {np.nanmax(sfg[ii]):.1f} ppg > MW {mw:.1f} ppg (+{ex:.1f})."), R["collapse"], mag=ex * 2))
             for z in _zones_from(d, np.isfinite(fg) & (fg - mw < o["loss_margin"]), o):
                 ii = (d >= z["a"]) & (d <= z["b"])
                 lo = np.nanmin(fg[ii])
                 alerts.append(_al("loss", "WARNING" if lo - mw < 0.5 else "ADVISORY", z["a"], z["b"],
-                                  f"FG min {lo:.1f} ppg, hanya {lo - mw:.1f} ppg di atas MW {mw:.1f}.", REC["loss"], mag=(o["loss_margin"] - (lo - mw)) * 2))
+                                  tx(f"FG min {lo:.1f} ppg, hanya {lo - mw:.1f} ppg di atas MW {mw:.1f}.", f"FG min {lo:.1f} ppg, only {lo - mw:.1f} ppg above MW {mw:.1f}."), R["loss"], mag=(o["loss_margin"] - (lo - mw)) * 2))
             stats.update({"pp_min": _f(np.nanmin(pp), 1) if np.isfinite(pp).any() else None,
                           "dp_max": _f(np.nanmax(dp), 0) if np.isfinite(dp).any() else None,
                           "fg_min": _f(np.nanmin(fg), 1) if np.isfinite(fg).any() else None,
@@ -344,7 +417,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 ii = (md_arr >= z["a"]) & (md_arr <= z["b"])
                 m = np.nanmin(mg[ii])
                 alerts.append(_al("ecd_fg", "WARNING" if m < 0.2 else "ADVISORY", z["a"] - 2.5, z["b"] + 2.5,
-                                  f"ECD terukur saat bor sampai {np.nanmax(dr['ecd'].to_numpy(float)[ii]):.2f} ppg; margin ke FG min {m:.2f} ppg.", REC["ecd_fg"],
+                                  tx(f"ECD terukur saat bor sampai {np.nanmax(dr['ecd'].to_numpy(float)[ii]):.2f} ppg; margin ke FG min {m:.2f} ppg.",
+                                     f"Measured ECD while drilling up to {np.nanmax(dr['ecd'].to_numpy(float)[ii]):.2f} ppg; min margin to FG {m:.2f} ppg."), R["ecd_fg"],
                                   mag=(o["ecd_fg_margin"] - m) * 6))
             stats["ecd_max"] = _f(dr["ecd"].max(), 2)
         stats["rop_med"] = _f(dr["rop"].median(), 0)
@@ -369,7 +443,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
             seg = s2[(s2["md"] >= z["a"]) & (s2["md"] <= z["b"])]
             k = seg["dls"].idxmax()
             alerts.append(_al("dls", "WARNING" if seg["dls"].max() >= o["dls_warn"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
-                              f"DLS sampai {seg['dls'].max():.1f}°/100 ft di {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°).", REC["dls"],
+                              tx(f"DLS sampai {seg['dls'].max():.1f}°/100 ft di {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°).",
+                                 f"DLS up to {seg['dls'].max():.1f}°/100 ft at {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°)."), R["dls"],
                               mag=seg["dls"].max() - o["dls_adv"]))
         stats["dls_max"] = _f(s2["dls"].max(), 1) if len(s2) else None
         stats["inc_max"] = _f(s2["inc"].max(), 1) if len(s2) else None
@@ -394,7 +469,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 ii = (lm >= z["a"]) & (lm <= z["b"])
                 med_gr = np.nanmedian(g[ii]) if np.isfinite(g[ii]).any() else np.nan
                 alerts.append(_al("washout", "ADVISORY", z["a"], z["b"], f"Caliper {wo_cut:.1f}–{np.nanmax(c[ii]):.1f} in (bit {bit}).",
-                                  REC["washout"], "Washed-out shale" if med_gr > o["sand_gr"] else None, mag=np.nanmax(c[ii]) - wo_cut))
+                                  R["washout"], "Washed-out shale" if med_gr > o["sand_gr"] else None, mag=np.nanmax(c[ii]) - wo_cut))
             for z in cluster(intervals(lm, c < ug_cut, 3, 5), o["cluster_gap"]):
                 if z["b"] - z["a"] < o["min_zone"]:
                     continue
@@ -402,14 +477,18 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                 sand = float(np.mean(g[ii] < o["sand_gr"])) if ii.any() else 0.0
                 mn = np.nanpercentile(c[ii], 2) if ii.any() else ug_cut
                 alerts.append(_al("undergauge", "WARNING" if sand >= 0.5 else "ADVISORY", z["a"], z["b"],
-                                  f"Caliper {mn:.1f}–{ug_cut:.1f} in{' di sand (GR < ' + str(int(o['sand_gr'])) + ')' if sand >= 0.5 else ''}.",
-                                  REC["undergauge"], "Undergauge sands" if sand >= 0.5 else None, mag=(ug_cut - mn) * 4))
+                                  f"Caliper {mn:.1f}–{ug_cut:.1f} in{tx(' di sand', ' in sand') + ' (GR < ' + str(int(o['sand_gr'])) + ')' if sand >= 0.5 else ''}.",
+                                  R["undergauge"], "Undergauge sands" if sand >= 0.5 else None, mag=(ug_cut - mn) * 4))
 
     # --- kejadian saat bor (sistem ini)
     dd = [x for x in detections if x.get("md") is not None and shoe <= x["md"] <= td and x.get("detector") in HOLE_DETECTORS]
+    flt = [packoff_filter(x, o) for x in dd]
+    flt = [None if r == "low_flow" and repeated_here(x, dd) else r for x, r in zip(dd, flt)]
     tracks["events"] = [{"md": round(x["md"]), "label": x["label"], "level": x["level"], "time": x["start"],
-                         "detector": x.get("detector")} for x in dd]
-    da = [x for x in dd if x["detector"] in HOLE_ALERT]
+                         "detector": x.get("detector"), "filtered": r} for x, r in zip(dd, flt)]
+    stats["po_total"] = sum(x["detector"] == "packoff" for x in dd)
+    stats["po_filtered"] = {k: sum(r == k for r in flt) for k in ("low_flow", "on_bottom")}
+    da = [x for x, r in zip(dd, flt) if x["detector"] in HOLE_ALERT and not r]
     for z in cluster([[x["md"] - 10, x["md"] + 10] for x in da], 30):
         ev = [x for x in da if z["a"] <= x["md"] <= z["b"]]
         strong = [x for x in ev if x["level"] in ("WARNING", "CRITICAL")]
@@ -422,8 +501,9 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         labels = pd.Series([x["label"] for x in ev]).value_counts()
         first = min(pd.Timestamp(x["start"]) for x in ev)
         alerts.append(_al("hole", "WARNING" if strong else "ADVISORY", z["a"], z["b"],
-                          f"{len(ev)} indikasi saat bor ({', '.join(f'{k} {v}×' for k, v in labels.head(3).items())}); pertama {first.tz_convert('Asia/Jakarta'):%d %b %H:%M} WIB.",
-                          REC[key], {"hole_packoff": "Pack-off / hole cleaning", "hole_torque": "Torque tinggi saat bor"}.get(key, "Tight spot saat bor"),
+                          tx(f"{len(ev)} indikasi saat bor ({', '.join(f'{k} {v}×' for k, v in labels.head(3).items())}); pertama {first.tz_convert('Asia/Jakarta'):%d %b %H:%M} WIB.",
+                             f"{len(ev)} indications while drilling ({', '.join(f'{EVENT_EN.get(k, k)} {v}×' for k, v in labels.head(3).items())}); first {first.tz_convert('Asia/Jakarta'):%d %b %H:%M} WIB."),
+                          R[key], {"hole_packoff": "Pack-off / hole cleaning", "hole_torque": "Torque tinggi saat bor"}.get(key, "Tight spot saat bor"),
                           mag=len(ev) / 3 + len(strong) / 3))
 
     # --- overpull / set-down setelah TD (wiper trip)
@@ -436,10 +516,22 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         mx = max(ev, key=amt)
         lst = ", ".join(f"{amt(x):.0f} @ {x['md']:,.0f}" for x in sorted(ev, key=lambda x: x["md"])[:6])
         alerts.append(_al("wiper", "WARNING" if amt(mx) >= o["wiper_warn_klb"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
-                          f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).", REC["wiper"],
+                          tx(f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
+                             f"{len(ev)}× overpull / set-down after TD, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''})."), R["wiper"],
                           mag=amt(mx) / 10))
 
     alerts = [a for a in alerts if a["b"] > a["a"]]
+    if en:
+        for a in alerts:
+            a["title"] = TITLE_EN.get(a["title"], a["title"])
+
+    # --- wellplan: plan vs aktual (DLS, inklinasi, tortuosity) + titik / formasi dari kolom Comments
+    pt, pst = plan_tracks(plan, shoe, td, o)
+    if pt:
+        tracks["plan"] = pt
+        stats.update(pst)
+    if markers:
+        tracks["markers"] = [m for m in markers if shoe - 50 <= m["md"] <= td + 50 and m.get("kind") in ("formation", "casing")]
     alerts.sort(key=lambda a: (a["a"], -LEVEL_W[a["level"]]))
     alerts = prioritize(alerts[:MAX_ALERTS], o["show_top"])
 
@@ -457,10 +549,10 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
     stats["n_warning"] = sum(a["level"] == "WARNING" for a in alerts)
     stats["n_advisory"] = sum(a["level"] == "ADVISORY" for a in alerts)
     return {"opt": o, "shoe": shoe, "td": td, "bit": bit, "mw": mw, "tracks": tracks, "zones": alerts,
-            "schematic": sch, "stats": stats, "suggest": suggestions(shoe, td, mw, alerts, wiper, o)}
+            "schematic": sch, "stats": stats, "suggest": suggestions(shoe, td, mw, alerts, wiper, o, en), "lang": "en" if en else "id"}
 
 
-def suggestions(shoe: float, td: float, mw: float | None, zones: list[dict], wiper: list[dict], o: dict) -> dict:
+def suggestions(shoe: float, td: float, mw: float | None, zones: list[dict], wiper: list[dict], o: dict, en: bool = False) -> dict:
     """Isi awal kotak wiper trip / mud conditioning / break circulation (bisa diedit)."""
     avoid = [z for z in zones if z["type"] in ("diff", "undergauge")]
     pts = []
@@ -472,10 +564,13 @@ def suggestions(shoe: float, td: float, mw: float | None, zones: list[dict], wip
         if not pts or m > pts[-1]:
             pts.append(m)
         m += o["break_circ_ft"]
-    bc = [f"Break circulation tiap ±{o['break_circ_ft']:,.0f} ft (~{', ~'.join(f'{p:,.0f}' for p in pts)} ft); bisa disesuaikan kondisi sumur."]
+    at = ', ~'.join(f'{p:,.0f}' for p in pts)
+    bc = [f"Break circulation every ±{o['break_circ_ft']:,.0f} ft (~{at} ft); adjust to hole conditions." if en else
+          f"Break circulation tiap ±{o['break_circ_ft']:,.0f} ft (~{at} ft); bisa disesuaikan kondisi sumur."]
     for z in avoid:
-        bc.append(f"Hindari BC di {z['title'].lower()} ({z['a']:,}–{z['b']:,} ft): risiko differential sticking.")
-    bc.append("Fill up tiap 3 joint.")
+        bc.append(f"Avoid BC in {z['title'].lower()} ({z['a']:,}–{z['b']:,} ft): differential sticking risk." if en else
+                  f"Hindari BC di {z['title'].lower()} ({z['a']:,}–{z['b']:,} ft): risiko differential sticking.")
+    bc.append("Fill up every 3 joints." if en else "Fill up tiap 3 joint.")
     if wiper:
         def amt(x):   # overpull / set-down = puncak − baseline (klb)
             v, b = x.get("value"), x.get("baseline")
@@ -483,10 +578,10 @@ def suggestions(shoe: float, td: float, mw: float | None, zones: list[dict], wip
         top = sorted((x for x in wiper if x.get("md")), key=lambda x: -amt(x))[:3]
         unit = lambda x: "klb overpull" if x["detector"] == "overpull" else "klb set-down"
         tight = "; ".join(f"{amt(x):.0f} {unit(x)} @ {x['md']:,.0f} ft" for x in top)
-        tight = f"Terdeteksi setelah TD ({len(wiper)} kejadian), terbesar: {tight}."
+        tight = f"Detected after TD ({len(wiper)} events), largest: {tight}." if en else f"Terdeteksi setelah TD ({len(wiper)} kejadian), terbesar: {tight}."
     else:
-        tight = "Tidak ada overpull / tag terdeteksi setelah TD pada data yang tersedia."
-    mud = f"MW saat ini {mw:.1f} ppg." if mw else ""
+        tight = "No overpull / tag detected after TD in the available data." if en else "Tidak ada overpull / tag terdeteksi setelah TD pada data yang tersedia."
+    mud = (f"Current MW {mw:.1f} ppg." if en else f"MW saat ini {mw:.1f} ppg.") if mw else ""
     return {"tight_spot": tight, "mud": mud, "break_circ": "\n".join(bc), "break_points": pts}
 
 

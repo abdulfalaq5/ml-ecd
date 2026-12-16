@@ -36,7 +36,7 @@ export default function Analytics() {
             </>}
           </Card>
 
-          <Card n="2" title={t("Persiapan Running Casing")} to="/casing" sub={t("Casing Alert Map: zona bahaya open hole sebelum RIH casing.")}>
+          <Card n="2" title={t("Wellbore Quality & Casing Readiness")} to="/casing" sub={t("Casing Alert Map: zona bahaya open hole sebelum RIH casing.")}>
             <div className="kpis" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", marginBottom: 4 }}>
               <Kpi l={t("Open hole")} v={c.open_hole.shoe != null && c.open_hole.td != null ? `${ft(c.open_hole.shoe)}–${ft(c.open_hole.td)}` : "—"} s={c.open_hole.bit ? t("lubang {p0}\" → casing {p1}", { p0: c.open_hole.bit, p1: c.open_hole.casing || "?" }) : t("isi section di Data & Upload")} />
               <Kpi l={t("Peta tersimpan")} v={c.n_maps} />

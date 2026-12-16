@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { useApp } from "../lib/ctx";
 import { ft, n, wib } from "../lib/fmt";
 import { AX, EChart, Err, TIP, WellSelect } from "../components/ui";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 
 /** Casing Alert Map (persiapan RIH casing di lubang yang sudah dibor) — klien 9–10 Des, pengganti Studi Kasus Rathole.
  *  Alert per interval kedalaman dari data saat bor (PPFG vs MW, survey DLS, ECD terukur, ROP Navita, kejadian saat bor,
@@ -22,7 +22,11 @@ const CUT_LABEL: Record<string, string> = {
   dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)",
   hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
   show_top: "Alert prioritas di peta (jumlah)", dls_smooth_ft: "Garis DLS halus: jendela (ft)",
+  po_min_flow_frac: "Pack-off: abaikan bila flow < (× flow normal)", po_onbottom_pct: "Pack-off saat bor: SPP naik ≥ (%)",
 };
+/** klien 17 Des: judul halaman / peta / PowerPoint */
+export const PAGE_TITLE = "Post-Drilling Wellbore Quality & Casing Readiness Assessment";
+const PO_WHY: Record<string, string> = { low_flow: "pompa belum penuh", on_bottom: "tekanan motor saat bor" };
 const hex = (c: string) => `#${c}`;
 /** 9.625 → 9-5/8" */
 export function fmtIn(x?: number | null) {
@@ -50,6 +54,7 @@ export default function CasingMap() {
   const [notes, setNotes] = useState<Notes>({ tight_spot: "", mud: "", break_circ: "" });
   const [mapId, setMapId] = useState<number | null>(null);
   const [all, setAll] = useState(false);
+  const [showFlt, setShowFlt] = useState(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -57,6 +62,7 @@ export default function CasingMap() {
   const schRef = useRef<echarts.ECharts | null>(null);
   const trkRef = useRef<echarts.ECharts | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const planRef = useRef<HTMLInputElement>(null);
 
   const loadInit = async () => {
     if (!wellId) return;
@@ -79,7 +85,7 @@ export default function CasingMap() {
       const o = Object.fromEntries(Object.entries(opt).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)]));
       const d = await api.post(`/wells/${wellId}/casing-map/analyze`, {
         shoe: Number(i.shoe), td: Number(i.td), bit: Number(i.bit), mw: i.mw === "" || i.mw == null ? null : Number(i.mw),
-        log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o,
+        log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o, lang,
       });
       setRes(d);
       setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z, show: z.show !== false })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level, show: z.show !== false, score: z.score })));
@@ -95,6 +101,18 @@ export default function CasingMap() {
     try { const x = await api.form(`/wells/${wellId}/oh-logs`, fd); await loadInit(); setInp({ ...inp, log_id: x.id }); setMsg(t("Log {p0} terbaca: GR {p1}, caliper {p2}, resistivity {p5}, {p3}–{p4} ft.", { p0: x.filename, p1: x.gr_curve ?? "—", p2: x.cal_curve ?? "—", p5: x.res_curve ?? "—", p3: ft(x.md_min), p4: ft(x.md_max) })); }
     catch (e: any) { setErr(e.message); }
     setBusy(""); if (fileRef.current) fileRef.current.value = "";
+  };
+  const uploadPlan = async (fl: FileList | null) => {
+    if (!fl?.length || !wellId) return;
+    const fd = new FormData(); fd.append("file", fl[0]);
+    setBusy(t("membaca wellplan…")); setErr(null);
+    try { const x = await api.form(`/wells/${wellId}/well-plan`, fd); await loadInit(); setMsg(t("Wellplan {p0} terbaca: {p1}, {p2} titik s.d. {p3} ft MD, {p4} top formasi.", { p0: x.filename, p1: x.name || x.well || "—", p2: x.n, p3: ft(x.md_max), p4: x.n_formations })); }
+    catch (e: any) { setErr(e.message); }
+    setBusy(""); if (planRef.current) planRef.current.value = "";
+  };
+  const delPlan = async () => {
+    if (!confirm(t("Hapus wellplan dari sumur ini?"))) return;
+    try { await api.del(`/wells/${wellId}/well-plan`); await loadInit(); } catch (e: any) { setErr(e.message); }
   };
   const delLog = async () => {
     if (!inp?.log_id || !confirm(t("Hapus log ini dari sumur?"))) return;
@@ -129,14 +147,18 @@ export default function CasingMap() {
   const hidden = zones.length - shown.length;
 
   const ctally = init?.casing_tallies?.find((x: any) => x.name === inp?.casing_tally);
-  const heading = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} ${t("Casing Alert Map")}`;
+  const heading = PAGE_TITLE;
+  const subhead = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} casing`;
+  const facts = useMemo(() => res ? summary(res) : [], [res]);
   const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);
-  const trkOpt = useMemo(() => res && tracks(res, shown), [res, shown]);
+  const trkOpt = useMemo(() => res && tracks(res, shown, showFlt), [res, shown, showFlt]);
+  const poF = res?.stats?.po_filtered || {};
+  const nFlt = (poF.low_flow || 0) + (poF.on_bottom || 0);
 
   const pptx = async () => {
     if (!schRef.current || !trkRef.current) return;
     setBusy(t("membuat PowerPoint…"));
-    try { await buildPptx({ heading, sub: ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : "", team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
+    try { await buildPptx({ heading, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "), facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
     catch (e: any) { setErr(e.message || String(e)); }
     setBusy("");
   };
@@ -146,7 +168,7 @@ export default function CasingMap() {
 
   return (
     <>
-      <div className="top"><h1>{t("Persiapan Running Casing")}</h1><WellSelect /><span className="sp" />
+      <div className="top"><h1>{t("Wellbore Quality & Casing Readiness")}</h1><WellSelect /><span className="sp" />
         {init?.maps?.length > 0 && <label className="row small muted">{t("Peta tersimpan")}<select value={mapId ?? ""} onChange={(e) => open(e.target.value)}><option value="">{t("(baru)")}</option>{init.maps.map((m: any) => <option key={m.id} value={m.id}>{m.title} · {wib(m.updated_at, true)}</option>)}</select></label>}
       </div>
       <Err e={err} />
@@ -169,6 +191,8 @@ export default function CasingMap() {
               </select></label>
             {can("upload") && <><input ref={fileRef} type="file" accept=".las,.LAS,.asc,.ASC,.txt,.TXT,.csv,.CSV,.xlsx,.zip" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} /><button onClick={() => fileRef.current?.click()}>{t("Upload log (LAS / ASCII)")}</button></>}
             {inp.log_id && can("well_edit") && <button onClick={delLog} title={t("Hapus log terpilih")}>×</button>}
+            {can("upload") && <><input ref={planRef} type="file" accept=".xlsx,.xlsm,.xls" style={{ display: "none" }} onChange={(e) => uploadPlan(e.target.files)} /><button onClick={() => planRef.current?.click()} title={t("Directional plan / proposal dari DD (Excel). Untuk DLS, inklinasi, tortuosity plan vs aktual dan top formasi; tidak menimpa survey aktual.")}>{init?.plan ? t("Ganti wellplan") : t("Upload wellplan")}</button></>}
+            {init?.plan && can("well_edit") && <button onClick={delPlan} title={t("Hapus wellplan")}>×</button>}
             {I("team", t("Label tim (opsional)"), 120, "text")}
             <span className="sp" />
             <button className="pri" onClick={() => analyze()} disabled={!!busy || !inp.shoe || !inp.td || !inp.bit}>{busy || t("Analisa")}</button>
@@ -177,6 +201,7 @@ export default function CasingMap() {
             {t("Otomatis dari geometry/section dan data sumur: open hole = shoe terakhir → TD.")}{" "}
             {init?.ppfg ? t("PPFG v{p0} approved dipakai untuk depleted / collapse / loss.", { p0: init.ppfg.version }) : t("Belum ada PPFG approved: zona depleted / collapse / loss tidak dihitung.")}{" "}
             {!init?.has_survey && t("Belum ada survey: skema sumur kosong.")}{" "}
+            {init?.plan ? t("Wellplan: {p0} ({p1} titik s.d. {p2} ft MD, {p3} top formasi).", { p0: init.plan.name || init.plan.filename, p1: init.plan.n, p2: ft(init.plan.md_max), p3: init.plan.n_formations }) : t("Belum ada wellplan: perbandingan plan vs aktual tidak ditampilkan.")}{" "}
             {t("ROP dan ECD per kedalaman dihitung dari data time-based Navita saat mengebor (bit di dasar, pompa hidup, hole depth bertambah). Kejadian pack-off / torque / overpull dari sistem ini; tag saat bor tidak dijadikan alert.")}
           </div>
           <details style={{ marginTop: 6 }}><summary className="small" style={{ cursor: "pointer" }}>{t("Ambang deteksi")}</summary>
@@ -194,7 +219,8 @@ export default function CasingMap() {
       {res && (
         <>
           <div className="card" style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: "0 0 8px", color: "#1F3B5B" }}>{heading}</h2>
+            <h2 style={{ margin: "0 0 2px", color: "#1F3B5B" }}>{heading}</h2>
+            <div className="small" style={{ marginBottom: 8, color: "#1F3B5B", fontWeight: 600 }}>{subhead}</div>
             <div className="grid" style={{ gridTemplateColumns: "minmax(260px, 30%) 1fr", alignItems: "start" }}>
               <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={TRK_H} onReady={(c) => { schRef.current = c; }} /></div>
               <div><EChart option={trkOpt} height={TRK_H} onReady={(c) => { trkRef.current = c; }} /></div>
@@ -203,8 +229,10 @@ export default function CasingMap() {
               res.stats.fg_min != null && t("FG min {p0} ppg", { p0: n(res.stats.fg_min, 1) }), res.stats.sfg_max != null && t("SFG maks {p0} ppg", { p0: n(res.stats.sfg_max, 1) }),
               res.stats.ecd_max != null && t("ECD saat bor maks {p0} ppg", { p0: n(res.stats.ecd_max, 2) }), res.stats.dls_max != null && t("DLS maks {p0}°/100 ft", { p0: n(res.stats.dls_max, 1) }),
               res.stats.rop_med != null && t("ROP median {p0} ft/jam", { p0: ft(res.stats.rop_med) }),
-              res.stats.tort_oh != null && t("Tortuosity open hole {p0}° (TI {p1}°/100 ft), total dari permukaan {p2}°", { p0: n(res.stats.tort_oh, 1), p1: n(res.stats.ti_oh, 2), p2: n(res.stats.tort_total, 1) }),
-              t("{p0} indikasi kondisi lubang saat bor", { p0: res.tracks.events?.length ?? 0 })].filter(Boolean).join(" · ")}</div>
+              ...facts].filter(Boolean).join(" · ")}</div>
+            {nFlt > 0 && <div className="small muted" style={{ marginTop: 4 }}>
+              {t("{p0} dari {p1} indikasi pack-off tidak dipakai (bukan pack-off): {p2} saat pompa belum penuh (flow < {p3}× flow normal), {p4} saat bor dengan SPP naik < {p5}% (tekanan motor saat bit di dasar). Pack-off berulang di kedalaman yang sama tetap dipakai.", { p0: nFlt, p1: res.stats.po_total, p2: poF.low_flow || 0, p3: res.opt.po_min_flow_frac, p4: poF.on_bottom || 0, p5: res.opt.po_onbottom_pct })}{" "}
+              <label className="row" style={{ display: "inline-flex", gap: 4 }}><input type="checkbox" checked={showFlt} onChange={(e) => setShowFlt(e.target.checked)} />{t("tampilkan di track (titik kosong)")}</label></div>}
           </div>
 
           <div className="card" style={{ marginBottom: 12 }}>
@@ -292,8 +320,27 @@ function schematic(r: any, casing: string) {
   };
 }
 
-function tracks(r: any, zones: Zone[]) {
+/** ringkasan di bawah peta & PowerPoint (klien 17 Des: drilling hours, plan vs aktual) */
+function summary(r: any, en = false) {
+  const S = r.stats, h = S.hours, P = S.plan_tort_oh != null;
+  const L = (id: string, e: string, v?: Record<string, unknown>) => (en ? e.replace(/\{(p\d)\}/g, (_, k) => String(v?.[k] ?? "")) : t(id, v));
+  const out: string[] = [];
+  if (h) out.push(L("Drilling on-bottom {p0} jam (ROP rata-rata {p1} ft/jam); bor keluar shoe → TD {p2} jam; open hole s.d. data terakhir {p3} jam",
+    "On-bottom drilling {p0} h (avg ROP {p1} ft/h); shoe drill-out → TD {p2} h; open hole to last data {p3} h",
+    { p0: n(h.on_bottom_h, 1), p1: ft(h.rop_avg), p2: h.section_h != null ? n(h.section_h, 1) : "—", p3: h.oh_h != null ? n(h.oh_h, 1) : "—" }));
+  if (S.tort_oh != null) out.push(P
+    ? L("Tortuosity open hole aktual {p0}° vs plan {p1}° (TI {p2} vs {p3}°/100 ft)", "Open-hole tortuosity actual {p0}° vs plan {p1}° (TI {p2} vs {p3}°/100 ft)",
+        { p0: n(S.tort_oh, 1), p1: n(S.plan_tort_oh, 1), p2: n(S.ti_oh, 2), p3: n(S.plan_ti_oh, 2) })
+    : L("Tortuosity open hole {p0}° (TI {p1}°/100 ft), total dari permukaan {p2}°", "Open-hole tortuosity {p0}° (TI {p1}°/100 ft), {p2}° total from surface",
+        { p0: n(S.tort_oh, 1), p1: n(S.ti_oh, 2), p2: n(S.tort_total, 1) }));
+  if (S.dls_max != null && S.plan_dls_max != null) out.push(L("DLS maks aktual {p0} vs plan {p1}°/100 ft", "Max DLS actual {p0} vs plan {p1}°/100 ft", { p0: n(S.dls_max, 1), p1: n(S.plan_dls_max, 1) }));
+  if (!en) out.push(t("{p0} indikasi kondisi lubang saat bor", { p0: (r.tracks.events || []).filter((e: any) => !e.filtered).length }));
+  return out;
+}
+
+function tracks(r: any, zones: Zone[], showFlt = false) {
   const T = r.tracks;
+  const PL = T.plan && T.plan.md?.length ? T.plan : null;
   const lg = T.log && T.log.md?.length ? T.log : null;
   const hasPP = T.pp && T.pp.some((v: any) => v != null);
   const dr = T.drill && T.drill.md?.length ? T.drill : null;
@@ -314,6 +361,9 @@ function tracks(r: any, zones: Zone[]) {
   let y = top0;
   const grids = rows.map((x) => { const g = { left: 56, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   const x0 = r.shoe, x1 = r.td;
+  // nama top formasi hanya bila cukup jauh dari label sebelumnya (KOTABATAK: 13 top dalam 800 ft); garisnya tetap semua
+  const mkLabel: boolean[] = []; let lastMk = -1e9;
+  (T.markers || []).forEach((m: any) => { const ok = m.kind === "casing" || m.md - lastMk >= (x1 - x0) * 0.03; mkLabel.push(ok); if (ok) lastMk = m.md; });
   const zoneArea = (gi: number) => ({
     silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: z.level === "WARNING" ? 0.16 : 0.08 },
       label: gi === 0 ? { show: true, position: "insideTop", formatter: `${i + 1}`, color: hex(z.color), fontWeight: 700, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
@@ -345,7 +395,10 @@ function tracks(r: any, zones: Zone[]) {
       if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.4, color: "#E8710A" } });
       if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
     }
-    if (row.key === "inc") line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
+    if (row.key === "inc") {
+      line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
+      if (PL) line(gi, t("Inklinasi plan"), zip(PL.md, PL.inc), "#8A94A3", { lineStyle: { width: 1.4, type: "dashed", color: "#8A94A3" } });
+    }
     if (row.key === "rop") {
       line(gi, "ROP", zip(dr.md, dr.rop), "#5B7A99", { step: "middle", areaStyle: { color: "#5B7A99", opacity: 0.25 },
         markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.slow_rop, lineStyle: { color: "#9AA5B1", type: "dashed" }, label: { formatter: `${r.opt.slow_rop}`, color: "#5B6775", fontSize: 10 } }] } });
@@ -354,20 +407,31 @@ function tracks(r: any, zones: Zone[]) {
       series.push({ name: "DLS", type: "bar", xAxisIndex: gi, yAxisIndex: gi, barWidth: 4, data: zip(sv.md, sv.dls).map(([m, v]) => ({ value: [m, v], itemStyle: { color: v >= r.opt.dls_warn ? "#D63A40" : v >= r.opt.dls_adv ? "#E0A100" : "#2E75B6" } })),
         markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.dls_adv, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.dls_adv}`, fontSize: 10 } }] } });
       if (sv.dls_smooth?.length) line(gi, t("DLS halus ({p0} ft)", { p0: r.opt.dls_smooth_ft }), zip(sv.t_md, sv.dls_smooth), "#1B2430", { smooth: true, lineStyle: { width: 1.6, color: "#1B2430" } });
+      if (PL) line(gi, t("DLS plan"), zip(PL.md, PL.dls), "#8A94A3", { step: "end", lineStyle: { width: 1.3, type: "dashed", color: "#8A94A3" } });
       if (sv.tort?.length) { extraY.push({ gi, name: t("Tortuosity (°)"), color: "#7E57C2" });
-        series.push({ name: t("Tortuosity kumulatif (°)"), type: "line", xAxisIndex: gi, yAxisIndex: rows.length + extraY.length - 1, data: zip(sv.t_md, sv.tort), showSymbol: false,
-          lineStyle: { width: 1.4, type: "dashed", color: "#7E57C2" }, itemStyle: { color: "#7E57C2" } }); }
+        const yi = rows.length + extraY.length - 1;
+        series.push({ name: t("Tortuosity kumulatif (°)"), type: "line", xAxisIndex: gi, yAxisIndex: yi, data: zip(sv.t_md, sv.tort), showSymbol: false,
+          lineStyle: { width: 1.4, type: "dashed", color: "#7E57C2" }, itemStyle: { color: "#7E57C2" } });
+        if (PL) series.push({ name: t("Tortuosity plan (°)"), type: "line", xAxisIndex: gi, yAxisIndex: yi, data: zip(PL.md, PL.tort), showSymbol: false,
+          lineStyle: { width: 1.2, type: "dotted", color: "#B39DDB" }, itemStyle: { color: "#B39DDB" } }); }
     }
     if (row.key === "ev") {
       const col: Record<string, string> = { packoff: "#E07A10", torque: "#D63A7A", overpull: "#1E9E5A", tag: "#5B6775" };
       ["packoff", "torque", "overpull", "tag"].forEach((k, j) => {
-        const ev = (T.events || []).filter((e: any) => e.detector === k);
-        if (ev.length) series.push({ name: ev[0].label, type: "scatter", xAxisIndex: gi, yAxisIndex: gi, symbolSize: (v: any) => (v[2] === "ADVISORY" ? 5 : 9), itemStyle: { color: col[k] },
+        const ev = (T.events || []).filter((e: any) => e.detector === k && !e.filtered);
+        if (ev.length) series.push({ name: t(ev[0].label), type: "scatter", xAxisIndex: gi, yAxisIndex: gi, symbolSize: (v: any) => (v[2] === "ADVISORY" ? 5 : 9), itemStyle: { color: col[k] },
           data: ev.map((e: any) => [e.md, j, e.level, e.time]) });
+        const fl = showFlt ? (T.events || []).filter((e: any) => e.detector === k && e.filtered) : [];
+        if (fl.length) series.push({ name: t("Pack-off disaring"), type: "scatter", xAxisIndex: gi, yAxisIndex: gi, symbol: "emptyCircle", symbolSize: 6,
+          itemStyle: { color: col[k], opacity: 0.7 }, data: fl.map((e: any) => [e.md, j - 0.35, e.level, e.time, t(PO_WHY[e.filtered] || e.filtered)]) });
       });
     }
     if (series.length === first) line(gi, "", [], "#fff");
     series[first].markArea = series[first].markArea ? series[first].markArea : zoneArea(gi);
+    // top formasi / casing point dari wellplan (kolom Comments), garis tipis di semua track, nama di track paling atas
+    if ((T.markers || []).length) series.push({ type: "line", xAxisIndex: gi, yAxisIndex: gi, data: [], markLine: { symbol: "none", silent: true, data: T.markers.map((m: any, k: number) => ({ xAxis: m.md,
+      lineStyle: { color: m.kind === "casing" ? "#2E75B6" : "#9C7A3C", type: "dotted", width: 1 },
+      label: gi === 0 && mkLabel[k] ? { show: true, formatter: m.name, position: "insideEndTop", fontSize: 8, color: m.kind === "casing" ? "#2E75B6" : "#7A5C26" } : { show: false } })) } });
     if (row.key === "cal") series.push({ type: "line", xAxisIndex: gi, yAxisIndex: gi, data: [], markArea: zoneArea(gi) });
   });
   return {
@@ -376,7 +440,7 @@ function tracks(r: any, zones: Zone[]) {
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     grid: grids,
     // track Indikasi kosong tanpa keterangan dikira plot yang gagal tampil (klien 11 Des)
-    graphic: (T.events || []).length ? [] : [{ type: "text", left: "center", top: grids[grids.length - 1].top + grids[grids.length - 1].height / 2 - 6, silent: true,
+    graphic: (T.events || []).some((e: any) => !e.filtered || showFlt) ? [] : [{ type: "text", left: "center", top: grids[grids.length - 1].top + grids[grids.length - 1].height / 2 - 6, silent: true,
       style: { text: t("Tidak ada indikasi pack-off / torque / overpull / tag di interval ini"), fontSize: 11, fill: "#5B6775" } }],
     xAxis: rows.map((_, gi) => ({ type: "value", gridIndex: gi, min: x0, max: x1, ...AX, axisLabel: { ...AX.axisLabel, show: gi === rows.length - 1, formatter: (v: number) => ft(v) },
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
@@ -394,7 +458,7 @@ function tracks(r: any, zones: Zone[]) {
 
 /* ------------------------------------------------------------------ PowerPoint 1 slide */
 
-async function buildPptx(a: { heading: string; sub: string; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
+async function buildPptx(a: { heading: string; sub: string; facts: string[]; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
@@ -402,8 +466,8 @@ async function buildPptx(a: { heading: string; sub: string; team: string; sch: e
   const NAVY = "1F3B5B", TXT = "333333", MUTED = "6B7480", BORDER = "B8C0CA";
   const TB = { fontFace: "Calibri", margin: 0.04 } as const;
   const img = (c: echarts.ECharts) => c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#FFFFFF" });
-  s.addText(a.heading, { ...TB, x: 0.4, y: 0.2, w: 11.2, h: 0.5, fontSize: 22, bold: true, color: NAVY });
-  if (a.sub) s.addText(a.sub, { ...TB, x: 0.4, y: 0.62, w: 8, h: 0.2, fontSize: 9, color: MUTED });
+  s.addText(a.heading, { ...TB, x: 0.4, y: 0.15, w: 11.2, h: 0.4, fontSize: 18, bold: true, color: NAVY });
+  if (a.sub) s.addText(a.sub, { ...TB, x: 0.4, y: 0.52, w: 11, h: 0.22, fontSize: 10, bold: true, color: TXT });
   if (a.team) s.addText(a.team, { ...TB, x: 11.6, y: 0.25, w: 1.4, h: 0.4, fontSize: 9, bold: true, color: TXT, align: "right" });
   // skema
   s.addShape(pres.ShapeType.rect, { x: 0.4, y: 0.8, w: 3.9, h: 4.35, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });
@@ -429,7 +493,8 @@ async function buildPptx(a: { heading: string; sub: string; team: string; sch: e
     { text: "Recommended break circulation depth", options: { bold: true, fontSize: 11, color: NAVY, breakLine: true } },
     ...nb(a.notes.break_circ).split("\n").filter(Boolean).map((l) => ({ text: l, options: { bullet: true, fontSize: 8.5, color: TXT, italic: true, breakLine: true } })),
   ], { ...TB, x: 0.4, y: 6.3, w: 3.9, h: 0.95, valign: "top", line: { color: BORDER, width: 0.75 } });
-  s.addText(`Paningal · ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB`, { ...TB, x: 4.5, y: 7.28, w: 8.45, h: 0.18, fontSize: 7, color: MUTED, align: "right" });
+  if (a.facts.length) s.addText(a.facts.join("  ·  "), { ...TB, x: 0.4, y: 7.27, w: 9.6, h: 0.2, fontSize: 7, color: TXT, fit: "shrink" });
+  s.addText(`Paningal · ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB`, { ...TB, x: 10.1, y: 7.28, w: 2.85, h: 0.18, fontSize: 7, color: MUTED, align: "right" });
   if (a.zones.length) {
     const hdr = ["#", "Level", "Alert", "Interval (ft MD)", "Evidence", "Recommendation"].map((h) => ({ text: h, options: { bold: true, color: "FFFFFF", fill: { color: NAVY }, fontSize: 9 } }));
     const rows = a.zones.map((z, i) => [

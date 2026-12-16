@@ -389,6 +389,10 @@ def excel_to_csv(content: bytes) -> bytes:
     """Sheet Excel pertama yang berisi tabel → CSV (header, baris satuan bila ada, data). Untuk survey/MW/time-based
     dari SLB, Halliburton, atau rekap manual. Baris judul di atas header dilewati."""
     sheets = pd.read_excel(io.BytesIO(content), sheet_name=None, header=None, dtype=object)
+    from ..core.wellplan import looks_like_plan   # noqa: PLC0415
+    if looks_like_plan(sheets):   # klien 17 Des: wellplan jangan sampai terbaca sebagai survey aktual / Rec 01
+        raise EmptyFile("Wellplan / Directional Plan (rencana), bukan data aktual: dilewati. Upload di Wellbore Quality & "
+                        "Casing Readiness → Upload wellplan, untuk perbandingan DLS / tortuosity plan vs aktual")
     if any(_is_slide_sheet(df) for df in sheets.values()):
         raise EmptyFile("Steering Sheet / Drilling Parameter (tabel slide–rotate per interval), bukan data Rec 01–08: dilewati. "
                         "Untuk survey, upload file MWD Survey / Survey Report")

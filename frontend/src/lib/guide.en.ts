@@ -244,7 +244,7 @@ export const MENUS: MenuGuide[] = [
     ],
   },
   {
-    key: "casing", title: "C · Casing Running Prep (Casing Alert Map)", path: "/casing",
+    key: "casing", title: "C · Wellbore Quality & Casing Readiness (Casing Alert Map)", path: "/casing",
     purpose: "Casing running alerts per open-hole depth interval (last shoe → TD) from the data we have while drilling that section: PPFG vs MW (shale collapse SFG > MW, depleted sand ΔP > 1,000 psi, loss FG − MW < 1.5 ppg), measured ECD while drilling close to FG, survey doglegs (DLS ≥ 3 / ≥ 5 °/100 ft), pack-off / torque / overpull while drilling (≥ 3 nearby indications), overpull / set-down after TD (wiper trip), and washout / undergauge from the caliper when an OH log is uploaded. Each alert has a level (WARNING / ADVISORY), evidence from the data and an automatic recommendation. Not limited to 4 zones; slow ROP (hard formation) is shown as information only.",
     when: "After section TD, before running casing: review the alerts and recommendations, remove irrelevant ones, download the PowerPoint, save as PDF and send to the rig group.",
     controls: [

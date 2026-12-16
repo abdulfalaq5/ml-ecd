@@ -248,7 +248,7 @@ export const MENUS: MenuGuide[] = [
     ],
   },
   {
-    key: "casing", title: "C · Persiapan Running Casing (Casing Alert Map)", path: "/casing",
+    key: "casing", title: "C · Wellbore Quality & Casing Readiness (Casing Alert Map)", path: "/casing",
     purpose: "Alert persiapan RIH casing per interval kedalaman open hole (shoe terakhir → TD), dari data yang kita punya saat mengebor section itu: PPFG vs MW (shale collapse SFG > MW, depleted sand ΔP > 1.000 psi, loss FG − MW < 1,5 ppg), ECD terukur saat bor dekat FG, dogleg survey (DLS ≥ 3 / ≥ 5 °/100 ft), pack-off / torque / overpull saat bor (≥ 3 indikasi berdekatan), overpull / set-down setelah TD (wiper trip), dan washout / undergauge dari caliper bila OH log di-upload. Tiap alert punya level (WARNING / ADVISORY), bukti dari data, dan rekomendasi otomatis. Tidak dibatasi 4 zona; ROP lambat (formasi keras) hanya ditampilkan sebagai informasi.",
     when: "Setelah TD section tercapai, sebelum running casing: tinjau alert dan rekomendasinya, hapus yang tidak relevan, unduh PowerPoint, simpan sebagai PDF, kirim ke grup rig.",
     controls: [

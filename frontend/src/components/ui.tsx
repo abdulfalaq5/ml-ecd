@@ -16,7 +16,7 @@ const GROUPS = [
 ];
 const CORE = GROUPS.flat();
 // Dashboard Analytics (klien 9 Des): 1 Anomali, 2 Persiapan Running Casing, 3 PWD Blackout
-const ANALYTICS = [["D", t("Dashboard Analytics"), "/analytics"], ["A", t("Analisis Anomali"), "/anomali"], ["C", t("Persiapan Running Casing"), "/casing"], ["B", t("Simulasi PWD Blackout"), "/blackout"]];
+const ANALYTICS = [["D", t("Dashboard Analytics"), "/analytics"], ["A", t("Analisis Anomali"), "/anomali"], ["C", t("Wellbore Quality & Casing Readiness"), "/casing"], ["B", t("Simulasi PWD Blackout"), "/blackout"]];
 const SUP = [["0", "Overview", "/"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
 export const ADMIN_PAGES = ["/model", "/pengaturan", "/panduan"];
 

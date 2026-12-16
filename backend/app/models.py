@@ -66,6 +66,9 @@ class Well(Base):
     geometry: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # pipe tally (core/tally.py), urut dari bit: [{name, since, note, components: [{name, od, id, ppf, length}]}]
     tallies: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # wellplan / directional plan dari DD (core/wellplan.py), terpisah dari survey aktual:
+    # {filename, well, name, points: [{md, inc, azi, tvd, dls}], markers: [{md, tvd, name, kind}], uploaded_by, at}
+    well_plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
