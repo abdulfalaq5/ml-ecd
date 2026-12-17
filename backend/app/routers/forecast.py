@@ -16,6 +16,7 @@ from ..core import tally as tly
 from ..core.alerts import thresholds
 from ..core.analysis import f
 from ..core.data import active_ppfg, load_mw, load_survey, load_time, time_range
+from ..config import get_settings
 from ..core.features import add_features
 from ..db import get_db
 from ..ml.pipeline import _load, active_model, predict_frame
@@ -196,6 +197,14 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
     tl = res["timeline"]
     if (tl.index[-1] - c) > timedelta(hours=MAX_HOURS):
         raise HTTPException(400, f"Rencana lebih dari {MAX_HOURS} jam")
+    # offset sensor PWD (klien 17 Des, BEKA 0259: 109 ft): isian section → tally BHA section ini → default sistem
+    off_src, off = "default", float(get_settings().pwd_offset_ft)
+    if (sect or {}).get("pwd_offset_ft") is not None:
+        off_src, off = "section", float(sect["pwd_offset_ft"])
+    else:
+        tb_ = tly.for_hole(w.tallies, cfg.get("hole_size"), c)
+        if tb_ and tly.pwd_offset(tb_) is not None:
+            off_src, off = f"tally {tb_.get('name', '')}".strip(), float(tly.pwd_offset(tb_))
     real_shoe = shoe if shoe is not None and shoe < tl["hole_depth"].max() else None      # shoe section berikutnya belum ada
     cols = ["op", "pumps", "bit_depth", "hole_depth", "flow", "rpm", "wob", "rop", "mw", "ecd", "ecd_circ", "ecd_circ_all",
             "esd", "fg_bit", "lower_bit", "fg_oh", "lower_oh", "ecd_p10", "ecd_p90", "tvd_bit", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
@@ -212,7 +221,8 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
            "hydraulics": res.get("hydraulics"), "section": sect,
            "has_actual": bool((df.index > c).sum() >= 60), "actual": None, "metrics": None,
            "regression": None, "hourly": fc.hourly_table(tl),
-           "window": fc.window_table(tl, ppfg, real_shoe), "profile": fc.window_profile(ppfg, real_shoe, tl), "spp_last": _spp_last(hist), "ecd_last": _ecd_last(h)}
+           "window": fc.window_table(tl, ppfg, real_shoe), "profile": fc.window_profile(ppfg, real_shoe, tl), "spp_last": _spp_last(hist), "ecd_last": _ecd_last(h),
+           "pwd_offset": {"ft": round(off, 1), "source": off_src}}
     if body.reveal and out["has_actual"]:
         a = df[(df.index > c) & (df.index <= tl.index[-1])]
         ok = a["ecd"].between(7, 20) & ~a["ecd_stale"] & (a["flow_in"] > 50)

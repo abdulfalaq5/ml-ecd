@@ -26,6 +26,7 @@ const CUT_LABEL: Record<string, string> = {
 };
 /** klien 17 Des: judul halaman / peta / PowerPoint */
 export const PAGE_TITLE = "Post-Drilling Wellbore Quality & Casing Readiness Assessment";
+const PLAN_C = "#00A651";     // warna plan (inklinasi & DLS): kontras dengan aktual biru tua / hitam
 /** ISO → "YYYY-MM-DDTHH:MM" WIB untuk input datetime-local */
 const toWibInput = (iso?: string | null) => (iso ? new Date(new Date(iso).getTime() + 7 * 3600e3).toISOString().slice(0, 16) : "");
 const RUN_KIND: Record<string, string> = { wiper: "Wiper trip / trip BHA (dipakai)", casing: "RIH casing (dipisah)", skip: "Tidak dipakai" };
@@ -429,7 +430,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
     }
     if (row.key === "inc") {
       line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
-      if (PL) line(gi, t("Inklinasi plan"), zip(PL.md, PL.inc), "#8A94A3", { lineStyle: { width: 1.4, type: "dashed", color: "#8A94A3" } });
+      if (PL) line(gi, t("Inklinasi plan"), zip(PL.md, PL.inc), PLAN_C, { lineStyle: { width: 2.6, type: "dashed", color: PLAN_C }, z: 4 });
     }
     if (row.key === "rop") {
       line(gi, "ROP", zip(dr.md, dr.rop), "#5B7A99", { step: "middle", areaStyle: { color: "#5B7A99", opacity: 0.25 },
@@ -439,13 +440,14 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       series.push({ name: "DLS", type: "bar", xAxisIndex: gi, yAxisIndex: gi, barWidth: 4, data: zip(sv.md, sv.dls).map(([m, v]) => ({ value: [m, v], itemStyle: { color: v >= r.opt.dls_warn ? "#D63A40" : v >= r.opt.dls_adv ? "#E0A100" : "#2E75B6" } })),
         markLine: { symbol: "none", silent: true, data: [{ yAxis: r.opt.dls_adv, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.dls_adv}`, fontSize: 10 } }] } });
       if (sv.dls_smooth?.length) line(gi, t("DLS halus ({p0} ft)", { p0: r.opt.dls_smooth_ft }), zip(sv.t_md, sv.dls_smooth), "#1B2430", { smooth: true, lineStyle: { width: 1.6, color: "#1B2430" } });
-      if (PL) line(gi, t("DLS plan"), zip(PL.md, PL.dls), "#8A94A3", { step: "end", lineStyle: { width: 1.3, type: "dashed", color: "#8A94A3" } });
-      if (sv.tort?.length) { extraY.push({ gi, name: t("Tortuosity (°)"), color: "#7E57C2" });
+      // plan digambar halus dengan jendela yang sama seperti DLS aktual halus: garis dibanding garis (klien 17 Des)
+      if (PL) line(gi, t("DLS plan halus ({p0} ft)", { p0: r.opt.dls_smooth_ft }), zip(PL.md, PL.dls_smooth ?? PL.dls), PLAN_C, { smooth: true, lineStyle: { width: 2.4, type: "dashed", color: PLAN_C } });
+      if (sv.tort?.length) { extraY.push({ gi, name: t("Tortuosity (°)"), color: "#6A1B9A" });
         const yi = rows.length + extraY.length - 1;
         series.push({ name: t("Tortuosity kumulatif (°)"), type: "line", xAxisIndex: gi, yAxisIndex: yi, data: zip(sv.t_md, sv.tort), showSymbol: false,
-          lineStyle: { width: 1.4, type: "dashed", color: "#7E57C2" }, itemStyle: { color: "#7E57C2" } });
+          lineStyle: { width: 2.6, color: "#6A1B9A" }, itemStyle: { color: "#6A1B9A" } });
         if (PL) series.push({ name: t("Tortuosity plan (°)"), type: "line", xAxisIndex: gi, yAxisIndex: yi, data: zip(PL.md, PL.tort), showSymbol: false,
-          lineStyle: { width: 1.2, type: "dotted", color: "#B39DDB" }, itemStyle: { color: "#B39DDB" } }); }
+          lineStyle: { width: 2.6, type: "dashed", color: "#EC407A" }, itemStyle: { color: "#EC407A" } }); }
     }
     if (row.key === "ev") {
       const col: Record<string, string> = { packoff: "#E07A10", torque: "#D63A7A", overpull: "#1E9E5A", tag: "#5B6775" };

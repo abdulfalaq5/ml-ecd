@@ -251,7 +251,9 @@ def build_timeline(ref: Reference, plan: list[dict], cfg: dict, connections: boo
                     since_conn = 0.0
                     off_left = cfg["off_min"]
             t_on = t_on + step / 60 if pumps else 0.0
-            rows.append({"time": t, "seg": i + 1, "op": op if pumps or op == "static" else "sambung",
+            # bor dengan target + jam: setelah target tercapai pompa tetap jalan tanpa ROP/WOB = sirkulasi (klien 17 Des)
+            lab = "circ" if op == "drill" and r_now == 0 and to_md is not None and hole >= float(to_md) - 1e-6 else op
+            rows.append({"time": t, "seg": i + 1, "op": lab if pumps or op == "static" else "sambung",
                          "pumps": pumps, "bit_depth": bit, "hole_depth": hole,
                          "flow": cur["flow"] if pumps else 0.0, "rpm": cur["rpm"] if pumps else 0.0,
                          "wob": cur["wob"] if r_now > 0 else 0.0, "rop": r_now, "mw": cur["mw"], "t_on": t_on})
@@ -373,7 +375,13 @@ def _summary(tl: pd.DataFrame, ref: Reference) -> dict:
     s = {"start": ref.t0.isoformat(), "end": tl.index[-1].isoformat(), "hours": round((tl.index[-1] - ref.t0).total_seconds() / 3600, 2),
          "md_start": round(ref.hole_md, 0), "md_end": round(float(tl["hole_depth"].iloc[-1]), 0),
          "connections": int(((tl["op"] == "sambung") & (tl["op"].shift() != "sambung")).sum()),
-         "ecd_circ_max": None, "esd_min": round(float(tl["esd"].min()), 2), "margin_min": None, "first": {}}
+         "ecd_circ_max": None, "esd_min": round(float(tl["esd"].min()), 2), "margin_min": None, "first": {}, "td": None}
+    # waktu mencapai kedalaman akhir (TD rencana), terpisah dari akhir rencana bila sesudahnya masih sirkulasi / diam
+    hd = tl["hole_depth"]
+    if float(hd.iloc[-1]) > ref.hole_md + 1:
+        dr = tl.index[tl["rop"] > 0]
+        i = dr[-1] if len(dr) else hd.index[hd >= float(hd.iloc[-1]) - 0.01][0]     # langkah bor terakhir = tiba di TD
+        s["td"] = {"time": i.isoformat(), "md": round(float(hd.iloc[-1]), 0), "hours": round((i - ref.t0).total_seconds() / 3600, 2)}
     if len(circ):
         i = circ.idxmax()
         s["ecd_circ_max"] = {"ecd": round(float(circ.max()), 2), **at(i)}
@@ -419,12 +427,13 @@ def window_table(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | N
         pp, sfg, fgs = at("pp"), at("sfg"), [v for v in (g("fg_bit"), g("fg_oh")) if v is not None]
         fg = min(fgs) if fgs else None
         low = g("lower_oh") if g("lower_oh") is not None else g("lower_bit")
+        low_md = g("lower_oh_md") if g("lower_oh") is not None else md
         d = lambda a, b: None if a is None or b is None else a - b  # noqa: E731
         o = {"md": md, "tvd": tvd, "mw": mw, "ecd": ecd, "ecd_p10": g("ecd_p10"), "ecd_p90": g("ecd_p90"), "apl": ecd - mw,
              "hydrostatic_psi": PSI * mw * tvd, "apl_psi": PSI * (ecd - mw) * tvd, "bhcp_psi": PSI * ecd * tvd,
              "gradient_psi_ft": PSI * ecd, "pp": pp, "sfg": sfg, "fg": fg, "lower_oh": low, "m_pp": d(ecd, pp), "m_sfg": d(ecd, sfg),
-             "m_fg": d(fg, ecd), "m_fg_p90": d(fg, g("ecd_p90")), "m_static": d(mw, low)}
-        nd = {"md": 0, "tvd": 0, "hydrostatic_psi": 0, "apl_psi": 0, "bhcp_psi": 0, "gradient_psi_ft": 3}
+             "m_fg": d(fg, ecd), "m_fg_p90": d(fg, g("ecd_p90")), "m_static": d(mw, low), "lower_oh_md": low_md}
+        nd = {"md": 0, "tvd": 0, "lower_oh_md": 0, "hydrostatic_psi": 0, "apl_psi": 0, "bhcp_psi": 0, "gradient_psi_ft": 3}
         return {k: None if v is None or pd.isna(v) else round(v, nd.get(k, 2)) for k, v in o.items()}
     last = bool(tl["in_casing"].iloc[-1]) if "in_casing" in tl else False
     return {"start": row(0), "end": row(-1), "band": BAND_INFO, "in_casing": last, "shoe_md": shoe_md}

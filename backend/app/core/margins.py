@@ -22,7 +22,13 @@ def open_hole_extremes(ppfg: pd.DataFrame, shoe_md: float | None, hole_md: float
     top = shoe_md if shoe_md is not None else hole_md
     seg = ppfg[(ppfg["md"] >= top) & (ppfg["md"] <= hole_md)]
     if seg.empty:
-        seg = ppfg.iloc[[int(np.argmin(np.abs(ppfg["md"].to_numpy() - hole_md)))]]
+        # tanpa open hole (shoe kosong / di bawah lubang): nilai di kedalaman lubang, diinterpolasi seperti nilai di bit.
+        # Dulu baris PPFG terdekat: BEKA 0259 17 Des SFG 9,58 @ 498,76 ft vs 9,55 di bit 499 ft → margin statis −0,88 vs −0,85
+        row = {"md": float(hole_md)}
+        for c in ("fg_min", "pp", "sfg"):
+            v = ppfg[["md", c]].dropna() if c in ppfg else pd.DataFrame()
+            row[c] = float(np.interp(hole_md, v["md"], v[c])) if len(v) else np.nan
+        seg = pd.DataFrame([row])
     out = {"fg_min": None, "fg_min_md": None, "lower_max": None, "lower_max_md": None}
     fg = seg["fg_min"].dropna()
     if len(fg):
@@ -36,7 +42,7 @@ def open_hole_extremes(ppfg: pd.DataFrame, shoe_md: float | None, hole_md: float
 def add_margins(df: pd.DataFrame, ppfg: pd.DataFrame, shoe_md: float | None, ecd_col: str = "ecd_pred") -> pd.DataFrame:
     out = df.copy()
     if ppfg.empty:
-        for c in ("fg_bit", "lower_bit", "fg_oh", "lower_oh", "margin_up_bit", "margin_up_oh", "margin_low", "margin_static"):
+        for c in ("fg_bit", "lower_bit", "fg_oh", "lower_oh", "lower_oh_md", "margin_up_bit", "margin_up_oh", "margin_low", "margin_static"):
             out[c] = np.nan
         return out
     out["fg_bit"] = interp(out["bit_depth"], ppfg["md"], ppfg["fg_min"])
@@ -48,6 +54,7 @@ def add_margins(df: pd.DataFrame, ppfg: pd.DataFrame, shoe_md: float | None, ecd
     key = hole.round(0)
     out["fg_oh"] = key.map(lambda h: cache.get(h, {}).get("fg_min") if pd.notna(h) else None).astype(float)
     out["lower_oh"] = key.map(lambda h: cache.get(h, {}).get("lower_max") if pd.notna(h) else None).astype(float)
+    out["lower_oh_md"] = key.map(lambda h: cache.get(h, {}).get("lower_max_md") if pd.notna(h) else None).astype(float)
     ecd = out[ecd_col]
     out["margin_up_bit"] = out["fg_bit"] - ecd
     out["margin_up_oh"] = out["fg_oh"] - ecd

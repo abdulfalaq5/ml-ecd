@@ -214,3 +214,29 @@ def test_shoe_deeper_than_hole_does_not_hide_bit_margin():
     ppfg = pd.DataFrame({"md": [0.0, 20000.0], "pp": [8.5, 8.5], "sfg": [9.0, 9.0], "fg_min": [14.0, 14.0]})
     tl = fc.forecast(h, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg, 9000.0, None, {})["timeline"]
     assert not tl["in_casing"].any() and tl["fg_bit"].notna().all()
+
+
+def test_after_target_reached_is_circulation_and_td_time_reported():
+    """Klien 17 Des (BEKA 0259): bor ke target lalu sisa jam masih berlabel Drill; TD tercapai harus terpisah dari akhir rencana."""
+    hist = rig_frame()
+    start = hist["hole_depth"].iloc[-1]
+    res = fc.forecast(hist, [{"op": "drill", "to_md": start + 100, "hours": 3, "rop": 100}], fake_predict, SURVEY,
+                      connections=False, both=False)
+    tl, s = res["timeline"], res["summary"]
+    hit = tl.index[tl["rop"] > 0][-1]                                           # langkah bor terakhir = tiba di target
+    assert tl.at[hit, "hole_depth"] == pytest.approx(start + 100, abs=1e-6)
+    assert set(tl.loc[tl.index > hit, "op"]) == {"circ"} and (tl.loc[tl.index > hit, "rop"] == 0).all()
+    assert s["td"]["md"] == pytest.approx(start + 100, abs=1) and pd.Timestamp(s["td"]["time"]) == hit
+    assert s["td"]["hours"] == pytest.approx(1.0, abs=0.05) and s["hours"] == pytest.approx(3.0, abs=0.01)
+
+
+def test_static_margin_names_governing_open_hole_depth():
+    """−0,88 (klien: 8,70 − 9,55 = −0,85): batas bawah tertinggi open hole (9,58) di atas bit, bukan SFG di bit."""
+    hist = rig_frame()
+    start = hist["hole_depth"].iloc[-1]
+    ppfg = pd.DataFrame({"md": [0, start - 300, start - 200, start - 100, 20000], "tvd": [0, start - 300, start - 200, start - 100, 20000],
+                         "pp": [8.3] * 5, "sfg": [9.0, 9.0, 9.58, 9.0, 9.55], "fg_min": [13.0] * 5, "fg_max": [np.nan] * 5})
+    res = fc.forecast(hist, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg=ppfg, shoe_md=start - 400, both=False)
+    w = fc.window_table(res["timeline"], ppfg, start - 400)["end"]
+    assert w["lower_oh"] == pytest.approx(9.58, abs=0.01) and w["lower_oh_md"] == pytest.approx(start - 200, abs=1)
+    assert w["m_static"] == pytest.approx(w["mw"] - 9.58, abs=0.01)

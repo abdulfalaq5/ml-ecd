@@ -27,7 +27,7 @@ export const tipRows = (ps: any[], head: string) =>
     .map((p) => `<br/>${p.marker}${p.seriesName}: <b>${Number(p.value[1]).toFixed(2)}</b>`).join("");
 
 /** Mud weight window per kedalaman: area aman di antara max(PP, SFG) dan FG, MW dan ECD (P10–P90) di dalamnya. */
-export function WindowChart({ profile: p, timeline: tl, window: w, history: h, height = 520 }: { profile: any; timeline: any; window: any; history?: any; height?: number }) {
+export function WindowChart({ profile: p, timeline: tl, window: w, history: h, actual: ac, offset = 0, height = 520 }: { profile: any; timeline: any; window: any; history?: any; actual?: any; offset?: number; height?: number }) {
   const opt = useMemo(() => {
     const N = p.md.length;
     const low = p.md.map((_: number, i: number) => { const v = [p.pp[i], p.sfg[i]].filter((x) => x != null); return v.length ? Math.max(...v) : null; });
@@ -41,13 +41,15 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, h
     const T = tl.t.map((_: string, i: number) => i).filter((i: number) => !cased && tl.bit_depth[i] >= y0 && tl.ecd_circ_all[i] != null);
     const moving = b.md - a.md > 5;
     // ECD aktual (PWD) sebelum jam mulai, hanya saat bit di dasar: titik saat tripping bukan ECD kedalaman itu
-    const act: number[][] = cased || !h?.ecd_ok ? [] : h.ecd_ok.flatMap((v: any, i: number) => (v != null && v > lo && h.bit_depth[i] >= y0 && h.hole_depth[i] - h.bit_depth[i] < 30 && (h.flow_in?.[i] ?? 0) > 50 ? [[v, h.bit_depth[i]]] : []));
+    // digambar di kedalaman sensor PWD (bit − offset), bukan di bit: ECD terukur adalah bacaan di sensor (klien 17 Des)
+    const pts = (x: any) => (cased || !x?.ecd_ok ? [] : x.ecd_ok.flatMap((v: any, i: number) => (v != null && v > lo && x.bit_depth[i] - offset >= y0 && x.hole_depth[i] - x.bit_depth[i] < 30 && (x.flow_in?.[i] ?? 0) > 50 ? [[v, x.bit_depth[i] - offset]] : [])));
+    const act: number[][] = pts(h), aft: number[][] = pts(ac);
     const ln = (name: string, data: any[], color: string, width = 2, type = "solid", o: any = {}) => ({ name, type: "line", data, showSymbol: false, lineStyle: { color, width, type }, itemStyle: { color }, ...o });
     const tag = (x: number, y: number, text: string, color: string, position: string) => ({ value: [x, y], symbolSize: 11, itemStyle: { color, borderColor: "#fff", borderWidth: 2 },
       label: { show: true, formatter: text, position, color: "#fff", backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } });
     return {
       animation: false, grid: { left: 58, right: 20, top: 78, bottom: 44 },
-      legend: { top: 0, left: 0, right: 70, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(act.length ? [t("ECD aktual (PWD)")] : []), ...(cased ? [] : [t("ECD ⓥ ramalan"), "ECD P10–P90"])] },
+      legend: { top: 0, left: 0, right: 70, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(act.length ? [t("ECD aktual (PWD)")] : []), ...(aft.length ? [t("ECD aktual sesudah jam mulai")] : []), ...(cased ? [] : [t("ECD ⓥ ramalan"), "ECD P10–P90"])] },
       tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line", axis: "y" }, formatter: (ps: any[]) => {
         const i = Math.max(0, Math.min(N - 1, Math.round(((ps[0]?.axisValue ?? y0) - y0) / (y1 - y0) * (N - 1))));
         const r = (l: string, v: any, c: string) => (v == null ? "" : `<br/><span style="color:${c}">●</span> ${l}: <b>${n(v)}</b>`);
@@ -69,12 +71,14 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, h
         ln("MW", cased ? [[b.mw, y0], [b.mw, y1]] : [[a.mw, y0], ...(a.md >= y0 ? [[a.mw, a.md]] : []), ...T.map((i: number) => [tl.mw[i], tl.bit_depth[i]])], C.mw, 2.6, "solid", { z: 4 }),
         ...(cased ? [] : [ln(t("ECD ⓥ ramalan"), T.map((i: number) => [tl.ecd_circ_all[i], tl.bit_depth[i]]), C.ecd, 3.2, "solid", { z: 5 })]),
         ...(act.length ? [{ name: t("ECD aktual (PWD)"), type: "scatter", data: act, symbolSize: 5, itemStyle: { color: "#1B2430" }, z: 5, silent: true }] : []),
+        ...(aft.length ? [{ name: t("ECD aktual sesudah jam mulai"), type: "scatter", data: aft, symbolSize: 5, itemStyle: { color: "#C2185B" }, z: 6, silent: true }] : []),
         { name: "_tag", type: "scatter", z: 6, data: cased ? [tag(b.mw, (y0 + y1) / 2, `${t("MW statis")} ${n(b.mw)}`, C.mw, "left")] : [tag(b.ecd, b.md, `ECD ⓥ ${n(b.ecd)}`, C.ecd, "right"), tag(b.mw, b.md, `MW ${n(b.mw)}`, C.mw, "left")] },
       ],
     };
-  }, [p, tl, w, h]);
+  }, [p, tl, w, h, ac, offset]);
   return (<>
     {w.in_casing && <p className="note" style={{ marginTop: 0 }}>{t("Bit masih di dalam casing (shoe {p0} ft): yang berlaku di open hole adalah MW statis, jadi ECD di bit tidak digambar di window.", { p0: ft(w.shoe_md) })}</p>}
+    {offset > 0 && <p className="note" style={{ marginTop: 0 }}>{t("ECD aktual digambar di kedalaman sensor PWD: bit − {p0} ft.", { p0: n(offset, 0) })}</p>}
     {w.shoe_md == null && <p className="note" style={{ marginTop: 0 }}>{t("Shoe belum diisi atau lebih dalam dari lubang saat ini: batas open hole di atas bit belum diperhitungkan.")}</p>}
     <EChart option={opt} height={height} /></>);
 }
@@ -109,7 +113,7 @@ export function ForecastNumbers({ w, spp, last }: { w: any; spp?: any; last?: an
           <Tile l={t("Margin FG − ECD")} a={a.m_fg} b={b.m_fg} u="ppg" color={marginColor(b.m_fg)} s={t("FG {p0} · pada P90: {p1}", { p0: n(b.fg), p1: n(b.m_fg_p90) })} />
           {!w.in_casing && <><Tile l={t("Margin ECD − SFG")} a={a.m_sfg} b={b.m_sfg} u="ppg" color={marginColor(b.m_sfg)} s={`SFG ${n(b.sfg)}`} />
           <Tile l={t("Margin ECD − PP")} a={a.m_pp} b={b.m_pp} u="ppg" color={marginColor(b.m_pp)} s={`PP ${n(b.pp)}`} /></>}
-          <Tile l={t("Margin statis (pompa mati)")} a={a.m_static} b={b.m_static} u="ppg" color={marginColor(b.m_static)} s={t("MW − batas bawah open hole {p0}", { p0: n(b.lower_oh) })} />
+          <Tile l={t("Margin statis (pompa mati)")} a={a.m_static} b={b.m_static} u="ppg" color={marginColor(b.m_static)} s={b.lower_oh_md != null && Math.abs(b.lower_oh_md - b.md) > 1 ? t("MW {p0} − batas bawah tertinggi open hole {p1} @ {p2} ft (bukan hanya di bit)", { p0: n(b.mw), p1: n(b.lower_oh), p2: ft(b.lower_oh_md) }) : t("MW − batas bawah open hole {p0}", { p0: n(b.lower_oh) })} />
         </div>)}
       <p className="note">{t("Tekanan = 0,052 × ppg × TVD survey ({p0} → {p1} ft).", { p0: ft(a.tvd), p1: ft(b.tvd) })}{" "}
         {spp && t("SPP aktual terakhir {p0} psi pada {p1} gpm ({p2}); SPP belum diramalkan.", { p0: n(spp.psi, 0), p1: n(spp.flow, 0), p2: wib(spp.t, true) })}{" "}

@@ -47,6 +47,8 @@ DEFAULTS = {
     "out_max_s": 900.0,
     "trip_gap_min": 45.0,
     "trip_min_stands": 5,
+    "trip_min_stands_shallow": 3,  # section dangkal (22" BEKA 0259: POOH 502 → 75 ft hanya ±7 stand)
+    "shallow_ft": 1500.0,          # trip yang seluruhnya di atas kedalaman ini memakai syarat stand di atas
     "bin_ft": 1000.0,
     "warn_step_s": 10.0,
     "max_step_s": 30.0,
@@ -146,12 +148,15 @@ def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
     # sempat dikoreksi Navita saat di slips, mis. GW339 1 Des 23:46 2.650 → 2.617 ft)
     rng = (p["stand_min_ft"], p["stand_max_ft"])
     ok_move, ok_seg = move.between(*rng), seg["dbit"].abs().between(*rng)
-    out = seg[~seg["ins"] & seg["off"] & (ok_move | ok_seg) & (seg["dur"] <= p["out_max_s"])]
+    # syarat off-bottom menyaring sambungan saat bor (bit turun satu stand). Gerak NAIK satu stand tidak terjadi saat
+    # sambungan bor, jadi stand POOH pertama dari dasar tetap dihitung (BEKA 0259 18 Des: 474 → 418 → 362 ft hilang)
+    up = seg["dbit"] < 0
+    out = seg[~seg["ins"] & (seg["off"] | up) & (ok_move | ok_seg) & (seg["dur"] <= p["out_max_s"])]
     rows = []
     for i, r in out.iterrows():
         prev = seg.loc[i - 1] if i - 1 in seg.index else None
         in_s, stop = None, False
-        if prev is not None and prev["ins"] and prev["off"] and prev["bit_rng"] <= p["still_ft"] \
+        if prev is not None and prev["ins"] and (prev["off"] or r["dbit"] < 0) and prev["bit_rng"] <= p["still_ft"] \
                 and (r["a"] - prev["b"]).total_seconds() <= p["gap_s"]:
             if p["in_min_s"] <= prev["dur"] <= p["in_max_s"]:
                 in_s = float(prev["dur"])
@@ -173,7 +178,9 @@ def trip_groups(st: pd.DataFrame, p: dict) -> pd.Series:
     gap = st["t"].diff().dt.total_seconds() / 60
     g = ((st["dir"] != st["dir"].shift()) | (gap > p["trip_gap_min"])).cumsum()
     n = g.map(g.value_counts())
-    return g.where(n >= p["trip_min_stands"], -1)
+    deep = g.map(st.groupby(g)["md"].max())
+    need = np.where(deep <= p.get("shallow_ft", 0), p.get("trip_min_stands_shallow", p["trip_min_stands"]), p["trip_min_stands"])
+    return g.where(n >= need, -1)
 
 
 def trips(st: pd.DataFrame, p: dict) -> list[dict]:

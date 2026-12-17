@@ -221,6 +221,7 @@ export default function Ramalan() {
               s={s.margin_min ? t("{p0} · {p1} · {p2} ft", { p0: t(s.margin_min.kind), p1: wib(s.margin_min.time), p2: ft(s.margin_min.md) }) : res.ppfg ? "" : t("belum ada PPFG approved")} />
             <Kpi l={t("Alert pertama")} v={firstAlert(s) ? <Level v={firstAlert(s)![0]} /> : res.ppfg ? <Level v="NORMAL" /> : "—"}
               s={firstAlert(s) ? t("{p0} · {p1} ft · {p2}", { p0: wib(firstAlert(s)![1].time), p1: ft(firstAlert(s)![1].md), p2: t(firstAlert(s)![1].kind) }) : res.ppfg ? t("tidak ada sepanjang rencana") : t("butuh PPFG approved")} />
+            {s.td && s.td.time !== s.end && <Kpi l={t("TD rencana tercapai")} v={`${ft(s.td.md)} ft`} s={t("{p0} · {p1} jam dari mulai", { p0: wib(s.td.time, true), p1: n(s.td.hours, 1) })} />}
             <Kpi l={t("Akhir rencana")} v={`${ft(s.md_end)} ft`} s={t("{p0} · {p1} sambung pipa{p2}", { p0: wib(s.end, true), p1: s.connections, p2: res.summary_continuous ? t(" (tanpa sambung tiba {p0})", { p0: wib(res.summary_continuous.end) }) : "" })} />
             {m && <Kpi l={t("Uji coba vs data asli")} v={`${n(m.mae)} ppg`} color={m.mae <= m.mae_persist ? LEVEL_COLOR.NORMAL : LEVEL_COLOR.WARNING}
               s={t("rata-rata meleset · \"ECD tetap\" {p0} · ECD maks ramalan {p1} vs asli {p2}", { p0: n(m.mae_persist), p1: n(m.ecd_max_fc), p2: n(m.ecd_max_actual) })} />}
@@ -228,7 +229,8 @@ export default function Ramalan() {
           </ForecastLive>
           {res.window && (
             <div className="grid fc-hero">
-              {res.profile && <div className="card"><h3>{t("Mud weight window")}</h3><WindowChart profile={res.profile} timeline={res.timeline} window={res.window} history={res.history} /></div>}
+              {res.profile && <div className="card"><h3>{t("Mud weight window")}</h3><WindowChart profile={res.profile} timeline={res.timeline} window={res.window} history={res.history} actual={res.actual} offset={res.pwd_offset?.ft ?? 0} />
+                <div className="small muted">{t("Offset sensor PWD {p0} ft ({p1}); ubah di Section & lubang.", { p0: n(res.pwd_offset?.ft, 0), p1: res.pwd_offset?.source === "section" ? t("isian section") : res.pwd_offset?.source === "default" ? t("default sistem") : res.pwd_offset?.source })}</div></div>}
               <div className="card"><ForecastNumbers w={res.window} spp={res.spp_last} last={res.ecd_last} /></div>
             </div>)}
           <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 320px", alignItems: "start" }}>

@@ -1274,6 +1274,15 @@ export const EN: Record<string, string> = {
   "statis vs PP/SFG": "static vs PP/SFG",
   // Persiapan Running Casing (Casing Alert Map)
   // klien 17 Des: wellplan, drilling hours, saringan pack-off
+  "DLS plan halus ({p0} ft)": "Smoothed plan DLS ({p0} ft)",
+  "ECD aktual sesudah jam mulai": "Actual ECD after start time",
+  "ECD aktual digambar di kedalaman sensor PWD: bit − {p0} ft.": "Actual ECD is plotted at the PWD sensor depth: bit − {p0} ft.",
+  "Offset sensor PWD {p0} ft ({p1}); ubah di Section & lubang.": "PWD sensor offset {p0} ft ({p1}); change it in Sections & hole.",
+  "isian section": "section input",
+  "default sistem": "system default",
+  "TD rencana tercapai": "Planned TD reached",
+  "{p0} · {p1} jam dari mulai": "{p0} · {p1} h from start",
+  "MW {p0} − batas bawah tertinggi open hole {p1} @ {p2} ft (bukan hanya di bit)": "MW {p0} − highest open-hole lower bound {p1} @ {p2} ft (not only at the bit)",
   "Wiper trip / trip BHA (dipakai)": "Wiper trip / BHA trip (used)",
   "RIH casing (dipisah)": "Casing run (separate)",
   "Tidak dipakai": "Not used",

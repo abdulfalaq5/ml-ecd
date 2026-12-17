@@ -175,3 +175,14 @@ def test_trip_auto_label_and_manual_override():
     man = [{**t("TIH", 0, 0, 2, 6), "label": "other"}]
     r = tp.apply_labels([t("TIH", 62, 0, 1, 5), t("TOH", 62, 0, 1, 5), t("TIH", 62, 0, 6, 9)], man)
     assert [x["label"] for x in r] == ["other", "dp", "dp"] and [x["label_auto"] for x in r] == [False, True, True]
+
+
+def test_shallow_pooh_from_bottom_counted():
+    """BEKA 0259 22" (18 Des): POOH 474 → 146 ft dari dasar 504 ft. Stand pertama < 100 ft dari dasar tetap stand POOH,
+    dan trip dangkal cukup 3 stand."""
+    r = tp.analyze(synth_trip("TOH", n_stands=4, start_md=474.0, hole=504.0, stand_ft=57.0))
+    assert r["summary"]["TOH"]["trips"] == 1 and r["trips"][0]["stands"] == 4 and r["trips"][0]["md_from"] == 474
+    # turun satu stand dekat dasar (sambungan saat bor) tetap bukan trip
+    assert not tp.analyze(synth_trip("TIH", n_stands=4, start_md=300.0, hole=504.0, stand_ft=50.0))["summary"]
+    # dalam: 4 stand belum trip (syarat 5)
+    assert not tp.analyze(synth_trip("TOH", n_stands=4, start_md=5000.0, hole=8000.0))["summary"]
