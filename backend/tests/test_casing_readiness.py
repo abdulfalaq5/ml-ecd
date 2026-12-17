@@ -114,3 +114,60 @@ def test_analyze_filters_packoff_plan_and_english():
 def test_english_covers_all_titles_and_recs():
     assert set(cm.REC_EN) == set(cm.REC)
     assert {v[0] for v in cm.TYPES.values()} <= set(cm.TITLE_EN)
+
+
+def _trip(t0, start_ft, end_ft, step, still_s=60, move_s=60):
+    """Bit depth per 5 dtk: berhenti (sambungan) lalu bergerak satu `step` ft, dari start_ft ke end_ft."""
+    t, d, out = pd.Timestamp(t0), float(start_ft), []
+    sgn = 1 if end_ft > start_ft else -1
+    while (end_ft - d) * sgn > 0:
+        for _ in range(still_s // 5):
+            out.append((t, d)); t += pd.Timedelta("5s")
+        for k in range(move_s // 5):
+            out.append((t, d + sgn * step * (k + 1) / (move_s // 5))); t += pd.Timedelta("5s")
+        d += sgn * step
+    return out
+
+
+def test_split_runs_wiper_then_casing_by_connection_step():
+    pts = _trip("2026-12-14 10:00", 5700, 100, 61)                   # POOH BHA bor (stand ±61 ft)
+    t = pts[-1][0]
+    pts += [(t + pd.Timedelta(minutes=k), 50.0) for k in range(1, 300)]  # di permukaan
+    pts += _trip(pts[-1][0] + pd.Timedelta("5s"), 50, 3000, 40)        # RIH casing per joint ±40 ft
+    bit = pd.Series([d for _, d in pts], index=pd.DatetimeIndex([t for t, _ in pts], tz="UTC"))
+    r = cm.split_runs(bit, shoe=1780)
+    assert [x["auto"] for x in r] == ["wiper", "casing"] and r[0]["label"].startswith("Wiper trip")
+    assert abs(r[0]["step_ft"] - 61) < 2 and abs(r[1]["step_ft"] - 40) < 2 and r[1]["bit_max"] >= 2950
+
+
+def test_casing_run_events_become_separate_alert():
+    ev = lambda md, v: {"md": md, "detector": "tag", "label": "Tag / set-down", "level": "ADVISORY", "value": v, "baseline": 0,
+                         "start": "2026-12-15T16:40:00+00:00"}
+    kw = dict(shoe=1780, td=5700, bit=8.5, mw=9.8, survey=_sv(), ppfg=pd.DataFrame(), drill=None, log=None, detections=[])
+    r = cm.analyze(**kw, wiper=[ev(5652, 17)], casing_events=[ev(1783, 37), ev(1806, 45), ev(1810, 36)])
+    by = {z["type"]: z for z in r["zones"]}
+    assert by["casing_rih"]["level"] == "WARNING" and 1730 <= by["casing_rih"]["a"] <= 1783 and "saat RIH casing" in by["casing_rih"]["desc"]
+    assert by["wiper"]["a"] >= 5600 and "45 klb" not in r["suggest"]["tight_spot"]
+    en = cm.analyze(**kw, wiper=[], casing_events=[ev(1806, 45)], lang="en")["zones"]
+    assert next(z for z in en if z["type"] == "casing_rih")["title"] == "Set-down while running casing"
+
+
+def test_overpull_baseline_same_rotation_mode():
+    """Back-ream berputar 108 klb lalu tarik tanpa putaran 128 klb: bukan overpull (KOTABATAK 14–15 Des)."""
+    from app.anomaly import detectors as D
+    idx = pd.date_range("2026-12-14 10:00", periods=720, freq="30s", tz="UTC")
+    d = pd.DataFrame(index=idx)
+    d["state"], d["flow_in"], d["spp"], d["torque"], d["wob"] = "REAM", 600.0, 1600.0, 3.0, 0.0
+    d["block_vel"], d["bit_depth"], d["hole_depth"] = -1.0, 5600.0, 5700.0
+    d["rpm"] = np.where(np.arange(720) < 360, 60.0, 0.0)
+    d["hookload"] = np.where(np.arange(720) < 360, 108.0, 128.0)
+    assert not [x for x in D.run(d)["detections"] if x["detector"] == "overpull"]
+    d.loc[d.index[600:610], "hookload"] = 150.0                       # tight spot nyata saat tanpa putaran: +22 klb
+    op = [x for x in D.run(d)["detections"] if x["detector"] == "overpull"]
+    assert len(op) == 1 and op[0]["level"] == "WARNING"
+
+
+def test_logo_sniff_png_jpeg_only():
+    from app.routers.branding import sniff
+    assert sniff(b"\x89PNG\r\n\x1a\nxxxx") == "image/png" and sniff(b"\xff\xd8\xff\xe0xx") == "image/jpeg"
+    assert sniff(b"<svg onload=alert(1)>") is None

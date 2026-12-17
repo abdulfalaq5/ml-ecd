@@ -76,6 +76,32 @@ function Users() {
   );
 }
 
+/** klien 17 Des: logo di pojok judul Casing Readiness & PowerPoint, bisa diganti */
+function LogoCard() {
+  const { can } = useApp();
+  const lg = useFetch<any>(() => api.get("/branding/logo"), []);
+  const [msg, setMsg] = useState<string | null>(null);
+  const up = async (fl: FileList | null) => {
+    if (!fl?.length) return;
+    const fd = new FormData(); fd.append("file", fl[0]); setMsg(null);
+    try { await api.form("/branding/logo", fd); lg.reload(); setMsg(t("Logo tersimpan.")); } catch (e: any) { setMsg(e.message); }
+  };
+  const del = async () => { if (!confirm(t("Hapus logo?"))) return; try { await api.del("/branding/logo"); lg.reload(); } catch (e: any) { setMsg(e.message); } };
+  return (
+    <div className="card">
+      <h3>{t("Logo laporan")}</h3>
+      <div className="small muted">{t("Tampil di pojok kanan atas judul Wellbore Quality & Casing Readiness dan slide PowerPoint. PNG / JPG, maks. 500 KB.")}</div>
+      {lg.data?.data_url ? <div style={{ margin: "8px 0" }}><img src={lg.data.data_url} alt="logo" style={{ maxHeight: 60, maxWidth: 220, objectFit: "contain", border: "1px solid #E1E6EC", padding: 4 }} />
+        <div className="small muted">{lg.data.filename} · {lg.data.by} · {wib(lg.data.at, true)}</div></div> : <div className="small" style={{ margin: "8px 0" }}>{t("Belum ada logo.")}</div>}
+      {can("threshold_edit") && <div className="row">
+        <label className="btn">{lg.data?.data_url ? t("Ganti logo") : t("Upload logo")}<input type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" style={{ display: "none" }} onChange={(e) => { up(e.target.files); e.target.value = ""; }} /></label>
+        {lg.data?.data_url && <button onClick={del}>{t("Hapus logo")}</button>}
+      </div>}
+      {msg && <div className="small" style={{ marginTop: 6 }}>{msg}</div>}
+    </div>
+  );
+}
+
 export default function Pengaturan() {
   const { can, user } = useApp();
   const sys = useFetch<any>(() => api.get("/settings/system/info"), []);
@@ -88,6 +114,7 @@ export default function Pengaturan() {
       <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", alignItems: "start" }}>
         <SettingCard k="thresholds" title={t("Threshold alert")} />
         <SettingCard k="detectors" title={t("Parameter detektor anomali")} />
+        <LogoCard />
         {can("users") && <Users />}
         <div className="card">
           <h3>{t("Akun saya")}</h3>

@@ -26,6 +26,9 @@ const CUT_LABEL: Record<string, string> = {
 };
 /** klien 17 Des: judul halaman / peta / PowerPoint */
 export const PAGE_TITLE = "Post-Drilling Wellbore Quality & Casing Readiness Assessment";
+/** ISO → "YYYY-MM-DDTHH:MM" WIB untuk input datetime-local */
+const toWibInput = (iso?: string | null) => (iso ? new Date(new Date(iso).getTime() + 7 * 3600e3).toISOString().slice(0, 16) : "");
+const RUN_KIND: Record<string, string> = { wiper: "Wiper trip / trip BHA (dipakai)", casing: "RIH casing (dipisah)", skip: "Tidak dipakai" };
 const PO_WHY: Record<string, string> = { low_flow: "pompa belum penuh", on_bottom: "tekanan motor saat bor" };
 const hex = (c: string) => `#${c}`;
 /** 9.625 → 9-5/8" */
@@ -55,6 +58,7 @@ export default function CasingMap() {
   const [mapId, setMapId] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const [showFlt, setShowFlt] = useState(false);
+  const [logo, setLogo] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -73,6 +77,7 @@ export default function CasingMap() {
       return d;
     } catch (e: any) { setErr(e.message); }
   };
+  useEffect(() => { api.get("/branding/logo").then((x: any) => setLogo(x?.data_url || null)).catch(() => setLogo(null)); }, []);
   useEffect(() => {
     setInit(null); setRes(null); setZones([]); setMapId(null); setTitle(""); setMsg(null);
     loadInit().then((d) => d && setInp({ ...d.defaults, log_id: d.logs[0]?.id ?? "", team: "", vs_az: "" }));
@@ -86,6 +91,7 @@ export default function CasingMap() {
       const d = await api.post(`/wells/${wellId}/casing-map/analyze`, {
         shoe: Number(i.shoe), td: Number(i.td), bit: Number(i.bit), mw: i.mw === "" || i.mw == null ? null : Number(i.mw),
         log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o, lang,
+        t_start: i.t_start ? `${i.t_start}:00+07:00` : null, t_end: i.t_end ? `${i.t_end}:00+07:00` : null, run_kinds: i.run_kinds || null,
       });
       setRes(d);
       setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z, show: z.show !== false })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level, show: z.show !== false, score: z.score })));
@@ -158,7 +164,7 @@ export default function CasingMap() {
   const pptx = async () => {
     if (!schRef.current || !trkRef.current) return;
     setBusy(t("membuat PowerPoint…"));
-    try { await buildPptx({ heading, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "), facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
+    try { await buildPptx({ heading, logo, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "), facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
     catch (e: any) { setErr(e.message || String(e)); }
     setBusy("");
   };
@@ -219,7 +225,8 @@ export default function CasingMap() {
       {res && (
         <>
           <div className="card" style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: "0 0 2px", color: "#1F3B5B" }}>{heading}</h2>
+            <div className="row" style={{ alignItems: "flex-start" }}><h2 style={{ margin: "0 0 2px", color: "#1F3B5B" }}>{heading}</h2><span className="sp" />
+              {logo && <img src={logo} alt="logo" style={{ maxHeight: 44, maxWidth: 180, objectFit: "contain" }} />}</div>
             <div className="small" style={{ marginBottom: 8, color: "#1F3B5B", fontWeight: 600 }}>{subhead}</div>
             <div className="grid" style={{ gridTemplateColumns: "minmax(260px, 30%) 1fr", alignItems: "start" }}>
               <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={TRK_H} onReady={(c) => { schRef.current = c; }} /></div>
@@ -236,6 +243,27 @@ export default function CasingMap() {
                 : t("{p0} dari {p1} indikasi pack-off tidak dipakai: terjadi saat pompa belum penuh (flow < {p2}× flow normal). Pack-off berulang di kedalaman yang sama tetap dipakai.", { p0: nFlt, p1: res.stats.po_total, p2: res.opt.po_min_flow_frac })}{" "}
               <label className="row" style={{ display: "inline-flex", gap: 4 }}><input type="checkbox" checked={showFlt} onChange={(e) => setShowFlt(e.target.checked)} />{t("tampilkan di track (titik kosong)")}</label></div>}
           </div>
+
+          {res.window && <div className="card" style={{ marginBottom: 12 }}>
+            <h3 style={{ margin: "0 0 6px" }}>{t("Rentang waktu data")}</h3>
+            <div className="small">{t("Saat bor: {p0} → TD {p1} · Setelah TD: {p1} → {p2}", { p0: wib(res.window.start, true), p1: wib(res.window.td, true), p2: wib(res.window.end, true) })}
+              {" "}<span className="muted">{t("Otomatis dari kedalaman shoe dan TD; setelah TD berakhir saat section berikutnya mulai dibor atau pada data terakhir. Isi start / stop time untuk mengubah, lalu Analisa.")}</span></div>
+            <div className="row" style={{ marginTop: 6, alignItems: "flex-end" }}>
+              <label className="f">{t("Start time saat bor (WIB)")}<input type="datetime-local" value={inp?.t_start ?? ""} placeholder={toWibInput(res.window.auto.start)} onChange={(e) => setInp({ ...inp, t_start: e.target.value })} /></label>
+              <label className="f">{t("Stop time setelah TD (WIB)")}<input type="datetime-local" value={inp?.t_end ?? ""} onChange={(e) => setInp({ ...inp, t_end: e.target.value })} /></label>
+              {(inp?.t_start || inp?.t_end) && <button onClick={() => { const i = { ...inp, t_start: "", t_end: "" }; setInp(i); analyze(i); }}>{t("Kembali ke otomatis")}</button>}
+              <button className="pri" onClick={() => analyze()} disabled={!!busy}>{t("Analisa")}</button>
+              <span className="muted small">{t("Otomatis: {p0} → {p1}", { p0: wib(res.window.auto.start, true), p1: wib(res.window.auto.end, true) })}</span>
+            </div>
+            {res.runs?.length > 0 && <table className="plan" style={{ marginTop: 8 }}>
+              <thead><tr><th>#</th><th>{t("Trip setelah TD")}</th><th>{t("Waktu (WIB)")}</th><th>{t("Bit (ft MD)")}</th><th title={t("Jarak bit antar sambungan: casing per joint ±40 ft, DP per stand ±61 ft")}>{t("Jarak sambungan (ft)")}</th><th>{t("Overpull / tag")}</th><th>{t("Dipakai sebagai")}</th></tr></thead>
+              <tbody>{res.runs.map((x: any, k: number) => (
+                <tr key={x.start}><td>{k + 1}</td><td>{t(x.label)}</td><td className="small">{wib(x.start, true)} → {wib(x.end, true)}</td><td>{ft(x.bit_min)}–{ft(x.bit_max)}</td><td>{x.step_ft != null ? n(x.step_ft, 0) : "—"}</td>
+                  <td>{x.n ? `${x.n.overpull} / ${x.n.tag}` : "0 / 0"}</td>
+                  <td><select value={x.kind} onChange={(e) => { const i = { ...inp, run_kinds: { ...(inp?.run_kinds || {}), [x.start]: e.target.value } }; setInp(i); analyze(i); }}>
+                    {Object.entries(RUN_KIND).map(([k2, v]) => <option key={k2} value={k2}>{t(v)}</option>)}</select>{x.kind !== x.auto && <span className="muted small"> {t("(otomatis: {p0})", { p0: t(RUN_KIND[x.auto]) })}</span>}</td></tr>))}</tbody>
+            </table>}
+          </div>}
 
           <div className="card" style={{ marginBottom: 12 }}>
             <div className="row"><h3 style={{ margin: 0 }}>{t("Alert persiapan running casing")}</h3>
@@ -327,6 +355,8 @@ function summary(r: any, en = false) {
   const S = r.stats, h = S.hours, P = S.plan_tort_oh != null;
   const L = (id: string, e: string, v?: Record<string, unknown>) => (en ? e.replace(/\{(p\d)\}/g, (_, k) => String(v?.[k] ?? "")) : t(id, v));
   const out: string[] = [];
+  const W = r.window;
+  if (W && en) out.push(`Data: drilling ${wib(W.start, true)} → TD ${wib(W.td, true)}; after TD to ${wib(W.end, true)}`);
   if (h) out.push(L("Drilling on-bottom {p0} jam (ROP rata-rata {p1} ft/jam); bor keluar shoe → TD {p2} jam; open hole s.d. data terakhir {p3} jam",
     "On-bottom drilling {p0} h (avg ROP {p1} ft/h); shoe drill-out → TD {p2} h; open hole to last data {p3} h",
     { p0: n(h.on_bottom_h, 1), p1: ft(h.rop_avg), p2: h.section_h != null ? n(h.section_h, 1) : "—", p3: h.oh_h != null ? n(h.oh_h, 1) : "—" }));
@@ -460,7 +490,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
 
 /* ------------------------------------------------------------------ PowerPoint 1 slide */
 
-async function buildPptx(a: { heading: string; sub: string; facts: string[]; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
+async function buildPptx(a: { heading: string; logo: string | null; sub: string; facts: string[]; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
@@ -470,7 +500,8 @@ async function buildPptx(a: { heading: string; sub: string; facts: string[]; tea
   const img = (c: echarts.ECharts) => c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#FFFFFF" });
   s.addText(a.heading, { ...TB, x: 0.4, y: 0.15, w: 11.2, h: 0.4, fontSize: 18, bold: true, color: NAVY });
   if (a.sub) s.addText(a.sub, { ...TB, x: 0.4, y: 0.52, w: 11, h: 0.22, fontSize: 10, bold: true, color: TXT });
-  if (a.team) s.addText(a.team, { ...TB, x: 11.6, y: 0.25, w: 1.4, h: 0.4, fontSize: 9, bold: true, color: TXT, align: "right" });
+  if (a.logo) s.addImage({ data: a.logo, x: 11.35, y: 0.1, w: 1.6, h: 0.55, sizing: { type: "contain", w: 1.6, h: 0.55 } });
+  if (a.team) s.addText(a.team, { ...TB, x: a.logo ? 9.6 : 11.6, y: 0.25, w: 1.6, h: 0.4, fontSize: 9, bold: true, color: TXT, align: "right" });
   // skema
   s.addShape(pres.ShapeType.rect, { x: 0.4, y: 0.8, w: 3.9, h: 4.35, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });
   s.addText("Well Schematic", { ...TB, x: 0.5, y: 0.85, w: 2.5, h: 0.3, fontSize: 12, bold: true, color: TXT });

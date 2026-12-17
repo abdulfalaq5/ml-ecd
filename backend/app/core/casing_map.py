@@ -57,6 +57,7 @@ TYPES = {   # judul default, warna
     "hole": ("Masalah lubang saat bor", "1AA39A"),
     "wiper": ("Tight spot saat wiper trip", "6A1B9A"),
     "washout": ("Washout", "5B7A99"),
+    "casing_rih": ("Set-down saat RIH casing", "455A64"),
     "undergauge": ("Undergauge", "7E57C2"),
 }
 REC = {
@@ -71,6 +72,7 @@ REC = {
     "wiper": "Tight spot saat wiper trip: ream / back-ream sampai bebas sebelum POOH, atau wiper ulang; RIH casing pelan di interval ini, siap washdown.",
     "washout": "Lubang membesar: ledges mungkin; RIH pelan melewati batas washout, jangan putar paksa. Perhitungkan volume semen tambahan.",
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
+    "casing_rih": "Tercatat saat RIH casing: bandingkan dengan alert lain di kedalaman ini; untuk run berikutnya kurangi kecepatan di interval ini, siapkan washdown / rotasi casing bila prosedur mengizinkan.",
 }
 TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Shale collapse / tight hole": "Shale collapse / tight hole", "Depleted sand: differential sticking": "Depleted sand: differential sticking",
@@ -78,7 +80,7 @@ TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Masalah lubang saat bor": "Hole problems while drilling", "Tight spot saat wiper trip": "Tight spot on wiper trip",
     "Washout": "Washout", "Undergauge": "Undergauge", "Pack-off / hole cleaning": "Pack-off / hole cleaning",
     "Torque tinggi saat bor": "High torque while drilling", "Tight spot saat bor": "Tight spot while drilling",
-    "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands",
+    "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands", "Set-down saat RIH casing": "Set-down while running casing",
 }
 REC_EN = {
     "collapse": "Run casing slowly through this interval. If set-down exceeds 15–20 klb do not force it: pick up, break circulation in stages and retry; have a washdown option ready. Consider raising MW / conditioning circulation before POOH if cavings are heavy.",
@@ -92,10 +94,11 @@ REC_EN = {
     "wiper": "Tight spot on wiper trip: ream / back-ream until free before POOH, or repeat the wiper trip; run casing slowly through this interval, be ready to wash down.",
     "washout": "Enlarged hole: ledges likely; run slowly past the washout boundaries, do not force rotation. Allow for extra cement volume.",
     "undergauge": "Undergauge hole: tight spot / differential sticking; ream before running casing, keep the casing moving.",
+    "casing_rih": "Recorded while running casing: compare with other alerts at this depth; on the next run slow down through this interval and have washdown / casing rotation ready if the procedure allows.",
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
-TYPE_W = {"collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
+TYPE_W = {"casing_rih": 3, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -316,6 +319,48 @@ def repeated_here(x: dict, others: list[dict], ft_: float = 30.0, gap_min: float
                and abs((pd.Timestamp(y["start"]) - t).total_seconds()) >= gap_min * 60 for y in others)
 
 
+SURFACE_FT = 300.0            # bit di atas ini = rangkaian di permukaan (ganti BHA / persiapan casing)
+CASING_STEP = (34.0, 48.0)    # jarak sambungan casing single R3 ±40 ft; DP stand PHR ±61 ft, single ±31 ft
+RUN_KINDS = ("wiper", "casing", "skip")
+
+
+def conn_step(bit: pd.Series) -> float | None:
+    """Median jarak bit antar sambungan (berhenti ≥ 20 dtk) saat trip: casing per joint ±40 ft, DP per stand ±61 ft.
+    KOTABATAK 15–16 Des: RIH dari permukaan 61 ft (stand DP), bukan casing."""
+    b = bit.dropna()
+    if len(b) < 20:
+        return None
+    b = b.resample("5s").median().dropna()
+    still = b.diff().abs().rolling(4).max() < 0.3
+    grp = (still != still.shift()).cumsum()
+    stops = b[still].groupby(grp[still]).median()
+    d = stops.diff().abs()
+    d = d[(d > 15) & (d < 130)]
+    return round(float(d.median()), 1) if len(d) >= 5 else None
+
+
+def split_runs(bit: pd.Series, shoe: float) -> list[dict]:
+    """Waktu setelah TD dibagi per run: run pertama = rangkaian bor di TD (wiper trip / POOH); berikutnya = setiap kali
+    rangkaian turun lagi dari permukaan (BHA cleanout / HO / tricone, atau RIH casing). Jenis ditebak dari jarak sambungan."""
+    b = bit.dropna()
+    if b.empty:
+        return []
+    at_surf = b < SURFACE_FT
+    grp = (at_surf != at_surf.shift()).cumsum()
+    runs = []
+    for _, seg in b.groupby(grp):
+        if seg.iloc[0] < SURFACE_FT:
+            continue
+        step = conn_step(seg)
+        first = not runs and seg.index[0] == b.index[0]
+        casing = not first and step is not None and CASING_STEP[0] <= step <= CASING_STEP[1]
+        runs.append({"start": iso(seg.index[0]), "end": iso(seg.index[-1]), "bit_min": round(float(seg.min())), "bit_max": round(float(seg.max())),
+                     "step_ft": step, "open_hole": bool(seg.max() > shoe + 20),
+                     "auto": "casing" if casing else "wiper",
+                     "label": "Wiper trip / POOH (BHA bor)" if first else ("RIH casing" if casing else "Trip dari permukaan (BHA / DP)")})
+    return runs
+
+
 def plan_tracks(plan: pd.DataFrame, shoe: float, td: float, o: dict) -> tuple[dict, dict]:
     """Wellplan: DLS, inklinasi, tortuosity kumulatif plan di rentang shoe → TD, dan ringkasan open hole."""
     if plan is None or len(plan) < 2:
@@ -354,7 +399,8 @@ def smooth_dls(md: np.ndarray, dl: np.ndarray, window: float) -> np.ndarray:
 
 def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.DataFrame, ppfg: pd.DataFrame,
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
-            vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id") -> dict:
+            vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id",
+            casing_events: list[dict] | None = None) -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
     en = lang == "en"
     tx = (lambda i, e: e) if en else (lambda i, e: i)
@@ -521,6 +567,17 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                           tx(f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
                              f"{len(ev)}× overpull / set-down after TD, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''})."), R["wiper"],
                           mag=amt(mx) / 10))
+
+    # --- set-down / overpull saat RIH casing (klien 17 Des): dipisah dari wiper trip, catatan untuk run berikutnya
+    cp = [x for x in casing_events or [] if x.get("md") is not None and shoe - 50 <= x["md"] <= td + 5 and amt(x) >= o["wiper_klb"]]
+    for z in cluster([[x["md"] - 10, x["md"] + 10] for x in cp], 100):
+        ev = [x for x in cp if z["a"] <= x["md"] <= z["b"]]
+        mx = max(ev, key=amt)
+        lst = ", ".join(f"{amt(x):.0f} @ {x['md']:,.0f}" for x in sorted(ev, key=lambda x: x["md"])[:6])
+        alerts.append(_al("casing_rih", "WARNING" if amt(mx) >= o["wiper_warn_klb"] else "ADVISORY", max(z["a"], shoe - 50), min(z["b"], td),
+                          tx(f"{len(ev)}× set-down / overpull saat RIH casing, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
+                             f"{len(ev)}× set-down / overpull while running casing, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''})."),
+                          R["casing_rih"], mag=amt(mx) / 10))
 
     alerts = [a for a in alerts if a["b"] > a["a"]]
     if en:

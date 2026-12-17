@@ -15,6 +15,7 @@ from ..core import drilldepth as dd
 from ..core import tally as tly
 from ..core import wellbore as wbg
 from ..core import wellplan as wpl
+from ..core.casing_map import iso
 from ..core.analysis import compute, f
 from ..core.data import active_ppfg, apply_mw_changes, load_mw, load_survey, load_time
 from ..core.features import MW_LAG_FT, hole_reached_robust
@@ -114,26 +115,74 @@ def _drill(db: Session, wid: int, a: float, b: float) -> pd.DataFrame:
     return df
 
 
-def _detections(db: Session, w: Well, shoe: float, td: float) -> tuple[list[dict], list[dict]]:
-    """Indikasi selama section dibor (shoe → TD) dan overpull/tag setelah TD tercapai (wiper trip / POOH)."""
-    t0 = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth > :s AND hole_depth < :m"),
-                   {"w": w.id, "s": shoe + 5, "m": td + 50})      # di atas TD + 50 = lonjakan sensor, bukan lubang
-    t1 = db.scalar(text("SELECT max(ts) FROM ts_data WHERE well_id=:w AND record=1"), {"w": w.id})
-    if not t0 or not t1:
-        return [], []
-    t_td = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth >= :d AND hole_depth < :m"),
-                     {"w": w.id, "d": td - 5, "m": td + 50})
+def _ts(x) -> pd.Timestamp | None:
+    if x in (None, ""):
+        return None
+    t = pd.Timestamp(x)
+    return t.tz_localize("Asia/Jakarta") if t.tzinfo is None else t
+
+
+def windows(db: Session, w: Well, shoe: float, td: float, t_start=None, t_end=None) -> dict | None:
+    """Rentang waktu Casing Map (klien 17 Des: "apa ada start time dan stop time?"). Otomatis dari kedalaman:
+      bor       = pertama hole depth > shoe + 5 ft  →  pertama hole depth ≥ TD − 5 ft (TD tercapai)
+      setelah TD = TD tercapai  →  sebelum section berikutnya dibor (hole depth > TD + 50 ft sambil mengebor) / data terakhir
+    t_start / t_end (WIB) menimpa awal bor dan akhir rentang setelah TD. Hole depth > TD + 50 ft tanpa bor = lonjakan sensor."""
+    p = {"w": w.id, "s": shoe + 5, "m": td + 50, "d": td - 5}
+    t0 = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth > :s AND hole_depth < :m"), p)
+    t_last = db.scalar(text("SELECT max(ts) FROM ts_data WHERE well_id=:w AND record=1"), p)
+    if not t0 or not t_last:
+        return None
+    t_td = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND hole_depth >= :d AND hole_depth < :m"), p)
+    nxt = db.scalar(text("SELECT min(ts) FROM ts_data WHERE well_id=:w AND record=1 AND ts > :t AND hole_depth > :m AND hole_depth < :m + 5000 "
+                         "AND hole_depth - bit_depth < 1 AND rop > 0 AND flow_in > 100"), {**p, "t": t_td or t0})
+    auto = {"start": t0, "td": t_td, "end": nxt or t_last}
+    a, e = _ts(t_start) or pd.Timestamp(t0), _ts(t_end) or pd.Timestamp(auto["end"])
+    return {"auto": {k: iso(v) for k, v in auto.items()}, "start": a, "td": pd.Timestamp(t_td) if t_td else None, "end": e,
+            "next_section": iso(nxt), "manual": {"start": bool(t_start), "end": bool(t_end)}}
+
+
+def _runs(db: Session, wid: int, shoe: float, win: dict) -> list[dict]:
+    if win["td"] is None or win["end"] <= win["td"]:
+        return []
+    df = pd.read_sql(text("SELECT time_bucket('5 seconds', ts) AS ts, avg(bit_depth) AS b FROM ts_data WHERE well_id=:w AND record=1 "
+                          "AND ts >= :a AND ts <= :e GROUP BY 1 ORDER BY 1"), db.connection(), params={"w": wid, "a": win["td"], "e": win["end"]})
+    if df.empty:
+        return []
+    return cm.split_runs(df.set_index(pd.to_datetime(df["ts"], utc=True))["b"], shoe)
+
+
+def _detections(db: Session, w: Well, shoe: float, td: float, win: dict | None = None,
+                kinds: dict | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Indikasi saat bor (awal → TD), lalu overpull/tag setelah TD dibagi per run: wiper (BHA bor, cleanout / HO),
+    RIH casing (dipisah), atau tidak dipakai. Jenis run otomatis dari jarak sambungan; `kinds` {start run ISO: jenis} menimpa."""
+    win = win or windows(db, w, shoe, td)
+    if not win:
+        return [], [], [], []
     try:
-        r = compute(db, w, t0=t0 - timedelta(minutes=1), t1=t1, points=500)
+        r = compute(db, w, t0=(win["start"] - timedelta(minutes=1)).to_pydatetime(), t1=win["end"].to_pydatetime(), points=500)
     except Exception:  # noqa: BLE001
-        return [], []
+        return [], [], [], []
     dets = [] if r.get("empty") else r["detections"]
-    wiper = [d for d in dets if t_td and pd.Timestamp(d["start"]) >= pd.Timestamp(t_td) and d["detector"] in ("overpull", "tag")]
-    drilling = [d for d in dets if not (t_td and pd.Timestamp(d["start"]) >= pd.Timestamp(t_td))]
-    return drilling, wiper
+    t_td = win["td"]
+    drilling = [d for d in dets if pd.Timestamp(d["start"]) >= win["start"] and not (t_td is not None and pd.Timestamp(d["start"]) >= t_td)]
+    runs = _runs(db, w.id, shoe, win)
+    for x in runs:
+        k = (kinds or {}).get(x["start"])
+        x["kind"] = k if k in cm.RUN_KINDS else x["auto"]
+    wiper, casing = [], []
+    for d in dets:
+        t = pd.Timestamp(d["start"])
+        if t_td is None or t < t_td or t > win["end"] or d["detector"] not in ("overpull", "tag"):
+            continue
+        run = next((x for x in runs if pd.Timestamp(x["start"]) <= t <= pd.Timestamp(x["end"]) + timedelta(minutes=2)), None)
+        kind = run["kind"] if run else "wiper"
+        (wiper if kind == "wiper" else casing if kind == "casing" else []).append(d)
+        if run:
+            run.setdefault("n", {"overpull": 0, "tag": 0})[d["detector"]] += 1
+    return drilling, wiper, casing, runs
 
 
-def drill_hours(db: Session, wid: int, shoe: float, td: float) -> dict | None:
+def drill_hours(db: Session, wid: int, shoe: float, td: float, t_from=None) -> dict | None:
     """Jam pengeboran section (klien 17 Des no. 9) dari Rec 01 time-based:
       on-bottom   = bit ≤ 1 ft dari dasar, ROP > 0, flow > 100 gpm (jeda data > 5 mnt tidak dihitung)
       mulai       = pertama kali mengebor lubang baru di bawah shoe (+5 ft); TD = pertama hole depth ≥ TD − 5 ft
@@ -143,14 +192,15 @@ def drill_hours(db: Session, wid: int, shoe: float, td: float) -> dict | None:
         WITH x AS (
           SELECT ts, hole_depth, hole_depth - bit_depth AS off, rop, flow_in,
                  lead(ts) OVER (ORDER BY ts) - ts AS dt
-          FROM ts_data WHERE well_id = :w AND record = 1 AND hole_depth > :s AND hole_depth <= :m)
+          FROM ts_data WHERE well_id = :w AND record = 1 AND hole_depth > :s AND hole_depth <= :m AND ts >= :f)
         SELECT min(ts) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND hole_depth > :s5),
                min(ts) FILTER (WHERE hole_depth >= :t5),
                max(ts),
                extract(epoch FROM sum(dt) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND dt < interval '5 min')) / 3600,
                min(hole_depth) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND hole_depth > :s5)
         FROM x""")
-    r = db.execute(q, {"w": wid, "s": shoe, "s5": shoe + 5, "m": td + 50, "t5": td - 5}).first()
+    r = db.execute(q, {"w": wid, "s": shoe, "s5": shoe + 5, "m": td + 50, "t5": td - 5,
+                       "f": t_from if t_from is not None else datetime(1970, 1, 1, tzinfo=timezone.utc)}).first()
     if not r or not r[0] or not r[3]:
         return None
     t0, t_td, t_last, h_on, d0 = r
@@ -267,6 +317,9 @@ class AnalyzeIn(BaseModel):
     events: bool = True
     opt: dict | None = None
     lang: str = "id"
+    t_start: str | None = None      # WIB 'YYYY-MM-DDTHH:MM' atau ISO; kosong = otomatis
+    t_end: str | None = None
+    run_kinds: dict[str, str] | None = None   # {start run ISO: wiper | casing | skip}
 
 
 @router.post("/{wid}/casing-map/analyze")
@@ -283,11 +336,21 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
             raise HTTPException(404, "Log tidak ditemukan")
         log = x.data
     _v, ppfg = active_ppfg(db, wid)
-    drilling, wiper = _detections(db, w, body.shoe, body.td) if body.events else ([], [])
+    try:
+        win = windows(db, w, body.shoe, body.td, body.t_start, body.t_end)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Start / stop time tidak terbaca (format tanggal & jam)")
+    if win and win["end"] <= win["start"]:
+        raise HTTPException(400, "Stop time harus setelah start time")
+    drilling, wiper, casing, runs = _detections(db, w, body.shoe, body.td, win, body.run_kinds) if body.events and win else ([], [], [], [])
     out = cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
-                     vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang)
-    out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td)
+                     vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
+                     casing_events=casing)
+    out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
+    out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
+                                          "next_section": win["next_section"], "manual": win["manual"]}
+    out["runs"] = runs
     out["plan"] = _plan_out(w.well_plan)
     return out
 

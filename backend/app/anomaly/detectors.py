@@ -112,9 +112,12 @@ def flags(df: pd.DataFrame, p: dict) -> dict[str, tuple[pd.Series, pd.Series, pd
     m = ((tq > thr) & (tq - tmed >= p.get("torque_rise_kftlb", 0)) & (rpm > 5)) | stall
     out["torque"] = (m, pd.Series(np.where(stall, "WARNING", "ADVISORY"), index=df.index), tq, thr)
 
-    # overpull: saat pipa bergerak naik (block_vel < 0)
+    # overpull: saat pipa bergerak naik (block_vel < 0). Baseline pick-up dipisah per mode putaran (klien 17 Des,
+    # KOTABATAK): back-ream berputar ±108–111 klb, tarik tanpa putaran ±120–131 klb. Baseline campuran membuat setiap
+    # stand tanpa putaran terbaca overpull +20–26 klb. Tanpa baseline mode yang sama → tidak dinilai.
     up = bv < -0.5
-    pu_base = _past_median(hook.where(up), nb * 2, lag)
+    rot = rpm > 5
+    pu_base = _past_median(hook.where(up & rot), nb * 2, lag).where(rot, _past_median(hook.where(up & ~rot), nb * 2, lag))
     op = hook - pu_base
     m = up & (op >= p["overpull_klb"])
     out["overpull"] = (m, pd.Series(np.where(op >= 2 * p["overpull_klb"], "WARNING", "ADVISORY"), index=df.index), hook, pu_base)
@@ -275,7 +278,8 @@ def criteria(p: dict | None = None) -> list[dict]:
         "torque": (f"RPM > 5; torque > median + {p['torque_k']:g} × MAD dan ≥ {p['torque_rise_kftlb']:g} kft·lb di atas median ({base}), "
                    "atau RPM tiba-tiba turun < 30% (stall).",
                    "ADVISORY; WARNING bila stall."),
-        "overpull": (f"Pipa bergerak naik; hookload ≥ {p['overpull_klb']:g} klb di atas pick-up baseline ({2 * b} mnt).",
+        "overpull": (f"Pipa bergerak naik; hookload ≥ {p['overpull_klb']:g} klb di atas pick-up baseline ({2 * b} mnt) "
+                     "pada mode yang sama (berputar / tanpa putaran).",
                      f"ADVISORY; WARNING bila ≥ {2 * p['overpull_klb']:g} klb."),
         "tag": (f"Pipa bergerak turun, bit > 2 ft dari dasar; WOB naik ≥ {p['tag_wob_klb']:g} klb dari {base}. "
                 "Wajar saat clean-out / reaming / tag TOC.", "ADVISORY."),
