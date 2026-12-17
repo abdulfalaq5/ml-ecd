@@ -170,6 +170,18 @@ export default function CasingMap() {
     setBusy("");
   };
 
+  // klien 18 Des: PNG dari PowerPoint pecah → PDF langsung (teks & tabel vektor, grafik 3×)
+  const pdf = async () => {
+    if (!schRef.current || !trkRef.current) return;
+    setBusy(t("membuat PDF…"));
+    try {
+      const { buildCasingPdf } = await import("../components/casingPdf");
+      await buildCasingPdf({ heading, logo, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "),
+        facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` });
+    } catch (e: any) { setErr(e.message || String(e)); }
+    setBusy("");
+  };
+
   const I = (k: string, label: string, w = 90, type = "number") => (
     <label className="f">{label}<input type={type} step="any" value={inp?.[k] ?? ""} style={{ width: w }} onChange={(e) => setInp({ ...inp, [k]: e.target.value })} /></label>);
 
@@ -304,9 +316,10 @@ export default function CasingMap() {
               {can("report") && <button className="pri" onClick={save}>{mapId ? t("Simpan perubahan") : t("Simpan peta")}</button>}
               {mapId && can("report_delete") && <button className="danger" onClick={delMap}>{t("Hapus peta")}</button>}
               <span className="sp" />
+              <button onClick={pdf} disabled={!!busy} title={t("PDF tajam untuk dikirim ke grup rig (kirim sebagai Dokumen di WhatsApp)")}>{t("⬇ Download PDF")}</button>
               <button className="pri" onClick={pptx} disabled={!!busy}>{t("⬇ Download PowerPoint")}</button>
             </div>
-            <div className="small muted" style={{ marginTop: 6 }}>{t("PowerPoint: slide peta (skema + track + catatan) dan tabel alert dengan rekomendasi (berlanjut ke slide berikutnya bila panjang). Teks bisa diedit di PowerPoint, lalu simpan sebagai PDF untuk grup rig.")}</div>
+            <div className="small muted" style={{ marginTop: 6 }}>{t("PowerPoint: slide peta (skema + track + catatan) dan tabel alert dengan rekomendasi (berlanjut ke slide berikutnya bila panjang). Teks bisa diedit di PowerPoint, lalu simpan sebagai PDF untuk grup rig.")} {t("PDF: isi sama, siap kirim tanpa diedit; tetap tajam saat di-zoom.")}</div>
           </div>
           <p className="note">{t("Alert dan rekomendasi adalah usulan dari data (PPFG, survey, ECD, ROP, kejadian saat bor, OH log) untuk ditinjau RTO, bukan keputusan operasi.")}{" "}<a href="/rathole">{t("Studi kasus rathole (lama)")}</a></p>
         </>

@@ -1274,6 +1274,10 @@ export const EN: Record<string, string> = {
   "statis vs PP/SFG": "static vs PP/SFG",
   // Persiapan Running Casing (Casing Alert Map)
   // klien 17 Des: wellplan, drilling hours, saringan pack-off
+  "membuat PDF…": "creating PDF…",
+  "⬇ Download PDF": "⬇ Download PDF",
+  "PDF tajam untuk dikirim ke grup rig (kirim sebagai Dokumen di WhatsApp)": "Sharp PDF to send to the rig group (send as a Document in WhatsApp)",
+  "PDF: isi sama, siap kirim tanpa diedit; tetap tajam saat di-zoom.": "PDF: same content, ready to send without editing; stays sharp when zoomed.",
   "Wellplan {p0} terbaca dari tab \"{p5}\": {p1}, {p2} titik s.d. {p3} ft MD, {p4} top formasi.": "Wellplan {p0} read from sheet \"{p5}\": {p1}, {p2} points to {p3} ft MD, {p4} formation tops.",
   "DLS plan halus ({p0} ft)": "Smoothed plan DLS ({p0} ft)",
   "ECD aktual sesudah jam mulai": "Actual ECD after start time",
