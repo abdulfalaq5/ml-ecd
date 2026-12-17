@@ -1,4 +1,5 @@
 """Pembacaan file pipe / BHA / casing tally (core/tally_file.py) dan string hidraulika dari tally."""
+import pytest
 import io
 
 import pandas as pd
@@ -36,7 +37,8 @@ def test_bha_top_down_reversed_and_metric():
     assert any("dibalik" in w for w in out[0]["warnings"])
     tly.clean([{k: out[0][k] for k in ("name", "kind", "since", "note", "components")}])   # lolos validasi
     name, items = hy.string_from_tally(out[0])
-    assert items[-1][2] is None and items[0][1] == 8.5
+    # bit ber-blade: annulus memakai OD badan komponen polos di atasnya (motor 6,75"), bukan OD bit 8,5" (BEKA 0259 18 Des)
+    assert items[-1][2] is None and items[0][1] == 6.75 and items[0][2] == pytest.approx(0.3 * 3.28084, abs=0.01)
 
 
 def test_casing_tally_header_od_weight():

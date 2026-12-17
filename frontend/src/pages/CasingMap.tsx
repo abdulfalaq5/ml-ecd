@@ -113,7 +113,7 @@ export default function CasingMap() {
     if (!fl?.length || !wellId) return;
     const fd = new FormData(); fd.append("file", fl[0]);
     setBusy(t("membaca wellplan…")); setErr(null);
-    try { const x = await api.form(`/wells/${wellId}/well-plan`, fd); await loadInit(); setMsg(t("Wellplan {p0} terbaca: {p1}, {p2} titik s.d. {p3} ft MD, {p4} top formasi.", { p0: x.filename, p1: x.name || x.well || "—", p2: x.n, p3: ft(x.md_max), p4: x.n_formations })); }
+    try { const x = await api.form(`/wells/${wellId}/well-plan`, fd); await loadInit(); setMsg(t("Wellplan {p0} terbaca dari tab \"{p5}\": {p1}, {p2} titik s.d. {p3} ft MD, {p4} top formasi.", { p0: x.filename, p1: x.name || x.well || "—", p2: x.n, p3: ft(x.md_max), p4: x.n_formations, p5: x.sheet || "—" })); }
     catch (e: any) { setErr(e.message); }
     setBusy(""); if (planRef.current) planRef.current.value = "";
   };

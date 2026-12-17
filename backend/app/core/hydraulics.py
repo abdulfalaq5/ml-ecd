@@ -21,6 +21,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
+import re
+
 import numpy as np
 
 from . import bending as bd
@@ -90,13 +92,26 @@ def string_for_hole(hole_size: float, preset: str | None = None) -> tuple[str, t
 TALLY_PREFIX = "tally:"   # nilai `preset` di tabel section yang menunjuk pipe tally sumur, bukan katalog
 
 
+BLADE = re.compile(r"\bbit\b|stab|sleeve|reamer|roller|centrali|hole ?opener|near.?bit", re.I)
+
+
 def string_from_tally(tally: dict) -> tuple[str, tuple]:
     """String dari pipe / BHA tally (urut dari bit). Komponen teratas diperpanjang sampai permukaan."""
     comps = [c for c in tally["components"] if c.get("od")]
     if not comps:
         raise ValueError(f"tally {tally['name']} tanpa OD")
-    items = tuple((c["name"], float(c["od"]), None if i == len(comps) - 1 else float(c["length"] or 0), None, bd.JOINT_FT)
-                  for i, c in enumerate(comps))
+    # Komponen ber-blade (bit, stabilizer, sleeve motor, reamer) punya jalur aliran di antara blade: OD blade bukan OD annulus.
+    # BEKA 0259 22" (18 Des): sleeve 21-7/8" 33 ft + stabilizer 20" dihitung silinder penuh → celah 0,06" → APL ±99 ppg.
+    # Dipakai OD badan = komponen polos terdekat di atasnya (mis. float sub 9-5/8", NMDC 8").
+    bit_od = max(float(c["od"]) for c in comps[:2])
+    blade = [bool(BLADE.search(c["name"])) or float(c["od"]) >= 0.85 * bit_od for c in comps]
+    def body(i):
+        for j in list(range(i + 1, len(comps))) + list(range(i - 1, -1, -1)):
+            if not blade[j]:
+                return float(comps[j]["od"])
+        return float(comps[i]["od"])
+    items = tuple((c["name"], body(i) if blade[i] else float(c["od"]), None if i == len(comps) - 1 else float(c["length"] or 0), None,
+                   bd.JOINT_FT) for i, c in enumerate(comps))
     return f"tally {tally['name']}", items
 
 

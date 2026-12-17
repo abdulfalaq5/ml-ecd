@@ -395,7 +395,8 @@ def excel_to_csv(content: bytes) -> bytes:
                         "Casing Readiness → Upload wellplan, untuk perbandingan DLS / tortuosity plan vs aktual")
     if any(_is_slide_sheet(df) for df in sheets.values()):
         raise EmptyFile("Steering Sheet / Drilling Parameter (tabel slide–rotate per interval), bukan data Rec 01–08: dilewati. "
-                        "Untuk survey, upload file MWD Survey / Survey Report")
+                        "Untuk survey, upload file MWD Survey / Survey Report. Bila berisi tab wellplan (mis. Sperry '… Rev A0'), "
+                        "upload di Wellbore Quality & Casing Readiness → Upload wellplan")
     for _, df in sheets.items():
         df = df.dropna(how="all").dropna(axis=1, how="all")
         if df.empty:

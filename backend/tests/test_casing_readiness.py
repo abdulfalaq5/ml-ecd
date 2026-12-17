@@ -171,3 +171,28 @@ def test_logo_sniff_png_jpeg_only():
     from app.routers.branding import sniff
     assert sniff(b"\x89PNG\r\n\x1a\nxxxx") == "image/png" and sniff(b"\xff\xd8\xff\xe0xx") == "image/jpeg"
     assert sniff(b"<svg onload=alert(1)>") is None
+
+
+def test_sperry_plan_sheet_chosen_over_distance_to_plan():
+    """Klien 18 Des (SIKL26_01 .xlsm Drilling Parameter): tab 'Distance to Plan' (survey aktual, kolom MD/Inc/Azi) ada
+    sebelum tab rencana Sperry '… Rev A0' (judul 'Survey Report'). Program survey di Comments bukan marker."""
+    act = pd.DataFrame([["No.", "MD (ft)", "CL (ft)", "Inc (°)", "Azi (°)", "TVD (ft)"]]
+                       + [[k, 944.5 + 300 * k, 300, 14.0, 116.0, 930 + 290 * k] for k in range(8)])
+    rows = [["Survey Report"], [], ["Well:", "P_SIKL26_01 (O-O-44A)"], ["Name:", "P_SIKL26_01 (O-O-44A) Rev A0"], [],
+            ["Comments", "MD", "Inc", "Azi", "TVD"], ["-", "ft", "(deg)", "(deg)", "ft"]]
+    note = {30: "3_MWD+HRGM+AX+Sag (1)", 150: "KOP at 150.00ftMD/150.00ftTVD", 847.09: '9-5/8" Surface Casing  - 3_MWD+HRGM+AX+Sag (2)',
+            1437.33: "T_PTA", 3806.47: "T_BK3700 - Target BK3700", 4782.88: "TD at 4782.90ftMD/4704.66ftTVD"}
+    mds = sorted(set(list(np.arange(0, 4783, 30.0)) + list(note)))
+    for m in mds:
+        inc = min(max((m - 150) / 100 * 3.5, 0), 15.05) if m < 2465 else max(15.05 - (m - 2465) / 100 * 2, 0)
+        rows.append([note.get(m, "    "), m, round(inc, 2), 112.15, m])
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf) as xw:
+        pd.DataFrame([["DAILY PROGRESS"], ["Date", "Time", "Depth"]]).to_excel(xw, sheet_name='8.5" HS_200', header=False, index=False)
+        act.to_excel(xw, sheet_name="Distance to Plan ", header=False, index=False)
+        pd.DataFrame(rows).to_excel(xw, sheet_name="P_SIKL26_01 (O-O-44A) Rev A0.tx", header=False, index=False)
+    p = wpl.parse_plan(buf.getvalue(), "P_SIKL26_01 (O-O-44A)_8.5 HS_Drilling Parameter .xlsm")
+    assert p["sheet"].endswith("Rev A0.tx") and p["md_max"] == pytest.approx(4782.9, abs=0.1) and p["points"][0]["md"] == 0
+    mk = {m["name"]: m["kind"] for m in p["markers"]}
+    assert mk == {"KOP at 150.00ftMD/150.00ftTVD": "point", '9-5/8" Surface Casing': "casing", "T_PTA": "formation",
+                  "T_BK3700 - Target BK3700": "formation", "TD at 4782.90ftMD/4704.66ftTVD": "point"}

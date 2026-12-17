@@ -3,6 +3,9 @@
 Format yang dikenal: SLB "Proposal Geodetic Report" (Def Plan) xlsx, sheet pertama berisi tabel
 Comments | MD | Incl | Azim | TVD | … | DLS | …  (urutan kolom berbeda per file: KOTABATAK vs BEKA00258/0259).
 Kolom Comments berisi titik penting: casing point, KOP / EOC, dan top formasi (T_TET0, T_BK1950, …).
+Sperry (klien 18 Des, SIKL26_01): tab "… Rev A0" di dalam .xlsm Drilling Parameter, judul "Survey Report", kolom
+Comments | MD | Inc | Azi | TVD. File itu juga punya tab "Distance to Plan" (survey AKTUAL dengan kolom MD/Inc/Azi), jadi
+tab dipilih dengan skor, bukan tab pertama yang punya kolom MD/Inc/Azi.
 
 Plan TIDAK disimpan sebagai survey (Rec 07): survey = lintasan aktual, dipakai TVD / ECD / remap PPFG. Plan disimpan
 terpisah di Well.well_plan. DLS dihitung ulang dari Incl/Azim (minimum curvature) supaya sama dengan aktual."""
@@ -18,8 +21,12 @@ PLAN_MARK = re.compile(r"\(def plan\)|proposal\s+(geodetic|report)|directional\s
 # komentar yang bukan formasi
 _B, _E = r"(?<![a-z])", r"(?![a-z])"     # batas kata tanpa '_' (TD_041226, KOP#2)
 _GEOM = re.compile(r"tie.?in|ground|conductor|casing|\bcsg|liner|start|end|hold|build|drop|turn|nudge|tangent|landing|target|section|shoe|"
-                   + "|".join(f"{_B}{w}{_E}" for w in ("kop", "eoc", "eob", "sob", "eot", "lp", "td", "pp")), re.I)
+                   + "|".join(f"{_B}{w}{_E}" for w in ("kop", "eoc", "eob", "eod", "sob", "eot", "lp", "td", "pp")), re.I)
 _CASING = re.compile(r"casing|\bcsg|liner|conductor", re.I)
+_FORM = re.compile(r"^T_[A-Z0-9]")                                   # kode top formasi (T_BK3700 - Target BK37 tetap formasi)
+_TOOL = re.compile(r"mwd|gyro|hrgm|\bifr\b|\bsag\b|error model|survey tool", re.I)   # program survey Sperry, bukan marker
+_SHEET_GOOD = re.compile(r"plan|proposal|\brev\b|\bdef\b", re.I)
+_SHEET_BAD = re.compile(r"distance|actual|daily|progress|\bqc\b|parameter", re.I)
 
 
 def _h(x) -> str:
@@ -83,6 +90,7 @@ def parse_plan(content: bytes, filename: str) -> dict:
     if not filename.lower().endswith((".xlsx", ".xlsm", ".xls")):
         raise ValueError("Wellplan: upload file Excel (Directional Plan / Proposal dari DD)")
     sheets = pd.read_excel(io.BytesIO(content), sheet_name=None, header=None, dtype=object)
+    best = None
     for sname, df in sheets.items():
         hit = _header(df)
         if not hit:
@@ -109,7 +117,11 @@ def parse_plan(content: bytes, filename: str) -> dict:
             note = str(row[c["note"]]).strip() if "note" in c and _h(row[c["note"]]) else ""
             if note:
                 name = re.sub(r"\s+", " ", note)
-                kind = "casing" if _CASING.search(name) else "point" if _GEOM.search(name) else "formation"
+                # program survey Sperry ("3_MWD+HRGM+AX+Sag (1)") dibuang, juga bila digabung: "9-5/8\" Surface Casing - 3_MWD+…"
+                name = " - ".join(x for x in re.split(r"\s+-\s+", name) if _FORM.match(x) or not _TOOL.search(x)).strip()
+                if not name:
+                    continue
+                kind = "casing" if _CASING.search(name) else "formation" if _FORM.match(name) else "point" if _GEOM.search(name) else "formation"
                 marks.append({"md": round(md, 1), "tvd": None if tvd is None else round(tvd, 1), "name": name[:60], "kind": kind})
         if len(pts) < 3:
             continue
@@ -122,9 +134,16 @@ def parse_plan(content: bytes, filename: str) -> dict:
         for m in marks:
             if m["tvd"] is None:
                 m["tvd"] = round(float(np.interp(m["md"], md, [p["tvd"] for p in pts])), 1)
-        return {"filename": filename, "sheet": str(sname), "well": meta.get("well") or meta.get("borehole"),
-                "name": meta.get("survey name") or meta.get("plan name"), "date": meta.get("survey date") or meta.get("report date"),
-                "points": pts, "markers": marks, "md_max": pts[-1]["md"]}
+        res = {"filename": filename, "sheet": str(sname), "well": meta.get("well") or meta.get("borehole"),
+               "name": meta.get("survey name") or meta.get("plan name") or meta.get("name"),
+               "date": meta.get("survey date") or meta.get("report date"), "points": pts, "markers": marks, "md_max": pts[-1]["md"]}
+        top = " ".join(_h(x) for x in df.head(max(i, 6)).to_numpy().ravel() if x is not None)
+        score = (3 * bool(_SHEET_GOOD.search(str(sname))) - 5 * bool(_SHEET_BAD.search(str(sname))) + 3 * bool(PLAN_MARK.search(top))
+                 + 2 * (pts[0]["md"] <= 100) + (len(marks) >= 2) + min(len(pts) / 100, 1.0))
+        if best is None or score > best[0]:
+            best = (score, res)
+    if best:
+        return best[1]
     raise ValueError("Wellplan tidak dikenali: butuh tabel dengan kolom MD, Incl, Azim (mis. Proposal Geodetic Report dari DD)")
 
 

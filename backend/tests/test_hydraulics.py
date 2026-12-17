@@ -55,3 +55,17 @@ def test_annular_loss_string_and_shoe():
     assert hy.annular_loss(500, 8000, 10, R, 8.5, 8.681, 4000, no_tj)[0] < c         # tool joint menambah rugi
     add = hy.ecd_add([500, 500], [8000, 8000], [8000, 8000], [10, 10], R, 8.5, 8.681, 4000, string)
     assert add[0] == pytest.approx(c / (0.052 * 8000))
+
+
+def test_bladed_bha_parts_use_body_od():
+    """BEKA 0259 22" (18 Des): sleeve motor 21-7/8" dan stabilizer 20" dihitung silinder penuh → celah 0,06" → APL ±99 ppg,
+    forecast turun ±0,6 ppg tiap 200 ft. Blade punya jalur aliran: annulus memakai OD badan komponen polos di atasnya."""
+    t = {"name": "BHA#1", "components": [{"name": '22" Tricone BIT', "od": 22.0, "length": 1.83},
+                                         {"name": 'Motor A962M5640,21 7/8" Sleeve, 1.15 Bend', "od": 21.875, "length": 33.49},
+                                         {"name": "Float-Catcher Sub", "od": 9.625, "length": 1.86},
+                                         {"name": '20" String Stabilizer', "od": 20.0, "length": 7.7},
+                                         {"name": '8" NMDC', "od": 8.0, "length": 31.1}, {"name": '5" HWDP', "od": 5.0, "length": 30.0}]}
+    st = hy.string_from_tally(t)[1]
+    assert [od for _n, od, *_ in st] == [9.625, 9.625, 9.625, 8.0, 8.0, 5.0]
+    loss = [hy.annular_loss(507, md, 8.7, hy.Rheo(13, 20), 22.0, 22.3, None, st)[0] / (0.052 * md) for md in (290, 499)]
+    assert max(loss) < 0.1 and abs(loss[0] - loss[1]) < 0.01

@@ -215,7 +215,7 @@ def _plan_out(p: dict | None) -> dict | None:
         return None
     return {"filename": p.get("filename"), "well": p.get("well"), "name": p.get("name"), "n": len(p.get("points") or []),
             "md_max": p.get("md_max"), "n_formations": sum(m.get("kind") == "formation" for m in p.get("markers") or []),
-            "uploaded_by": p.get("uploaded_by"), "at": p.get("at")}
+            "uploaded_by": p.get("uploaded_by"), "at": p.get("at"), "sheet": p.get("sheet")}
 
 
 @router.post("/{wid}/well-plan")

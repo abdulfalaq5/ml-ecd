@@ -1274,6 +1274,7 @@ export const EN: Record<string, string> = {
   "statis vs PP/SFG": "static vs PP/SFG",
   // Persiapan Running Casing (Casing Alert Map)
   // klien 17 Des: wellplan, drilling hours, saringan pack-off
+  "Wellplan {p0} terbaca dari tab \"{p5}\": {p1}, {p2} titik s.d. {p3} ft MD, {p4} top formasi.": "Wellplan {p0} read from sheet \"{p5}\": {p1}, {p2} points to {p3} ft MD, {p4} formation tops.",
   "DLS plan halus ({p0} ft)": "Smoothed plan DLS ({p0} ft)",
   "ECD aktual sesudah jam mulai": "Actual ECD after start time",
   "ECD aktual digambar di kedalaman sensor PWD: bit − {p0} ft.": "Actual ECD is plotted at the PWD sensor depth: bit − {p0} ft.",

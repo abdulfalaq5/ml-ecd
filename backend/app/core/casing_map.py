@@ -491,8 +491,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
             seg = s2[(s2["md"] >= z["a"]) & (s2["md"] <= z["b"])]
             k = seg["dls"].idxmax()
             alerts.append(_al("dls", "WARNING" if seg["dls"].max() >= o["dls_warn"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
-                              tx(f"DLS sampai {seg['dls'].max():.1f}°/100 ft di {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°).",
-                                 f"DLS up to {seg['dls'].max():.1f}°/100 ft at {seg.at[k, 'md']:,.0f} ft (inc {seg.at[k, 'inc']:.0f}°)."), R["dls"],
+                              tx(f"DLS sampai {seg['dls'].max():.1f}°/100 ft di {seg.at[k, 'md']:,.0f} ft (inklinasi di titik itu {seg.at[k, 'inc']:.1f}°).",
+                                 f"DLS up to {seg['dls'].max():.1f}°/100 ft at {seg.at[k, 'md']:,.0f} ft (inclination there {seg.at[k, 'inc']:.1f}°)."), R["dls"],
                               mag=seg["dls"].max() - o["dls_adv"]))
         stats["dls_max"] = _f(s2["dls"].max(), 1) if len(s2) else None
         stats["inc_max"] = _f(s2["inc"].max(), 1) if len(s2) else None
