@@ -315,7 +315,7 @@ function SectionsCard({ wellId, canEdit, onSaved, proposal, onCancel }: { wellId
                   <td><input type="number" step="any" value={r.pv} onChange={(e) => set(i, "pv", e.target.value)} style={{ width: 60 }} /></td>
                   <td><input type="number" step="any" value={r.yp} onChange={(e) => set(i, "yp", e.target.value)} style={{ width: 60 }} /></td>
                   <td><input type="number" step="any" value={r.pwd_offset_ft} placeholder="40" onChange={(e) => set(i, "pwd_offset_ft", e.target.value)} style={{ width: 70 }} />
-                    {!r.pwd_offset_ft && pwdOf(r, i) != null && <div className="small"><a href="#" onClick={(e) => { e.preventDefault(); set(i, "pwd_offset_ft", String(pwdOf(r, i))); }}>{t("dari tally: {p0} ft", { p0: pwdOf(r, i)! })}</a></div>}</td>
+                    {!r.pwd_offset_ft && pwdOf(r, i) != null && <div className="small"><a href="#" onClick={(e) => { e.preventDefault(); set(i, "pwd_offset_ft", String(pwdOf(r, i))); }}>{t("dari tally: {p0} ft", { p0: pwdOf(r, i)! })}</a> <span className="muted" title={t("Titik tengah komponen MWD/PWD di tally (tally tidak memuat posisi sensor). Jarak bit → sensor sebenarnya ada di data tool MWD.")}>{t("(tengah MWD, perkiraan)")}</span></div>}</td>
                   <td><input type="datetime-local" value={r.since} onChange={(e) => set(i, "since", e.target.value)} /></td>
                   <td><input value={r.note} onChange={(e) => set(i, "note", e.target.value)} placeholder={t("mis. DDR / mud report")} /></td>
                   <td><button className="danger" onClick={() => setRows(cur.filter((_, j) => j !== i))}>×</button></td>

@@ -230,7 +230,9 @@ export default function Ramalan() {
           {res.window && (
             <div className="grid fc-hero">
               {res.profile && <div className="card"><h3>{t("Mud weight window")}</h3><WindowChart profile={res.profile} timeline={res.timeline} window={res.window} history={res.history} actual={res.actual} offset={res.pwd_offset?.ft ?? 0} />
-                <div className="small muted">{t("Offset sensor PWD {p0} ft ({p1}); ubah di Section & lubang.", { p0: n(res.pwd_offset?.ft, 0), p1: res.pwd_offset?.source === "section" ? t("isian section") : res.pwd_offset?.source === "default" ? t("default sistem") : res.pwd_offset?.source })}</div></div>}
+                <div className="small muted">{t("Offset sensor PWD {p0} ft ({p1}); ubah di Section & lubang.", { p0: n(res.pwd_offset?.ft, 0), p1: res.pwd_offset?.source === "section" ? t("isian section") : res.pwd_offset?.source === "default" ? t("default sistem") : res.pwd_offset?.source })}
+                  {res.pwd_offset?.source?.startsWith("tally") && <> {t("Dari tally = titik tengah komponen MWD/PWD (perkiraan; tally tidak memuat posisi sensor). Isi jarak bit → sensor sebenarnya dari data tool MWD di Section & lubang.")}</>}
+                  {res.pwd_offset?.source === "default" && <> {t("Belum ada isian section maupun PWD di tally: isi jarak bit → sensor di Section & lubang.")}</>}</div></div>}
               <div className="card"><ForecastNumbers w={res.window} spp={res.spp_last} last={res.ecd_last} /></div>
             </div>)}
           <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 320px", alignItems: "start" }}>
