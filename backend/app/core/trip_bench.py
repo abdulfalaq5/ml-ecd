@@ -26,7 +26,7 @@ from . import sections as sec
 from . import trips as tp
 from .data import load_time, time_range
 
-VERSION = "1"
+VERSION = "2"   # 19 Des: syarat trip 3 stand + stand POOH dari dasar → acuan rig dihitung ulang
 WINDOW = timedelta(days=7)
 GRID0 = datetime(2020, 1, 6, tzinfo=timezone.utc)      # Senin: jendela 7 hari pada grid tetap
 MIN_N = 30

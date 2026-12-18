@@ -99,6 +99,32 @@ def approve_version(db: Session, v: PPFGVersion, user: str, effective_date: date
     return v
 
 
+def withdraw_version(db: Session, v: PPFGVersion, user: str, reason: str = "") -> PPFGVersion | None:
+    """Batalkan approve (klien 19 Des: PPFG salah perlu di-reset): versi → withdrawn (data tetap untuk audit), versi yang
+    terakhir di-approve sebelumnya (superseded) aktif lagi. Tanpa versi sebelumnya: sumur tanpa PPFG approved. Tidak commit."""
+    if v.status != "approved":
+        raise ValueError("Hanya versi approved yang bisa dibatalkan")
+    v.status = "withdrawn"
+    prev = db.scalar(select(PPFGVersion).where(PPFGVersion.well_id == v.well_id, PPFGVersion.status == "superseded",
+                                               PPFGVersion.approved_at.is_not(None), PPFGVersion.id != v.id)
+                     .order_by(PPFGVersion.approved_at.desc(), PPFGVersion.version.desc()))
+    if prev is not None:
+        prev.status = "approved"
+    audit(db, user, "ppfg_withdraw", f"well {v.well_id} v{v.version} dibatalkan"
+          + (f"; v{prev.version} aktif lagi" if prev is not None else "; tidak ada versi approved lain")
+          + (f"; alasan: {reason}" if reason else ""))
+    return prev
+
+
+def delete_draft(db: Session, v: PPFGVersion, user: str) -> None:
+    """Hapus versi draft beserta barisnya (draft tidak pernah dipakai margin & alert). Tidak commit."""
+    if v.status != "draft":
+        raise ValueError("Hanya versi draft yang bisa dihapus; versi approved dibatalkan dulu (data tetap tersimpan untuk audit)")
+    n = db.query(PPFGRow).filter(PPFGRow.version_id == v.id).delete(synchronize_session=False)
+    audit(db, user, "ppfg_delete", f"well {v.well_id} v{v.version} draft dihapus ({n} baris)")
+    db.delete(v)
+
+
 def new_version(db: Session, well_id: int, user: str, notes: str, source_file_id: int | None = None) -> PPFGVersion:
     nxt = (db.scalar(select(func.max(PPFGVersion.version)).where(PPFGVersion.well_id == well_id)) or 0) + 1
     v = PPFGVersion(well_id=well_id, version=nxt, status="draft", source_file_id=source_file_id, created_by=user,

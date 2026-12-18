@@ -1,4 +1,4 @@
-"""Formasi & FG: versi PPFG (draft -> approved Geomechanics -> superseded) + aturan MW."""
+"""Formasi & FG: versi PPFG (draft -> approved Geomechanics -> superseded / withdrawn) + aturan MW."""
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..core.analysis import f
 from ..db import get_db
 from ..core.data import load_survey
-from ..core.ppfg_input import approve_version, store_manual
+from ..core.ppfg_input import approve_version, delete_draft, store_manual, withdraw_version
 from ..models import PPFGRow, PPFGVersion, Setting, User, Well
 from ..security import PERM, audit, current_user, require
 
@@ -58,6 +58,36 @@ def approve(vid: int, body: Approve, db: Session = Depends(get_db), u: User = De
                     body.tvd_datum, body.notes)
     db.commit()
     return vout(v)
+
+
+class Withdraw(BaseModel):
+    reason: str = ""
+
+
+@router.post("/ppfg/{vid}/withdraw")
+def withdraw(vid: int, body: Withdraw, db: Session = Depends(get_db), u: User = Depends(require("ppfg_approve"))):
+    v = db.get(PPFGVersion, vid)
+    if not v:
+        raise HTTPException(404, "Versi tidak ada")
+    try:
+        prev = withdraw_version(db, v, u.username, body.reason.strip()[:300])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    db.commit()
+    return {**vout(v), "active": vout(prev) if prev is not None else None}
+
+
+@router.delete("/ppfg/{vid}")
+def delete(vid: int, db: Session = Depends(get_db), u: User = Depends(require("ppfg_edit"))):
+    v = db.get(PPFGVersion, vid)
+    if not v:
+        raise HTTPException(404, "Versi tidak ada")
+    try:
+        delete_draft(db, v, u.username)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    db.commit()
+    return {"ok": True}
 
 
 class ManualPPFG(BaseModel):

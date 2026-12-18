@@ -116,7 +116,7 @@ class PPFGVersion(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"))
     version: Mapped[int] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft | approved | superseded
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft | approved | superseded | withdrawn
     source_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tvd_datum: Mapped[str] = mapped_column(String(16), default="RKB")
     effective_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

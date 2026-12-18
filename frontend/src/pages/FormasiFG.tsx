@@ -5,7 +5,7 @@ import { C, dateOnly, ft, n } from "../lib/fmt";
 import { AX, EChart, Err, TIP, WellSelect } from "../components/ui";
 import { t } from "../lib/i18n";
 
-const ST: Record<string, string> = { approved: "#1E9E5A", draft: "#B98900", superseded: "#7A8694" };
+const ST: Record<string, string> = { approved: "#1E9E5A", draft: "#B98900", superseded: "#7A8694", withdrawn: "#B3261E" };
 
 type Iv = { md_top: string; md_bottom: string; pp: string; sfg: string; fg_min: string; fg_max: string; formation: string };
 const IV_KEYS: (keyof Iv)[] = ["md_top", "md_bottom", "pp", "sfg", "fg_min", "fg_max", "formation"];
@@ -107,13 +107,16 @@ export default function FormasiFG() {
                 <td className="small">{v.approved_by ? `${v.approved_by} · ${dateOnly(v.approved_at)}` : "—"}</td><td className="small muted">{v.created_by}</td><td className="small">{v.notes}</td>
                 <td className="row" onClick={(e) => e.stopPropagation()}>
                   {v.status === "draft" && can("ppfg_approve") && <button className="pri" onClick={() => act(() => api.post(`/ppfg/${v.id}/approve`, { tvd_datum: v.tvd_datum || "RKB" }))}>{t("Approve")}</button>}
+                  {v.status === "approved" && can("ppfg_approve") && <button className="danger" title={t("Versi ini tidak dipakai lagi (data tetap tersimpan untuk audit); versi approved sebelumnya aktif lagi")}
+                    onClick={() => { const r = window.prompt(t("Batalkan approve PPFG v{p0}? Versi approved sebelumnya (bila ada) akan aktif lagi untuk margin & alert. Alasan (opsional):", { p0: v.version }), ""); if (r !== null) act(() => api.post(`/ppfg/${v.id}/withdraw`, { reason: r })); }}>{t("Batalkan approve")}</button>}
                   {can("ppfg_edit") && <button onClick={() => act(() => api.post(`/ppfg/${v.id}/draft`))}>{t("Salin → draft")}</button>}
+                  {v.status === "draft" && can("ppfg_edit") && <button className="danger" onClick={() => { if (window.confirm(t("Hapus PPFG draft v{p0}? Tidak bisa dikembalikan.", { p0: v.version }))) act(() => api.del(`/ppfg/${v.id}`)); }}>{t("Hapus")}</button>}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="note">{t("Hanya versi")}{" "}<b>{t("approved")}</b>{" "}{t("(Geomechanics) yang dipakai untuk margin & alert. Koreksi dilakukan di salinan draft; versi lama tetap tersimpan untuk audit.")}</p>
+        <p className="note">{t("Hanya versi")}{" "}<b>{t("approved")}</b>{" "}{t("(Geomechanics) yang dipakai untuk margin & alert. Koreksi dilakukan di salinan draft; versi lama tetap tersimpan untuk audit.")}{" "}{t("Draft yang salah bisa dihapus. Approved yang salah: Batalkan approve (status withdrawn) → versi approved sebelumnya aktif lagi; alert yang sudah tercatat tidak dihitung ulang.")}</p>
       </div>
       {cur && (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0, 0.9fr) minmax(0, 1.1fr)", alignItems: "start" }}>

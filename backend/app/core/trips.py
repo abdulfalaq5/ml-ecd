@@ -46,7 +46,7 @@ DEFAULTS = {
     "in_max_s": 900.0,          # in-slip > 15 mnt = berhenti (flow check, perbaikan, menunggu)
     "out_max_s": 900.0,
     "trip_gap_min": 45.0,
-    "trip_min_stands": 5,
+    "trip_min_stands": 3,          # klien 19 Des: sumur PHR dangkal, 3 stand untuk semua (KOTABATAK / BEKA 00257 / 0259: jumlah trip sama)
     "trip_min_stands_shallow": 3,  # section dangkal (22" BEKA 0259: POOH 502 → 75 ft hanya ±7 stand)
     "shallow_ft": 1500.0,          # trip yang seluruhnya di atas kedalaman ini memakai syarat stand di atas
     "bin_ft": 1000.0,

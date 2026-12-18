@@ -184,8 +184,9 @@ def test_shallow_pooh_from_bottom_counted():
     assert r["summary"]["TOH"]["trips"] == 1 and r["trips"][0]["stands"] == 4 and r["trips"][0]["md_from"] == 474
     # turun satu stand dekat dasar (sambungan saat bor) tetap bukan trip
     assert not tp.analyze(synth_trip("TIH", n_stands=4, start_md=300.0, hole=504.0, stand_ft=50.0))["summary"]
-    # dalam: 4 stand belum trip (syarat 5)
-    assert not tp.analyze(synth_trip("TOH", n_stands=4, start_md=5000.0, hole=8000.0))["summary"]
+    # klien 19 Des: syarat 3 stand juga di bagian dalam; 2 stand belum trip
+    assert tp.analyze(synth_trip("TOH", n_stands=3, start_md=5000.0, hole=8000.0))["summary"]["TOH"]["trips"] == 1
+    assert not tp.analyze(synth_trip("TOH", n_stands=2, start_md=5000.0, hole=8000.0))["summary"]
 
 
 def test_shallow_casing_run_auto_single_from_three_joints():
@@ -193,8 +194,9 @@ def test_shallow_casing_run_auto_single_from_three_joints():
     df = synth_trip("TIH", n_stands=4, start_md=76.0, hole=502.0, stand_ft=35.0)
     r = tp.analyze(df, unit="auto")
     assert r["unit"] == "joint" and r["trips"] and r["trips"][0]["stands"] == 4
-    # dalam: 4 single belum cukup (syarat 5)
-    assert not tp.analyze(synth_trip("TIH", n_stands=4, start_md=3000.0, hole=8000.0, stand_ft=35.0), unit="auto")["trips"]
+    # dalam juga cukup 3 (klien 19 Des); 2 single belum
+    assert tp.analyze(synth_trip("TIH", n_stands=3, start_md=3000.0, hole=8000.0, stand_ft=35.0), unit="auto")["unit"] == "joint"
+    assert not tp.analyze(synth_trip("TIH", n_stands=2, start_md=3000.0, hole=8000.0, stand_ft=35.0), unit="auto")["trips"]
 
 
 def test_rolling_line_starts_at_first_stand():
