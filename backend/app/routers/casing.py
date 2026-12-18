@@ -257,7 +257,7 @@ def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user
         from ..models import Rig   # noqa: PLC0415
         r = db.get(Rig, w.rig_id)
         rig = r.name if r else None
-    return {"well": w.name, "rig": rig, "defaults": {**defaults(db, w), "rig": rig}, "cutoffs": cm.DEFAULTS,
+    return {"well": w.name, "rig": rig, "defaults": {**defaults(db, w), "rig": rig}, "cutoffs": {**cm.DEFAULTS, **{k: v for k, v in sg_defaults().items() if k in ("surge_margin", "swab_margin", "kc", "casing_closed")}},
             "ppfg": {"id": ver.id, "version": ver.version} if ver else None, "has_survey": not load_survey(db, wid).empty,
             "logs": [_log_out(x) for x in logs], "maps": [_map_out(x) for x in maps], "plan": _plan_out(w.well_plan),
             "casing_tallies": [tly.summary(t) for t in w.tallies or [] if t.get("kind") == "casing"]}
@@ -307,6 +307,11 @@ def delete_log(wid: int, lid: int, db: Session = Depends(get_db), u: User = Depe
     return {"ok": True}
 
 
+def sg_defaults() -> dict:
+    from ..core import surge   # noqa: PLC0415
+    return surge.DEFAULTS
+
+
 class AnalyzeIn(BaseModel):
     shoe: float
     td: float
@@ -320,6 +325,37 @@ class AnalyzeIn(BaseModel):
     t_start: str | None = None      # WIB 'YYYY-MM-DDTHH:MM' atau ISO; kosong = otomatis
     t_end: str | None = None
     run_kinds: dict[str, str] | None = None   # {start run ISO: wiper | casing | skip}
+    casing: str | None = None       # '7"', '9-5/8"' (surge RIH casing)
+    casing_tally: str | None = None
+
+
+def _surge_in(w: Well, body: AnalyzeIn) -> dict | None:
+    """Masukan model surge / swab: reologi & ID casing atas dari Section (baris di TD), OD casing dari isian / casing tally,
+    string bor dari Section (tally / katalog) → tally BHA yang bitnya cocok → katalog per ukuran lubang."""
+    from ..core import hydraulics as hy        # noqa: PLC0415
+    from ..core import sections as sec         # noqa: PLC0415
+    from ..core.tally_file import size_in      # noqa: PLC0415
+    st = sec.section_at(w.sections, body.td - 1, None) or {}
+    if st.get("hole_size") and abs(float(st["hole_size"]) - body.bit) > 0.5:
+        st = {}                                 # baris section bukan lubang ini
+    pv, yp = st.get("pv"), st.get("yp")
+    r = hy.Rheo(float(pv or hy.DEFAULT_PV), float(yp or hy.DEFAULT_YP))
+    ct = tly.by_name(w.tallies, body.casing_tally) if body.casing_tally else None
+    od = size_in(body.casing or "", lead=False) or (tly.summary(ct)["od"] if ct else None)
+    string = None
+    try:
+        pre = st.get("preset")
+        if pre and str(pre).startswith(hy.TALLY_PREFIX) and tly.by_name(w.tallies, pre[len(hy.TALLY_PREFIX):]):
+            string = hy.string_from_tally(tly.by_name(w.tallies, pre[len(hy.TALLY_PREFIX):]))
+        elif (tb := tly.for_hole(w.tallies, body.bit)) is not None:
+            string = hy.string_from_tally(tb)
+        else:
+            string = hy.string_for_hole(body.bit, pre if pre and pre in hy.bd.load_catalog()["presets"] else None)
+    except (ValueError, KeyError):
+        string = None
+    return {"rheo": r, "rheo_src": "section" if pv and yp else "default", "casing_id": float(st.get("casing_id") or hy.casing_id_for(body.bit)),
+            "casing_od": od, "casing_inner": tly.summary(ct)["id"] if ct else None, "casing_label": (body.casing or "").strip() or (f'{od:g}"' if od else None),
+            "string": string[1] if string else None, "string_name": string[0] if string else None}
 
 
 @router.post("/{wid}/casing-map/analyze")
@@ -346,7 +382,7 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
     out = cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
-                     casing_events=casing)
+                     casing_events=casing, surge_in=_surge_in(w, body))
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}

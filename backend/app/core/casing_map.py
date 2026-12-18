@@ -47,6 +47,10 @@ DEFAULTS = {
     # saat bor (DRILL_ROT/SLIDE): kenaikan SPP < x % = tekanan motor saat bit di dasar. 0 = mati (klien 17 Des: ambang
     # pack-off ≥ 300 psi di Pengaturan sudah menyaring; saringan ini membuang pack-off 4.504 ft yang lolos 300 psi)
     "po_onbottom_pct": 0.0,
+    # surge / swab (klien 19 Des): kecepatan puncak maksimum (ft/menit) di bawah ambang → alert
+    "surge_adv_fpm": 60.0, "surge_warn_fpm": 30.0,
+    "swab_adv_fpm": 60.0, "swab_warn_fpm": 30.0,
+    "joint_ft": 40.0, "stand_ft": 62.0,         # casing single; stand DP PHR (double)
 }
 TYPES = {   # judul default, warna
     "collapse": ("Shale collapse / tight hole", "8A6D3B"),
@@ -59,6 +63,8 @@ TYPES = {   # judul default, warna
     "washout": ("Washout", "5B7A99"),
     "casing_rih": ("Set-down saat RIH casing", "455A64"),
     "undergauge": ("Undergauge", "7E57C2"),
+    "surge": ("Surge: batasi kecepatan RIH casing", "AD1457"),
+    "swab": ("Swab: batasi kecepatan POOH", "00838F"),
 }
 REC = {
     "collapse": "RIH casing pelan di interval ini. Bila set-down > 15–20 klb jangan dipaksa: angkat, break circulation bertahap, coba lagi; siapkan opsi washdown. Pertimbangkan MW / sirkulasi conditioning sebelum POOH bila cavings banyak.",
@@ -72,6 +78,8 @@ REC = {
     "wiper": "Tight spot saat wiper trip: ream / back-ream sampai bebas sebelum POOH, atau wiper ulang; RIH casing pelan di interval ini, siap washdown.",
     "washout": "Lubang membesar: ledges mungkin; RIH pelan melewati batas washout, jangan putar paksa. Perhitungkan volume semen tambahan.",
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
+    "surge": "RIH casing di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per joint {L} ft): lepas slips dan mulai gerak pelan, jangan rem mendadak; fill-up rutin, break circulation dengan pompa dinaikkan bertahap; pantau return dan pit volume.",
+    "swab": "POOH di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per stand {L} ft); pantau trip tank / hole fill tiap stand, flow check bila fill kurang; pompa keluar (pump out) bila swab berulang.",
     "casing_rih": "Tercatat saat RIH casing: bandingkan dengan alert lain di kedalaman ini; untuk run berikutnya kurangi kecepatan di interval ini, siapkan washdown / rotasi casing bila prosedur mengizinkan.",
 }
 TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
@@ -81,6 +89,7 @@ TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Washout": "Washout", "Undergauge": "Undergauge", "Pack-off / hole cleaning": "Pack-off / hole cleaning",
     "Torque tinggi saat bor": "High torque while drilling", "Tight spot saat bor": "Tight spot while drilling",
     "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands", "Set-down saat RIH casing": "Set-down while running casing",
+    "Surge: batasi kecepatan RIH casing": "Surge: limit casing running speed", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
 }
 REC_EN = {
     "collapse": "Run casing slowly through this interval. If set-down exceeds 15–20 klb do not force it: pick up, break circulation in stages and retry; have a washdown option ready. Consider raising MW / conditioning circulation before POOH if cavings are heavy.",
@@ -94,11 +103,13 @@ REC_EN = {
     "wiper": "Tight spot on wiper trip: ream / back-ream until free before POOH, or repeat the wiper trip; run casing slowly through this interval, be ready to wash down.",
     "washout": "Enlarged hole: ledges likely; run slowly past the washout boundaries, do not force rotation. Allow for extra cement volume.",
     "undergauge": "Undergauge hole: tight spot / differential sticking; ream before running casing, keep the casing moving.",
+    "surge": "Run casing through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft joint): release slips and start slowly, do not brake abruptly; fill up regularly, break circulation by raising pump rate in stages; watch returns and pit volume.",
+    "swab": "POOH through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft stand); watch the trip tank / hole fill every stand, flow check if fill is short; pump out if swabbing repeats.",
     "casing_rih": "Recorded while running casing: compare with other alerts at this depth; on the next run slow down through this interval and have washdown / casing rotation ready if the procedure allows.",
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
-TYPE_W = {"casing_rih": 3, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
+TYPE_W = {"surge": 5, "swab": 5, "casing_rih": 3, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -401,7 +412,7 @@ def smooth_dls(md: np.ndarray, dl: np.ndarray, window: float) -> np.ndarray:
 def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.DataFrame, ppfg: pd.DataFrame,
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
             vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id",
-            casing_events: list[dict] | None = None) -> dict:
+            casing_events: list[dict] | None = None, surge_in: dict | None = None) -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
     en = lang == "en"
     tx = (lambda i, e: e) if en else (lambda i, e: i)
@@ -451,6 +462,10 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                           "dp_max": _f(np.nanmax(dp), 0) if np.isfinite(dp).any() else None,
                           "fg_min": _f(np.nanmin(fg), 1) if np.isfinite(fg).any() else None,
                           "sfg_max": _f(np.nanmax(sfg), 1) if np.isfinite(sfg).any() else None})
+
+    # --- surge / swab (klien 19 Des): kecepatan maksimum RIH casing (FG) dan POOH string bor (PP)
+    if mw and surge_in and len(d) and not ppfg.empty:
+        _surge_swab(d, tvd_at(d), pp, fg, mw, shoe, td, bit, surge_in, o, tracks, alerts, stats, tx, R)
 
     # --- data saat bor per kedalaman (ROP halus dari Navita, ECD terukur)
     if drill is not None and len(drill):
@@ -610,6 +625,58 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
     stats["n_advisory"] = sum(a["level"] == "ADVISORY" for a in alerts)
     return {"opt": o, "shoe": shoe, "td": td, "bit": bit, "mw": mw, "tracks": tracks, "zones": alerts,
             "schematic": sch, "stats": stats, "suggest": suggestions(shoe, td, mw, alerts, wiper, o, en), "lang": "en" if en else "id"}
+
+
+def _surge_swab(d, tv, pp, fg, mw, shoe, td, bit, si: dict, o: dict, tracks: dict, alerts: list, stats: dict, tx, R) -> None:
+    from . import surge as sg   # noqa: PLC0415
+    so = {**sg.DEFAULTS, **{k: o[k] for k in sg.DEFAULTS if k in o}}
+    r, cid = si["rheo"], si["casing_id"]
+    out = {"cap": so["v_cap"], "peak_factor": so["peak_factor"], "casing": si.get("casing_label"), "string": si.get("string_name"),
+           "pv": r.pv, "yp": r.yp, "rheo_src": si.get("rheo_src"), "kc": so["kc"],
+           "surge_margin": so["surge_margin"], "swab_margin": so["swab_margin"]}
+    runs = []
+    if si.get("casing_od") and si["casing_od"] < bit - 0.1:
+        od = float(si["casing_od"])
+        nom = min(sg.CASING_ID_NOM, key=lambda k: abs(k - od))
+        c_id = si.get("casing_inner") or (sg.CASING_ID_NOM[nom] if abs(nom - od) < 0.2 else od - 0.7)
+        out["closed"] = bool(so["casing_closed"])
+        runs.append(("surge", "rih", ((si.get("casing_label") or "casing", od, None, None, o["joint_ft"]),),
+                     fg - so["surge_margin"], o["joint_ft"], 0.0 if so["casing_closed"] else c_id))
+    if si.get("string"):
+        runs.append(("swab", "pooh", si["string"], pp + so["swab_margin"], o["stand_ft"], 0.0))
+    for typ, key, string, bound, L, di in runs:
+        res = sg.limits(shoe=shoe, td=td, mw=mw, r=r, hole=bit, casing_id=cid, string=string, z=d, tvd=tv, bound=bound,
+                        mode="surge" if typ == "surge" else "swab", o=so, di=di)
+        out["md"], out[key], out[key + "_at"] = res["md"], res["v"], res["limit_md"]
+        md_a = np.asarray(res["md"], float)
+        v = np.asarray([np.nan if x is None else x for x in res["v"]], float)
+        if not np.isfinite(v).any():
+            continue
+        k = int(np.nanargmin(v))
+        stats[key + "_min"] = {"v": _f(v[k], 0), "md": round(md_a[k]), "at": res["limit_md"][k]}
+        step = so["step_ft"]
+        for z in cluster(intervals(md_a, np.isfinite(v) & (v > 0) & (v < o[typ + "_adv_fpm"]), 0, step * 1.5), step * 2):
+            ii = (md_a >= z["a"] - 1e-6) & (md_a <= z["b"] + 1e-6)
+            j = np.where(ii)[0][int(np.nanargmin(v[ii]))]
+            vm, at = float(v[j]), res["limit_md"][j]
+            secs = sg.secs_per(L, vm, so["peak_factor"])
+            sec_t = f"{secs:.0f}" if secs else "—"
+            lim = float(np.interp(at, d, bound)) if at is not None else float("nan")
+            if typ == "surge":
+                ev = tx(f"Model surge (casing {si.get('casing_label') or ''} {'closed-end' if so['casing_closed'] else 'auto-fill'}, PV {r.pv:g}/YP {r.yp:g}): kecepatan RIH maks {vm:.0f} ft/menit "
+                        f"saat shoe casing di {md_a[j]:,.0f} ft; batas di {at:,.0f} ft (FG − {so['surge_margin']:g} = {lim:.2f} ppg, MW {mw:.2f}).",
+                        f"Surge model (casing {si.get('casing_label') or ''} {'closed-end' if so['casing_closed'] else 'auto-fill'}, PV {r.pv:g}/YP {r.yp:g}): max running speed {vm:.0f} ft/min "
+                        f"with the casing shoe at {md_a[j]:,.0f} ft; limit at {at:,.0f} ft (FG − {so['surge_margin']:g} = {lim:.2f} ppg, MW {mw:.2f}).")
+            else:
+                ev = tx(f"Model swab ({si.get('string_name') or 'string bor'}, closed-end, PV {r.pv:g}/YP {r.yp:g}): kecepatan POOH maks {vm:.0f} ft/menit "
+                        f"saat bit di {md_a[j]:,.0f} ft; batas di {at:,.0f} ft (PP + {so['swab_margin']:g} = {lim:.2f} ppg, MW {mw:.2f}).",
+                        f"Swab model ({si.get('string_name') or 'drill string'}, closed-end, PV {r.pv:g}/YP {r.yp:g}): max POOH speed {vm:.0f} ft/min "
+                        f"with the bit at {md_a[j]:,.0f} ft; limit at {at:,.0f} ft (PP + {so['swab_margin']:g} = {lim:.2f} ppg, MW {mw:.2f}).")
+            lvl = "WARNING" if vm < o[typ + "_warn_fpm"] else "ADVISORY"
+            alerts.append(_al(typ, lvl, max(shoe, z["a"] - step / 2), min(td, z["b"] + step / 2), ev,
+                              R[typ].format(v=f"{vm:.0f}", s=sec_t, L=f"{L:.0f}"), mag=(o[typ + "_adv_fpm"] - vm) / 20))
+    if "md" in out:
+        tracks["surge"] = out
 
 
 def suggestions(shoe: float, td: float, mw: float | None, zones: list[dict], wiper: list[dict], o: dict, en: bool = False) -> dict:

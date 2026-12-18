@@ -23,6 +23,9 @@ const CUT_LABEL: Record<string, string> = {
   hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
   show_top: "Alert prioritas di peta (jumlah)", dls_smooth_ft: "Garis DLS halus: jendela (ft)",
   po_min_flow_frac: "Pack-off: abaikan bila flow < (× flow normal)", po_onbottom_pct: "Pack-off saat bor: SPP naik ≥ (%, 0 = mati)",
+  surge_margin: "Surge: EMW ≤ FG − (ppg)", swab_margin: "Swab: EMW ≥ PP + (ppg)", casing_closed: "Casing float tertutup (1) / auto-fill (0)",
+  kc: "Clinging constant Kc", surge_adv_fpm: "Surge ADVISORY: RIH maks < (ft/mnt)", surge_warn_fpm: "Surge WARNING: RIH maks < (ft/mnt)",
+  swab_adv_fpm: "Swab ADVISORY: POOH maks < (ft/mnt)", swab_warn_fpm: "Swab WARNING: POOH maks < (ft/mnt)", joint_ft: "Panjang joint casing (ft)", stand_ft: "Panjang stand (ft)",
 };
 /** klien 17 Des: judul halaman / peta / PowerPoint */
 export const PAGE_TITLE = "Post-Drilling Wellbore Quality & Casing Readiness Assessment";
@@ -93,6 +96,7 @@ export default function CasingMap() {
         shoe: Number(i.shoe), td: Number(i.td), bit: Number(i.bit), mw: i.mw === "" || i.mw == null ? null : Number(i.mw),
         log_id: i.log_id ? Number(i.log_id) : null, vs_az: i.vs_az === "" || i.vs_az == null ? null : Number(i.vs_az), opt: o, lang,
         t_start: i.t_start ? `${i.t_start}:00+07:00` : null, t_end: i.t_end ? `${i.t_end}:00+07:00` : null, run_kinds: i.run_kinds || null,
+        casing: i.casing || null, casing_tally: i.casing_tally || null,
       });
       setRes(d);
       setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z, show: z.show !== false })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level, show: z.show !== false, score: z.score })));
@@ -250,6 +254,9 @@ export default function CasingMap() {
               res.stats.ecd_max != null && t("ECD saat bor maks {p0} ppg", { p0: n(res.stats.ecd_max, 2) }), res.stats.dls_max != null && t("DLS maks {p0}°/100 ft", { p0: n(res.stats.dls_max, 1) }),
               res.stats.rop_med != null && t("ROP median {p0} ft/jam", { p0: ft(res.stats.rop_med) }),
               ...facts].filter(Boolean).join(" · ")}</div>
+            {res.tracks.surge && <div className="small muted" style={{ marginTop: 4 }}>{t("Kecepatan maks = model surge / swab steady-state (perkiraan): RIH casing {p0} {p1} sampai EMW = FG − {p2} ppg; POOH {p3} (float tertutup) sampai EMW = PP + {p4} ppg. Reologi PV {p5} / YP {p6}{p7}, lubang = ukuran bit (tanpa caliper). Angka = kecepatan gerak puncak; detik per joint/stand di alert memakai rata-rata = puncak / {p8}. Garis di {p9} ft/mnt = tidak membatasi.",
+              { p0: res.tracks.surge.casing || "", p1: res.tracks.surge.closed ? t("float tertutup") : t("auto-fill"), p2: res.tracks.surge.surge_margin, p3: res.tracks.surge.string || "—", p4: res.tracks.surge.swab_margin,
+                p5: res.tracks.surge.pv, p6: res.tracks.surge.yp, p7: res.tracks.surge.rheo_src === "section" ? t(" dari Section & lubang") : t(" contoh (isi PV/YP di Section & lubang)"), p8: res.tracks.surge.peak_factor, p9: res.tracks.surge.cap })}</div>}
             {nFlt > 0 && <div className="small muted" style={{ marginTop: 4 }}>
               {poF.on_bottom > 0
                 ? t("{p0} dari {p1} indikasi pack-off tidak dipakai (bukan pack-off): {p2} saat pompa belum penuh (flow < {p3}× flow normal), {p4} saat bor dengan SPP naik < {p5}% (tekanan motor saat bit di dasar). Pack-off berulang di kedalaman yang sama tetap dipakai.", { p0: nFlt, p1: res.stats.po_total, p2: poF.low_flow || 0, p3: res.opt.po_min_flow_frac, p4: poF.on_bottom || 0, p5: res.opt.po_onbottom_pct })
@@ -380,6 +387,10 @@ function summary(r: any, en = false) {
     : L("Tortuosity open hole {p0}° (TI {p1}°/100 ft), total dari permukaan {p2}°", "Open-hole tortuosity {p0}° (TI {p1}°/100 ft), {p2}° total from surface",
         { p0: n(S.tort_oh, 1), p1: n(S.ti_oh, 2), p2: n(S.tort_total, 1) }));
   if (S.dls_max != null && S.plan_dls_max != null) out.push(L("DLS maks aktual {p0} vs plan {p1}°/100 ft", "Max DLS actual {p0} vs plan {p1}°/100 ft", { p0: n(S.dls_max, 1), p1: n(S.plan_dls_max, 1) }));
+  const SG = r.tracks.surge;
+  if (S.rih_min?.v != null) out.push(L("Surge: RIH casing {p0} maks {p1} ft/menit (puncak) saat shoe di {p2} ft, {p3}", "Surge: casing {p0} max running speed {p1} ft/min (peak) with the shoe at {p2} ft, {p3}",
+    { p0: SG?.casing || "", p1: ft(S.rih_min.v), p2: ft(S.rih_min.md), p3: SG?.closed ? "closed-end" : "auto-fill" }));
+  if (S.pooh_min?.v != null) out.push(L("Swab: POOH maks {p0} ft/menit (puncak) saat bit di {p1} ft", "Swab: max POOH speed {p0} ft/min (peak) with the bit at {p1} ft", { p0: ft(S.pooh_min.v), p1: ft(S.pooh_min.md) }));
   if (!en) out.push(t("{p0} indikasi kondisi lubang saat bor", { p0: (r.tracks.events || []).filter((e: any) => !e.filtered).length }));
   return out;
 }
@@ -398,6 +409,8 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   if (lg && lg.cal.some((v: any) => v != null)) rows.push({ key: "cal", name: t("Caliper (in)"), h: 1 });
   if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: 1 });
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
+  const sg = T.surge && T.surge.md?.length && (T.surge.rih || T.surge.pooh) ? T.surge : null;
+  if (sg) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.8 });
   if (hasRop) rows.push({ key: "rop", name: "ROP (ft/jam)", h: 0.9 });
   if (sv && sv.inc?.some((v: any) => v != null)) rows.push({ key: "inc", name: "Inc (°)", h: 0.6 });
   if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.8 });
@@ -440,6 +453,14 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       }
       if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.4, color: "#E8710A" } });
       if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
+    }
+    if (row.key === "sg") {   // klien 19 Des: surge / swab; tanpa batas (≥ cap) digambar di cap
+      const cap = sg.cap, v = (x: any) => (x == null ? cap : Math.min(x, cap));
+      if (sg.rih) line(gi, t("RIH casing {p0} maks (surge)", { p0: sg.casing || "" }), sg.md.map((m: number, i: number) => [m, v(sg.rih[i])]), "#AD1457", { lineStyle: { width: 1.8, color: "#AD1457" },
+        markLine: { symbol: "none", silent: true, data: [
+          { yAxis: r.opt.surge_adv_fpm, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.surge_adv_fpm}`, fontSize: 10 } },
+          { yAxis: r.opt.surge_warn_fpm, lineStyle: { color: "#D63A40", type: "dashed" }, label: { formatter: `${r.opt.surge_warn_fpm}`, fontSize: 10 } }] } });
+      if (sg.pooh) line(gi, t("POOH maks (swab)"), sg.md.map((m: number, i: number) => [m, v(sg.pooh[i])]), "#00838F", { lineStyle: { width: 1.4, color: "#00838F", type: "dashed" } });
     }
     if (row.key === "inc") {
       line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
@@ -495,6 +516,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX }
       : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, splitNumber: 2, ...incRange(sv.inc) }
+      : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, min: 0, max: sg.cap, splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
       : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
           max: row.key === "rop" ? 600 : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
