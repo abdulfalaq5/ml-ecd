@@ -51,3 +51,33 @@ def test_casing_map_surge_alert_with_thin_fg():
     # tanpa surge_in: tidak ada track / alert surge
     out2 = cm.analyze(shoe=1780, td=5700, bit=8.5, mw=9.8, survey=sv, ppfg=ppfg, drill=None, log=None, detections=[], wiper=[])
     assert "surge" not in out2["tracks"] and not [x for x in out2["zones"] if x["type"] in ("surge", "swab")]
+
+
+def test_pooh_check_speed_and_short_fill():
+    """Klien 19 Des: stand POOH vs batas swab, dan hole fill trip tank vs perpindahan baja DP 5" (±0,0076 bbl/ft)."""
+    t0 = pd.Timestamp("2026-12-15 00:00", tz="UTC")
+    stands, tt, level = [], [], 50.0
+    for k in range(10):
+        t = t0 + pd.Timedelta(minutes=4 * k)
+        md = 5000 - 62 * (k + 1)
+        stands.append({"t": t.isoformat(), "dir": "TOH", "md": md, "ft": 62.0, "out_min": 1.0 if k != 2 else 0.2, "trip": 0, "pumping": False})
+        fill = 62 * 0.012 if k < 5 else 62 * 0.002          # blok 2: isi jauh di bawah perpindahan baja
+        for j in range(8):
+            tt.append((t + pd.Timedelta(seconds=30 * j), level - fill * j / 7))
+        level -= fill
+    tts = pd.Series([v for _, v in tt], index=pd.DatetimeIndex([x for x, _ in tt]))
+    tracks = {"surge": {"md": [4000.0, 5000.0], "pooh": [200.0, 200.0], "cap": 300.0, "peak_factor": 1.5}}
+    alerts, stats = [], {}
+    o = {**cm.DEFAULTS}
+    cm.pooh_check({"stands": stands, "tt": tts, "pipe_od": 5.0}, tracks, alerts, stats, 1780, 5700, o, lambda i, e: i, cm.REC)
+    assert stats["pooh"]["n"] == 10 and stats["pooh"]["over"] == 1                 # 62 ft / 0,2 mnt × 1,5 = 465 > 200
+    assert [a["type"] for a in alerts].count("pooh_fast") == 1
+    f = tracks["pooh"]["fill"]
+    assert len(f) == 2 and not f[0]["short"] and f[1]["short"] and f[1]["ratio"] < 0.7
+    assert any(a["type"] == "swab_fill" and a["level"] == "WARNING" for a in alerts)
+
+
+def test_wiper_alert_names_lithology_from_gr():
+    lg = {"md": list(np.arange(4000, 4200, 1.0)), "gr": [120.0] * 200}
+    assert "shale" in cm._litho(lg, 4050, 4100, cm.DEFAULTS, lambda i, e: i)
+    assert cm._litho(None, 4050, 4100, cm.DEFAULTS, lambda i, e: i) == ""

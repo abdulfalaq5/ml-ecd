@@ -313,6 +313,37 @@ def delete_log(wid: int, lid: int, db: Session = Depends(get_db), u: User = Depe
     return {"ok": True}
 
 
+def _pooh_in(db: Session, w: Well, runs: list[dict], si: dict | None) -> dict | None:
+    """Stand TOH di run wiper / POOH BHA setelah TD (trip performance, 2 detik) + trip tank, untuk analisa POOH."""
+    from ..core import trips as tp           # noqa: PLC0415
+    from ..core.data import load_time        # noqa: PLC0415
+    stands, tts = [], []
+    k = 0
+    for x in runs:
+        if x.get("kind") != "wiper":
+            continue
+        a, b = pd.Timestamp(x["start"]), pd.Timestamp(x["end"])
+        df = load_time(db, w.id, a.to_pydatetime(), b.to_pydatetime(), bucket_s=2,
+                       channels=["hookload", "bit_depth", "hole_depth", "flow_in", "trip_tank"])
+        if df.empty:
+            continue
+        try:
+            r = tp.analyze(df, unit="stand", bench=None)
+        except Exception:  # noqa: BLE001
+            continue
+        for s_ in r.get("stands") or []:
+            stands.append({**s_, "trip": s_["trip"] + k})
+        k += 1000
+        if "trip_tank" in df and df["trip_tank"].notna().sum() > 10:
+            tts.append(df["trip_tank"])
+    if not stands:
+        return None
+    string = (si or {}).get("string") or ()
+    top = next((it for it in reversed(string) if it[2] is None), string[-1] if string else None)
+    return {"stands": stands, "tt": pd.concat(tts).sort_index() if tts else None,
+            "pipe_od": float(top[1]) if top else None, "pipe": top[0] if top else None}
+
+
 def sg_defaults() -> dict:
     from ..core import surge   # noqa: PLC0415
     return surge.DEFAULTS
@@ -388,7 +419,8 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
     out = cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
-                     casing_events=casing, surge_in=_surge_in(w, body))
+                     casing_events=casing, surge_in=(si := _surge_in(w, body)),
+                     pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None)
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}

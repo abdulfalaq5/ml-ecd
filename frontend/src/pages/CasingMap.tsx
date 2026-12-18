@@ -393,6 +393,11 @@ function summary(r: any, en = false) {
   if (S.rih_min?.v != null) out.push(L("Surge: RIH casing {p0} maks {p1} ft/menit (puncak) saat shoe di {p2} ft, {p3}", "Surge: casing {p0} max running speed {p1} ft/min (peak) with the shoe at {p2} ft, {p3}",
     { p0: SG?.casing || "", p1: ft(S.rih_min.v), p2: ft(S.rih_min.md), p3: SG?.closed ? "closed-end" : "auto-fill" }));
   if (S.pooh_min?.v != null) out.push(L("Swab: POOH maks {p0} ft/menit (puncak) saat bit di {p1} ft", "Swab: max POOH speed {p0} ft/min (peak) with the bit at {p1} ft", { p0: ft(S.pooh_min.v), p1: ft(S.pooh_min.md) }));
+  const PO = S.pooh;
+  if (PO) out.push(L("POOH setelah TD: {p0} stand, {p1} di atas batas swab; {p2}", "POOH after TD: {p0} stands, {p1} above the swab limit; {p2}",
+    { p0: PO.n, p1: PO.over, p2: !PO.tt ? (en ? "no trip tank data (hole fill not checked)" : t("trip tank kosong (hole fill tidak dicek)"))
+      : PO.fill_n ? (en ? `hole fill median ${n(PO.fill_ratio_med, 1)}× steel displacement, ${PO.fill_short} short block(s)` : t("hole fill median {p0}× perpindahan baja, {p1} blok kurang", { p0: n(PO.fill_ratio_med, 1), p1: PO.fill_short }))
+      : (en ? "too few stands for a hole-fill check" : t("stand terlalu sedikit untuk cek hole fill")) }));
   if (!en) out.push(t("{p0} indikasi kondisi lubang saat bor", { p0: (r.tracks.events || []).filter((e: any) => !e.filtered).length }));
   return out;
 }
@@ -412,7 +417,8 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: 1 });
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
   const sg = T.surge && T.surge.md?.length && (T.surge.rih || T.surge.pooh) ? T.surge : null;
-  if (sg) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.8 });
+  const po = T.pooh && T.pooh.stands?.length ? T.pooh : null;
+  if (sg || po) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.8 });
   if (hasRop) rows.push({ key: "rop", name: "ROP (ft/jam)", h: 0.9 });
   if (sv && sv.inc?.some((v: any) => v != null)) rows.push({ key: "inc", name: "Inc (°)", h: 0.6 });
   if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.8 });
@@ -457,12 +463,14 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
     }
     if (row.key === "sg") {   // klien 19 Des: surge / swab; tanpa batas (≥ cap) digambar di cap
-      const cap = sg.cap, v = (x: any) => (x == null ? cap : Math.min(x, cap));
-      if (sg.rih) line(gi, t("RIH casing {p0} maks (surge)", { p0: sg.casing || "" }), sg.md.map((m: number, i: number) => [m, v(sg.rih[i])]), "#AD1457", { lineStyle: { width: 1.8, color: "#AD1457" },
+      const cap = sg?.cap ?? 300, v = (x: any) => (x == null ? cap : Math.min(x, cap));
+      if (po) series.push({ name: t("POOH aktual (puncak per stand)"), type: "scatter", xAxisIndex: gi, yAxisIndex: gi, symbolSize: (d: any) => (d[2] ? 8 : 4),
+        itemStyle: { color: (p: any) => (p.data[2] ? "#D63A40" : "#00838F") }, data: po.stands.filter((x: any) => x.peak != null).map((x: any) => [x.md + x.ft / 2, Math.min(x.peak, cap), x.over]) });
+      if (sg?.rih) line(gi, t("RIH casing {p0} maks (surge)", { p0: sg.casing || "" }), sg.md.map((m: number, i: number) => [m, v(sg.rih[i])]), "#AD1457", { lineStyle: { width: 1.8, color: "#AD1457" },
         markLine: { symbol: "none", silent: true, data: [
           { yAxis: r.opt.surge_adv_fpm, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.surge_adv_fpm}`, fontSize: 10 } },
           { yAxis: r.opt.surge_warn_fpm, lineStyle: { color: "#D63A40", type: "dashed" }, label: { formatter: `${r.opt.surge_warn_fpm}`, fontSize: 10 } }] } });
-      if (sg.pooh) line(gi, t("POOH maks (swab)"), sg.md.map((m: number, i: number) => [m, v(sg.pooh[i])]), "#00838F", { lineStyle: { width: 1.4, color: "#00838F", type: "dashed" } });
+      if (sg?.pooh) line(gi, t("POOH maks (swab)"), sg.md.map((m: number, i: number) => [m, v(sg.pooh[i])]), "#00838F", { lineStyle: { width: 1.4, color: "#00838F", type: "dashed" } });
     }
     if (row.key === "inc") {
       line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
@@ -518,7 +526,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
       : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX }
       : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, splitNumber: 2, ...incRange(sv.inc) }
-      : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, min: 0, max: sg.cap, splitNumber: 3 }
+      : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
       : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
           max: row.key === "rop" ? 600 : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,

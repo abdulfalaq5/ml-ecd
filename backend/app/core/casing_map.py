@@ -51,7 +51,14 @@ DEFAULTS = {
     "surge_adv_fpm": 60.0, "surge_warn_fpm": 30.0,
     "swab_adv_fpm": 60.0, "swab_warn_fpm": 30.0,
     "joint_ft": 40.0, "stand_ft": 62.0,         # casing single; stand DP PHR (double)
+    # analisa POOH setelah TD (klien 19 Des): kecepatan per stand vs batas swab, hole fill dari trip tank
+    "fill_block": 5,                            # stand per blok hitungan hole fill
+    "fill_short_ratio": 0.7,                    # isi aktual < x × perpindahan baja → indikasi swab / influx
+    "fill_min_bbl": 0.5,                        # blok dengan perpindahan baja < ini tidak dinilai
+    "fill_rel_ratio": 0.4,                      # isi < x × median isi trip itu (pipa basah) → ADVISORY
+    "pipe_ppf": 0.0,                            # berat DP (lb/ft); 0 = dari OD string (tabel)
 }
+DP_PPF = {2.875: 10.4, 3.5: 13.3, 4.0: 14.0, 4.5: 16.6, 5.0: 19.5, 5.5: 21.9}   # DP + tool joint ±7 % (lihat pooh_check)
 TYPES = {   # judul default, warna
     "collapse": ("Shale collapse / tight hole", "8A6D3B"),
     "diff": ("Depleted sand: differential sticking", "D9822B"),
@@ -64,6 +71,8 @@ TYPES = {   # judul default, warna
     "casing_rih": ("Set-down saat RIH casing", "455A64"),
     "undergauge": ("Undergauge", "7E57C2"),
     "surge": ("Surge: batasi kecepatan RIH casing", "AD1457"),
+    "pooh_fast": ("POOH lebih cepat dari batas swab", "00838F"),
+    "swab_fill": ("Hole fill kurang saat POOH (swab / influx)", "B71C1C"),
     "swab": ("Swab: batasi kecepatan POOH", "00838F"),
 }
 REC = {
@@ -78,6 +87,8 @@ REC = {
     "wiper": "Tight spot saat wiper trip: ream / back-ream sampai bebas sebelum POOH, atau wiper ulang; RIH casing pelan di interval ini, siap washdown.",
     "washout": "Lubang membesar: ledges mungkin; RIH pelan melewati batas washout, jangan putar paksa. Perhitungkan volume semen tambahan.",
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
+    "pooh_fast": "Stand POOH di interval ini lebih cepat dari batas swab model: perlambat tarikan (≤ batas di track Kec. maks), pantau trip tank tiap stand; untuk trip berikutnya pump out bila perlu.",
+    "swab_fill": "Hole fill lebih kecil dari perpindahan baja: indikasi swab / influx. Flow check; bila flow, tutup sumur sesuai prosedur well control. Bila statis, RIH kembali ke dasar, sirkulasi bottoms-up, lalu POOH lebih pelan / pump out di interval ini.",
     "surge": "RIH casing di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per joint {L} ft): lepas slips dan mulai gerak pelan, jangan rem mendadak; fill-up rutin, break circulation dengan pompa dinaikkan bertahap; pantau return dan pit volume.",
     "swab": "POOH di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per stand {L} ft); pantau trip tank / hole fill tiap stand, flow check bila fill kurang; pompa keluar (pump out) bila swab berulang.",
     "casing_rih": "Tercatat saat RIH casing: bandingkan dengan alert lain di kedalaman ini; untuk run berikutnya kurangi kecepatan di interval ini, siapkan washdown / rotasi casing bila prosedur mengizinkan.",
@@ -89,7 +100,8 @@ TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Washout": "Washout", "Undergauge": "Undergauge", "Pack-off / hole cleaning": "Pack-off / hole cleaning",
     "Torque tinggi saat bor": "High torque while drilling", "Tight spot saat bor": "Tight spot while drilling",
     "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands", "Set-down saat RIH casing": "Set-down while running casing",
-    "Surge: batasi kecepatan RIH casing": "Surge: limit casing running speed", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
+    "Surge: batasi kecepatan RIH casing": "Surge: limit casing running speed",
+    "POOH lebih cepat dari batas swab": "POOH faster than swab limit", "Hole fill kurang saat POOH (swab / influx)": "Short hole fill on POOH (swab / influx)", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
 }
 REC_EN = {
     "collapse": "Run casing slowly through this interval. If set-down exceeds 15–20 klb do not force it: pick up, break circulation in stages and retry; have a washdown option ready. Consider raising MW / conditioning circulation before POOH if cavings are heavy.",
@@ -103,13 +115,15 @@ REC_EN = {
     "wiper": "Tight spot on wiper trip: ream / back-ream until free before POOH, or repeat the wiper trip; run casing slowly through this interval, be ready to wash down.",
     "washout": "Enlarged hole: ledges likely; run slowly past the washout boundaries, do not force rotation. Allow for extra cement volume.",
     "undergauge": "Undergauge hole: tight spot / differential sticking; ream before running casing, keep the casing moving.",
+    "pooh_fast": "POOH stands in this interval were faster than the model swab limit: pull slower (≤ the limit in the Max speed track), watch the trip tank every stand; pump out on the next trip if needed.",
+    "swab_fill": "Hole fill smaller than steel displacement: possible swab / influx. Flow check; if flowing, shut in per well-control procedure. If static, run back to bottom, circulate bottoms-up, then POOH slower / pump out through this interval.",
     "surge": "Run casing through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft joint): release slips and start slowly, do not brake abruptly; fill up regularly, break circulation by raising pump rate in stages; watch returns and pit volume.",
     "swab": "POOH through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft stand); watch the trip tank / hole fill every stand, flow check if fill is short; pump out if swabbing repeats.",
     "casing_rih": "Recorded while running casing: compare with other alerts at this depth; on the next run slow down through this interval and have washdown / casing rotation ready if the procedure allows.",
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
-TYPE_W = {"surge": 5, "swab": 5, "casing_rih": 3, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
+TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -466,7 +480,7 @@ def smooth_dls(md: np.ndarray, dl: np.ndarray, window: float) -> np.ndarray:
 def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.DataFrame, ppfg: pd.DataFrame,
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
             vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id",
-            casing_events: list[dict] | None = None, surge_in: dict | None = None) -> dict:
+            casing_events: list[dict] | None = None, surge_in: dict | None = None, pooh_in: dict | None = None) -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
     en = lang == "en"
     tx = (lambda i, e: e) if en else (lambda i, e: i)
@@ -635,8 +649,12 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         lst = ", ".join(f"{amt(x):.0f} @ {x['md']:,.0f}" for x in sorted(ev, key=lambda x: x["md"])[:6])
         alerts.append(_al("wiper", "WARNING" if amt(mx) >= o["wiper_warn_klb"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
                           tx(f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
-                             f"{len(ev)}× overpull / set-down after TD, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''})."), R["wiper"],
-                          mag=amt(mx) / 10))
+                             f"{len(ev)}× overpull / set-down after TD, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).")
+                          + _litho(tracks.get("log"), z["a"], z["b"], o, tx), R["wiper"], mag=amt(mx) / 10))
+
+    # --- POOH setelah TD (klien 19 Des): kecepatan per stand vs batas swab, hole fill dari trip tank
+    if pooh_in:
+        pooh_check(pooh_in, tracks, alerts, stats, shoe, td, o, tx, R)
 
     # --- set-down / overpull saat RIH casing (klien 17 Des): dipisah dari wiper trip, catatan untuk run berikutnya
     cp = [x for x in casing_events or [] if x.get("md") is not None and shoe - 50 <= x["md"] <= td + 5 and amt(x) >= o["wiper_klb"]]
@@ -679,6 +697,112 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
     stats["n_advisory"] = sum(a["level"] == "ADVISORY" for a in alerts)
     return {"opt": o, "shoe": shoe, "td": td, "bit": bit, "mw": mw, "tracks": tracks, "zones": alerts,
             "schematic": sch, "stats": stats, "suggest": suggestions(shoe, td, mw, alerts, wiper, o, en), "lang": "en" if en else "id"}
+
+
+def _litho(lg: dict | None, a: float, b: float, o: dict, tx) -> str:
+    """Litologi interval dari GR log (klien 19 Des): shale (tight hole / swelling) vs sand (differential / undergauge)."""
+    if not lg or not lg.get("md"):
+        return ""
+    md = np.asarray(lg["md"], float)
+    g = np.asarray([np.nan if x is None else x for x in lg["gr"]], float)
+    ii = (md >= a - 10) & (md <= b + 10) & np.isfinite(g)
+    if ii.sum() < 3:
+        return ""
+    m = float(np.median(g[ii]))
+    if m >= o["shale_gr"]:
+        return tx(f" Litologi: shale (GR median {m:.0f} API).", f" Lithology: shale (median GR {m:.0f} API).")
+    if m <= o["sand_gr"]:
+        return tx(f" Litologi: sand (GR median {m:.0f} API).", f" Lithology: sand (median GR {m:.0f} API).")
+    return tx(f" Litologi: campuran sand–shale (GR median {m:.0f} API).", f" Lithology: mixed sand–shale (median GR {m:.0f} API).")
+
+
+def pooh_check(pi: dict, tracks: dict, alerts: list, stats: dict, shoe: float, td: float, o: dict, tx, R) -> None:
+    """Stand POOH (TOH setelah TD, run wiper / POOH BHA): kecepatan gerak puncak (= rata-rata × peak_factor) dibanding batas
+    swab model di kedalaman itu; hole fill per `fill_block` stand = turunnya trip tank (isi ulang trip tank diabaikan)
+    dibanding perpindahan baja pipa yang dicabut (berat DP / 2.751 lb/bbl, +7 % tool joint)."""
+    st = pd.DataFrame(pi.get("stands") or [])
+    if st.empty:
+        return
+    st = st[st["dir"] == "TOH"].copy()
+    if st.empty:
+        return
+    st["t"] = pd.to_datetime(st["t"], utc=True)
+    st = st.sort_values("t").reset_index(drop=True)
+    pf = float(((tracks.get("surge") or {}).get("peak_factor")) or 1.5)
+    st["fpm"] = st["ft"] / st["out_min"].where(st["out_min"] > 0)
+    st["peak"] = st["fpm"] * pf
+    sw = tracks.get("surge") or {}
+    lim = np.full(len(st), np.nan)
+    if sw.get("pooh") and sw.get("md"):
+        smd = np.asarray(sw["md"], float)
+        sv = np.asarray([sw.get("cap", 300.0) if v is None else v for v in sw["pooh"]], float)
+        lim = np.interp(st["md"] + st["ft"] / 2, smd, sv, left=np.nan, right=sv[-1])
+    st["lim"] = lim
+    st["over"] = np.isfinite(st["lim"]) & (st["peak"] > st["lim"])
+    out = {"stands": [{"t": r.t.isoformat(), "md": round(r.md), "ft": r.ft, "fpm": _f(r.fpm, 0), "peak": _f(r.peak, 0),
+                       "lim": _f(r.lim, 0), "over": bool(r.over), "trip": int(r.trip)} for r in st.itertuples()],
+           "peak_factor": pf, "pipe": pi.get("pipe"), "disp_bbl_ft": None, "fill": [], "tt": bool(pi.get("tt") is not None)}
+    ov = st[st["over"] & (st["md"] >= shoe - 50)]
+    for z in cluster([[r.md, r.md + r.ft] for r in ov.itertuples()], 150):
+        e = ov[(ov["md"] >= z["a"] - 1) & (ov["md"] <= z["b"] + 1)]
+        k = (e["peak"] - e["lim"]).idxmax()
+        alerts.append(_al("pooh_fast", "ADVISORY", max(z["a"], shoe), min(z["b"], td),
+                          tx(f"{len(e)} stand POOH melewati batas swab: puncak ±{e.at[k, 'peak']:.0f} ft/menit (rata-rata {e.at[k, 'fpm']:.0f}) di {e.at[k, 'md']:,.0f} ft, batas {e.at[k, 'lim']:.0f} ft/menit.",
+                             f"{len(e)} POOH stands above the swab limit: peak ±{e.at[k, 'peak']:.0f} ft/min (average {e.at[k, 'fpm']:.0f}) at {e.at[k, 'md']:,.0f} ft, limit {e.at[k, 'lim']:.0f} ft/min."),
+                          R["pooh_fast"], mag=len(e) / 3))
+    # hole fill
+    tt = pi.get("tt")
+    od = pi.get("pipe_od")
+    ppf = o.get("pipe_ppf") or (DP_PPF[min(DP_PPF, key=lambda k: abs(k - od))] if od else 0.0)
+    disp = ppf * 1.07 / 2751 if ppf else None
+    out["disp_bbl_ft"] = _f(disp, 4) if disp else None
+    if tt is not None and disp and len(tt) > 10:
+        tts = tt.dropna().sort_index()
+        tts = tts.resample("30s").median().interpolate(limit=4)
+        dv = tts.diff()
+        refill = dv > 1.0                               # isi ulang trip tank (pompa transfer) bukan hole fill
+        for trip, g in st.groupby("trip"):
+            g = g.reset_index(drop=True)
+            nb = max(int(o["fill_block"]), 1)
+            for i in range(0, len(g) - nb + 1, nb):
+                b = g.iloc[i:i + nb]
+                if "pumping" in b and b["pumping"].any():   # pump out: trip tank ikut sirkulasi, tidak dinilai
+                    continue
+                a_t, b_t = b["t"].iloc[0] - pd.Timedelta(minutes=1), b["t"].iloc[-1] + pd.Timedelta(minutes=float(b["out_min"].iloc[-1]) + 2)
+                seg = dv[(dv.index >= a_t) & (dv.index <= b_t)]
+                if seg.notna().sum() < 4:
+                    continue
+                act = float(-seg[~refill.reindex(seg.index, fill_value=False)].clip(upper=0).sum())
+                ft_ = float(b["ft"].sum())
+                exp = disp * ft_
+                if exp < o["fill_min_bbl"]:
+                    continue
+                md_a, md_b = float(b["md"].min()), float(b["md"].max() + b["ft"].iloc[0])
+                out["fill"].append({"md_a": round(md_a), "md_b": round(md_b), "t": b["t"].iloc[0].isoformat(), "actual_bbl": round(act, 2),
+                                    "expected_bbl": round(exp, 2), "ratio": round(act / exp, 2), "short": False, "trip": int(trip), "n": len(b)})
+        # kurang dari perpindahan baja = pasti kurang (WARNING); kurang dari sebagian median trip itu (pipa basah) = ADVISORY
+        for trip, fs in pd.DataFrame(out["fill"]).groupby("trip") if out["fill"] else []:
+            med = float(fs["ratio"].median())
+            for j in fs.index:
+                f = out["fill"][j]
+                abs_short = f["ratio"] < o["fill_short_ratio"]
+                rel_short = len(fs) >= 3 and f["ratio"] < o["fill_rel_ratio"] * med
+                if not (abs_short or rel_short):
+                    continue
+                f["short"] = True
+                if f["md_b"] < shoe - 50:
+                    continue
+                t0 = pd.Timestamp(f["t"]).tz_convert("Asia/Jakarta")
+                ref = tx(f"perpindahan baja {f['expected_bbl']:.2f} bbl (rasio {f['ratio']:.2f})", f"steel displacement {f['expected_bbl']:.2f} bbl (ratio {f['ratio']:.2f})") if abs_short else \
+                    tx(f"median trip ini {med:.2f}× perpindahan baja, blok ini {f['ratio']:.2f}×", f"this trip's median {med:.2f}× steel displacement, this block {f['ratio']:.2f}×")
+                alerts.append(_al("swab_fill", "WARNING" if abs_short else "ADVISORY", max(f["md_a"], shoe), min(f["md_b"], td),
+                                  tx(f"Hole fill {f['actual_bbl']:.2f} bbl untuk {f['md_b'] - f['md_a']:,.0f} ft POOH ({f['n']} stand, {t0:%d/%m %H:%M} WIB); {ref}.",
+                                     f"Hole fill {f['actual_bbl']:.2f} bbl for {f['md_b'] - f['md_a']:,.0f} ft POOH ({f['n']} stands, {t0:%d/%m %H:%M} WIB); {ref}."),
+                                  R["swab_fill"], mag=(1 - min(f["ratio"] / max(med, 1e-6), 1)) * 3))
+    tracks["pooh"] = out
+    stats["pooh"] = {"n": int(len(st)), "over": int(st["over"].sum()), "fill_n": len(out["fill"]),
+                     "fill_short": sum(f["short"] for f in out["fill"]),
+                     "fill_ratio_med": _f(float(np.median([f["ratio"] for f in out["fill"]])), 2) if out["fill"] else None, "tt": out["tt"]}
 
 
 def _surge_swab(d, tv, pp, fg, mw, shoe, td, bit, si: dict, o: dict, tracks: dict, alerts: list, stats: dict, tx, R) -> None:
