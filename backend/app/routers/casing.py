@@ -266,7 +266,7 @@ def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user
 def _log_out(x: OhLog) -> dict:
     d = x.data or {}
     return {"id": x.id, "filename": x.filename, "gr_curve": d.get("gr_curve"), "cal_curve": d.get("cal_curve"), "res_curve": d.get("res_curve"),
-            "md_min": d.get("md_min"), "md_max": d.get("md_max"), "uploaded_by": x.uploaded_by,
+            "md_min": d.get("md_min"), "md_max": d.get("md_max"), "source": d.get("source"), "offset_ft": d.get("offset_ft"), "uploaded_by": x.uploaded_by,
             "created_at": x.created_at.isoformat() if x.created_at else None}
 
 
@@ -276,12 +276,18 @@ def _map_out(x: CasingMap) -> dict:
 
 
 @router.post("/{wid}/oh-logs")
-async def upload_log(wid: int, file: UploadFile = File(...), note: str = Form(""), db: Session = Depends(get_db),
-                     u: User = Depends(require("upload"))):
+async def upload_log(wid: int, file: UploadFile = File(...), note: str = Form(""), offset_ft: str = Form(""),
+                     db: Session = Depends(get_db), u: User = Depends(require("upload"))):
     w = _well(db, wid)
     content = await file.read()
     try:
-        logs = cm.parse_oh_logs(content, file.filename or "log.las")
+        off = float(offset_ft) if offset_ft.strip() else None
+    except ValueError:
+        raise HTTPException(400, "Offset sensor (ft) harus angka") from None
+    if off is not None and not 0 <= off <= 300:
+        raise HTTPException(400, "Offset sensor 0–300 ft")
+    try:
+        logs = cm.parse_oh_logs(content, file.filename or "log.las", off)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Log tidak terbaca: {e}")
     xs = []
@@ -290,7 +296,7 @@ async def upload_log(wid: int, file: UploadFile = File(...), note: str = Form(""
         db.add(x)
         xs.append(x)
         audit(db, u.username, "oh_log_upload", f"{w.name}: {name} GR={data['gr_curve']} CAL={data['cal_curve']} RES={data['res_curve']} "
-              f"{data['md_min']:.0f}–{data['md_max']:.0f} ft")
+              f"{data['md_min']:.0f}–{data['md_max']:.0f} ft" + (f" realtime offset {data['offset_ft']:g} ft" if data.get("offset_ft") is not None else ""))
     db.commit()
     best = max(xs, key=lambda x: x.data["md_max"] - x.data["md_min"])     # zip berisi beberapa log: pilih yang terpanjang
     return {**_log_out(best), "n_logs": len(xs)}

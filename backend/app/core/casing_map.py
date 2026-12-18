@@ -159,14 +159,66 @@ def _by_text(curves, words: tuple[str, ...], units: tuple[str, ...], skip: tuple
     return None
 
 
-def parse_oh_logs(content: bytes, filename: str) -> list[tuple[str, dict]]:
+# Rec 08 Navita (log realtime berbasis waktu, klien 19 Des BDSI 60 / BEKA 00257): kurva → kolom kedalaman sensornya
+RT_CURVES = {"gr": (("MG1C", "GR", "MG2C"), ("DG1M",)), "res": (("A40H", "MR2", "A16H", "MR1"), ("DR2M", "DR1M")),
+             "cal": (("MCLP",), ("DCLM",))}
+RT_GR_OFFSET_FT = 45.0     # GR realtime vs GR memory EcoScope BEKA 00257 8,5": korelasi terbaik di bit − 45 ft
+
+
+def _time_log(pt, offset_ft: float | None) -> dict:
+    """Log realtime per waktu → per kedalaman. Kedalaman sensor = kolom kedalaman sensornya (DG1M, DR2M, DCLM) bila
+    terisi; bila kosong = bit depth − offset sensor, hanya saat bit di dasar (bor). Nilai di kedalaman sama dirata-rata."""
+    from ..ingest.parser import _to_num   # noqa: PLC0415
+    raw = pt.raw
+    col = {c.mnem.upper(): n for c, n in zip(pt.curves, raw.columns)}
+    num = lambda m: _to_num(raw[col[m]]) if m in col else pd.Series(np.nan, index=raw.index)   # noqa: E731
+    hole, bit = num("DMEA"), num("DBTM")
+    if bit.notna().sum() == 0:
+        raise ValueError("Log realtime tanpa bit depth (DBTM): tidak bisa dipetakan ke kedalaman")
+    off = float(offset_ft if offset_ft is not None else RT_GR_OFFSET_FT)
+    onb = (hole - bit).abs() < 5
+    parts, used, est = [], {}, False
+    for key, (mn, dcols) in RT_CURVES.items():
+        m = next((x for x in mn if x in col and num(x).notna().sum() >= 10), None)
+        if m is None:
+            continue
+        v = num(m)
+        dc = next((x for x in dcols if x in col and num(x).notna().sum() >= 10), None)
+        if dc:
+            d = num(dc)
+        else:
+            d, est = (bit - off).where(onb), True
+        x = pd.DataFrame({"md": d, key: v}).dropna()
+        if key == "gr":
+            x = x[x["gr"] > 1]                     # 0 = sensor belum kirim
+        if key == "cal":
+            unit = next(((c.unit or "").upper() for c in pt.curves if c.mnem.upper() == m), "")
+            x["cal"] = x["cal"] / 25.4 if unit == "MM" else x["cal"]
+        if len(x):
+            parts.append(x.assign(md=(x["md"] * 2).round() / 2).groupby("md").mean())
+            used[key] = m
+    if not parts or "gr" not in used and "cal" not in used:
+        raise ValueError("Log realtime tanpa nilai GR / caliper (semua kanal kosong)")
+    df = pd.concat(parts, axis=1).reset_index()
+    for k in ("gr", "cal", "res"):
+        if k not in df:
+            df[k] = np.nan
+    df["res"] = df["res"].where(df["res"] > 0).clip(0.1, 10000)
+    df = df[df["md"] > 0].sort_values("md")
+    return {"md": [round(x, 1) for x in df["md"]], "gr": [_f(x, 1) for x in df["gr"]], "cal": [_f(x, 2) for x in df["cal"]],
+            "res": [_f(x, 2) for x in df["res"]], "gr_curve": used.get("gr"), "cal_curve": used.get("cal"), "res_curve": used.get("res"),
+            "md_min": float(df["md"].min()), "md_max": float(df["md"].max()), "source": "realtime",
+            "offset_ft": off if est else None}
+
+
+def parse_oh_logs(content: bytes, filename: str, offset_ft: float | None = None) -> list[tuple[str, dict]]:
     """Satu file log (.las .asc .txt .csv .xlsx) atau .zip berisi beberapa log → [(nama file, data)]. File di dalam zip
     yang bukan log GR / caliper dilewati; bila tidak ada satu pun yang terbaca, alasannya dilempar."""
     from ..ingest.parser import iter_files   # noqa: PLC0415
     out, errs = [], []
     for name, data in iter_files(filename, content):
         try:
-            out.append((name, parse_oh_log(data, name)))
+            out.append((name, parse_oh_log(data, name, offset_ft)))
         except Exception as e:  # noqa: BLE001
             errs.append(f"{name}: {e}")
     if not out:
@@ -194,7 +246,7 @@ def _ascii_table(content: bytes) -> bytes:
     return content
 
 
-def parse_oh_log(content: bytes, filename: str) -> dict:
+def parse_oh_log(content: bytes, filename: str, offset_ft: float | None = None) -> dict:
     """Log wireline / LWD (LAS, atau ASCII berkolom .asc/.txt/.csv/.xlsx): kolom depth + GR + caliper + resistivity.
     Kurva dikenali dari namanya, lalu dari keterangannya. Depth meter dikonversi ke ft. Disimpan per 0,5 ft."""
     from ..ingest.parser import parse_bytes, parse_las, _to_num   # noqa: PLC0415
@@ -203,6 +255,8 @@ def parse_oh_log(content: bytes, filename: str) -> dict:
     las = re.search(rb"(?im)^\s*~A", content) and re.search(rb"(?im)^\s*~C", content)
     if las:
         pt = parse_las(content, filename)
+        if pt.basis == "time":                     # Rec 08 Navita: log realtime per waktu
+            return _time_log(pt, offset_ft)
     else:
         excel = filename.lower().endswith((".xlsx", ".xlsm", ".xls"))
         pt = parse_bytes(filename, content if excel else _ascii_table(content))

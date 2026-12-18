@@ -56,6 +56,7 @@ export default function CasingMap() {
   const [init, setInit] = useState<any>(null);
   const [inp, setInp] = useState<any>(null);
   const [opt, setOpt] = useState<Record<string, string>>({});
+  const [rtOff, setRtOff] = useState("");
   const [res, setRes] = useState<any>(null);
   const [zones, setZones] = useState<Zone[]>([]);
   const [notes, setNotes] = useState<Notes>({ tight_spot: "", mud: "", break_circ: "" });
@@ -107,9 +108,9 @@ export default function CasingMap() {
 
   const upload = async (fl: FileList | null) => {
     if (!fl?.length || !wellId) return;
-    const fd = new FormData(); fd.append("file", fl[0]);
+    const fd = new FormData(); fd.append("file", fl[0]); fd.append("offset_ft", rtOff);
     setBusy(t("membaca log…")); setErr(null);
-    try { const x = await api.form(`/wells/${wellId}/oh-logs`, fd); await loadInit(); setInp({ ...inp, log_id: x.id }); setMsg(t("Log {p0} terbaca: GR {p1}, caliper {p2}, resistivity {p5}, {p3}–{p4} ft.", { p0: x.filename, p1: x.gr_curve ?? "—", p2: x.cal_curve ?? "—", p5: x.res_curve ?? "—", p3: ft(x.md_min), p4: ft(x.md_max) })); }
+    try { const x = await api.form(`/wells/${wellId}/oh-logs`, fd); await loadInit(); setInp({ ...inp, log_id: x.id }); setMsg(t("Log {p0} terbaca: GR {p1}, caliper {p2}, resistivity {p5}, {p3}–{p4} ft.", { p0: x.filename, p1: x.gr_curve ?? "—", p2: x.cal_curve ?? "—", p5: x.res_curve ?? "—", p3: ft(x.md_min), p4: ft(x.md_max) }) + (x.offset_ft != null ? " " + t("Log realtime (Rec 08): kedalaman = bit depth saat bor − offset sensor {p0} ft.", { p0: x.offset_ft }) : "")); }
     catch (e: any) { setErr(e.message); }
     setBusy(""); if (fileRef.current) fileRef.current.value = "";
   };
@@ -210,9 +211,10 @@ export default function CasingMap() {
             <label className="f">{t("Log LWD / OH (GR, caliper, resistivity)")}
               <select value={inp.log_id ?? ""} onChange={(e) => setInp({ ...inp, log_id: e.target.value })}>
                 <option value="">{t("(tanpa log)")}</option>
-                {init?.logs.map((l: any) => <option key={l.id} value={l.id}>{l.filename} · {ft(l.md_min)}–{ft(l.md_max)} ft</option>)}
+                {init?.logs.map((l: any) => <option key={l.id} value={l.id}>{l.filename} · {ft(l.md_min)}–{ft(l.md_max)} ft{l.source === "realtime" ? ` · ${t("realtime")}${l.offset_ft != null ? ` (−${l.offset_ft} ft)` : ""}` : ""}</option>)}
               </select></label>
-            {can("upload") && <><input ref={fileRef} type="file" accept=".las,.LAS,.asc,.ASC,.txt,.TXT,.csv,.CSV,.xlsx,.zip" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} /><button onClick={() => fileRef.current?.click()}>{t("Upload log (LAS / ASCII)")}</button></>}
+            {can("upload") && <><input ref={fileRef} type="file" accept=".las,.LAS,.asc,.ASC,.txt,.TXT,.csv,.CSV,.xlsx,.zip" style={{ display: "none" }} onChange={(e) => upload(e.target.files)} /><button onClick={() => fileRef.current?.click()}>{t("Upload log (LAS / ASCII)")}</button>
+              <label className="f" title={t("Untuk log realtime Navita Rec 08 (berbasis waktu): jarak bit → sensor GR / resistivity bila kolom kedalaman sensor kosong. Kosong = 45 ft (BEKA 00257 8,5\": GR realtime cocok dengan GR memory di bit − 45 ft).")}>{t("Offset sensor Rec 08 (ft)")}<input type="number" step="any" style={{ width: 70 }} placeholder="45" value={rtOff} onChange={(e) => setRtOff(e.target.value)} /></label></>}
             {inp.log_id && can("well_edit") && <button onClick={delLog} title={t("Hapus log terpilih")}>×</button>}
             {can("upload") && <><input ref={planRef} type="file" accept=".xlsx,.xlsm,.xls" style={{ display: "none" }} onChange={(e) => uploadPlan(e.target.files)} /><button onClick={() => planRef.current?.click()} title={t("Directional plan / proposal dari DD (Excel). Untuk DLS, inklinasi, tortuosity plan vs aktual dan top formasi; tidak menimpa survey aktual.")}>{init?.plan ? t("Ganti wellplan") : t("Upload wellplan")}</button></>}
             {init?.plan && can("well_edit") && <button onClick={delPlan} title={t("Hapus wellplan")}>×</button>}

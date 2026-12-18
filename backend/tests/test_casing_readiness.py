@@ -205,3 +205,20 @@ def test_las_suffixed_deep_resistivity_preferred():
            "GRMA_ECO.GAPI :Gamma Ray\n~A\n3230.0 5.0 15.0 60.0\n3230.5 6.0 16.0 61.0\n3231.0 7.0 17.0 62.0\n").encode()
     d = cm.parse_oh_log(las, "eco.las")
     assert d["res_curve"] == "P40H_ECO" and d["gr_curve"] == "GRMA_ECO" and d["res"][0] == 15.0
+
+
+def test_realtime_rec08_gr_mapped_to_bit_minus_offset():
+    """Klien 19 Des (BDSI 60 / BEKA 00257 Rec 08): log per waktu, DG1M kosong → kedalaman GR = bit depth saat bor − offset."""
+    rows = []
+    for k in range(40):
+        hole = 3200.0 + k * 2
+        bit = hole if k >= 5 else hole - 300                      # 5 baris pertama: bit jauh dari dasar (tidak dipakai)
+        gr = 60.0 + k
+        rows.append(f"2026-12-16 10:{k:02d}:00 {hole} {bit} -999.25 {gr} -999.25 0.0")
+    las = ("~VERSION\nVERS. 2.0 :\nWRAP. NO :\n~WELL\nSTRT.timestamp 2026-12-16 10:00:00 :\nNULL. -999.25 :\n"
+           "~CURVE\ndtsrv .timestamp :Date time server\nDMEA .ft :Hole Depth\nDBTM .ft :Bit Depth\nDG1M .ft :Depth G.Ray 1 sensor\n"
+           "GR .API :Gamma Ray 1 reading\nMR2 .ohm.m :Resis 2 reading\nCRPM .c/min :CRPM\n~A\n" + "\n".join(rows) + "\n").encode()
+    d = cm.parse_oh_log(las, "export_las_record_08.LAS", 45)
+    assert d["source"] == "realtime" and d["gr_curve"] == "GR" and d["offset_ft"] == 45
+    assert d["md_min"] == 3210 - 45 and d["md_max"] == 3278 - 45
+    assert d["gr"][0] == 65.0 and d["res_curve"] is None

@@ -193,6 +193,9 @@ def store(db: Session, well: Well, pt: ParsedTable, sha: str, user: str, mode: s
                                 "text": "memakai survey ini: " + ", ".join(moved)}]
     else:
         rec.status = "skipped"
+        if pt.record == 8:      # klien 19 Des: Rec 08 (GR / resistivity realtime) dibaca di Casing Readiness
+            rec.qc = [*rec.qc, {"level": "info", "title": "Rec 08 (log realtime)",
+                                "text": "dilewati di sini; upload di Wellbore Quality & Casing Readiness → Upload log (GR / resistivity per kedalaman)"}]
     # simpan alias WID
     if "WID" in pt.raw:
         wid = pt.raw["WID"].dropna().astype(str).str.strip()
