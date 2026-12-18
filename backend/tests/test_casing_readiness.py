@@ -196,3 +196,12 @@ def test_sperry_plan_sheet_chosen_over_distance_to_plan():
     mk = {m["name"]: m["kind"] for m in p["markers"]}
     assert mk == {"KOP at 150.00ftMD/150.00ftTVD": "point", '9-5/8" Surface Casing': "casing", "T_PTA": "formation",
                   "T_BK3700 - Target BK3700": "formation", "TD at 4782.90ftMD/4704.66ftTVD": "point"}
+
+
+def test_las_suffixed_deep_resistivity_preferred():
+    """EcoScope (BEKA 00257 8,5"): A16H_ECO / P40H_ECO / GRMA_ECO → resistivity dalam P40H, bukan A16H dangkal."""
+    las = ("~VERSION\nVERS. 2.0 :\nWRAP. NO :\n~WELL\nSTRT.F 3230 :\nSTOP.F 3231 :\nSTEP.F 0.5 :\nNULL. -999.25 :\n"
+           "~CURVE\nDEPT.F :DEPTH\nA16H_ECO.OHMM :Attenuation Resistivity 16 inch\nP40H_ECO.OHMM :Phase Shift Resistivity 40 inch\n"
+           "GRMA_ECO.GAPI :Gamma Ray\n~A\n3230.0 5.0 15.0 60.0\n3230.5 6.0 16.0 61.0\n3231.0 7.0 17.0 62.0\n").encode()
+    d = cm.parse_oh_log(las, "eco.las")
+    assert d["res_curve"] == "P40H_ECO" and d["gr_curve"] == "GRMA_ECO" and d["res"][0] == 15.0

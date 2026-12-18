@@ -207,7 +207,8 @@ def parse_oh_log(content: bytes, filename: str) -> dict:
         dname = next((m for m in names if DEPTH_COL.match(m)), None)
         if dname is None:
             raise ValueError(f"Kolom depth (DEPT / DEPTH / MD) tidak ada. Kolom di file: {', '.join(names)}")
-    pick = lambda prefs: next((p for p in prefs if p in names), None)
+    # mnemonic bersufiks alat/vendor (EcoScope: P40H_ECO, A16H_ECO) ikut dikenali; urutan daftar tetap prioritas
+    pick = lambda prefs: next((p for p in prefs if p in names), None) or next((m for p in prefs for m in names if m.startswith(p + "_")), None)
     gr, cal = pick(GR_PREFS), pick(CAL_PREFS)
     if cal is None:
         cal = next((m for m in names if m.startswith("CAL") or m.startswith("HCAL")), None)

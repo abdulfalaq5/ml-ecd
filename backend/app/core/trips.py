@@ -247,7 +247,9 @@ def add_cycles(st: pd.DataFrame, p: dict, shoe_md: float | None) -> pd.DataFrame
     ok = span.notna() & ~nxt_stop & (span <= p["in_max_s"] + p["out_max_s"])
     st["cycle_s"] = span.where(ok)
     st["jph"] = 3600 / st["cycle_s"]
-    roll = st.groupby("trip")["cycle_s"].transform(lambda c: c.rolling(5, min_periods=3).mean())
+    # klien 18 Des (BDSI 61 POOH 474 → 146 ft): garis mulai dari stand pertama (rata-rata stand yang ada, maks 5),
+    # bukan baru di stand ke-3; trip dangkal hanya 6 stand sehingga garis tampak mulai di tengah
+    roll = st.groupby("trip")["cycle_s"].transform(lambda c: c.rolling(5, min_periods=1).mean())
     st["jph_roll"] = 3600 / roll
     hour = st["t"].dt.tz_convert(get_settings().display_tz).dt.hour
     st["crew"] = np.where((hour >= SHIFT_AM[0]) & (hour < SHIFT_AM[1]), "AM", "PM")
@@ -399,9 +401,13 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
         return res
     st = stands(seg, p)
     if unit == "stand" and not seg.empty:
-        mv = seg[~seg["ins"] & seg["off"]]["dbit"].abs()
-        singles = int(mv.between(*UNITS["joint"].values()).sum())
-        if singles >= p["trip_min_stands"] and singles > 0.3 * max(len(st), 1):
+        one = seg[~seg["ins"] & seg["off"]]
+        one = one[one["dbit"].abs().between(*UNITS["joint"].values())]
+        singles = len(one)
+        # trip dangkal (casing 18-5/8" BDSI 61 18 Des: 4 joint saat upload) cukup syarat stand dangkal, sama seperti trip_groups
+        shallow = singles > 0 and float(one[["bit0", "bit1"]].max(axis=1).max()) <= p.get("shallow_ft", 0)
+        need = p.get("trip_min_stands_shallow", p["trip_min_stands"]) if shallow else p["trip_min_stands"]
+        if singles >= need and singles > 0.3 * max(len(st), 1):
             res["n_singles"] = singles
             res["warnings"].append(f"Terdeteksi {singles} tarikan ±20–44 ft (single joint, mis. lay down / pick up DP) yang tidak "
                                    "dihitung sebagai stand. Pilih String: Joint (single) untuk menghitung trip tersebut.")
