@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..core import fc_validate as fv
 from ..core import forecast as fc
 from ..core import hydraulics as hy
 from ..core import sections as sec
@@ -22,7 +23,7 @@ from ..db import get_db
 from ..ml.pipeline import _load, active_model, predict_frame
 from sqlalchemy import select
 
-from ..models import PPFGVersion, User, Well
+from ..models import ForecastSnapshot, PPFGVersion, User, Well
 from ..security import current_user
 from .monitor import _model_out, _t, _well
 
@@ -130,8 +131,186 @@ class ForecastIn(BaseModel):
 
 
 @router.post("/{wid}/forecast")
-def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    return run_forecast(db, _well(db, wid), body)
+def run(wid: int, body: ForecastIn, db: Session = Depends(get_db), u: User = Depends(current_user)):
+    w = _well(db, wid)
+    out = run_forecast(db, w, body)
+    _snapshot(db, w, body, out, u.username)
+    return out
+
+
+def _snapshot(db: Session, w: Well, body: ForecastIn, out: dict, user: str) -> None:
+    """Klien 19 Des: simpan forecast yang dijalankan (dinilai nanti dengan PWD aktual). Gagal simpan tidak menggagalkan
+    forecast. Forecast sama (jam mulai, rencana, model) dalam 10 menit tidak disimpan dua kali."""
+    try:
+        tl = out["timeline"]
+        if not tl.get("t"):
+            return
+        c = pd.Timestamp(out["t_cut"])
+        _lo, hi = time_range(db, w.id)
+        plan = [s.model_dump(exclude_none=True) for s in body.plan]
+        model = (out.get("model") or {}).get("name") or ""
+        recent = db.scalars(select(ForecastSnapshot).where(ForecastSnapshot.well_id == w.id, ForecastSnapshot.t_cut == c.to_pydatetime())
+                            .order_by(ForecastSnapshot.id.desc())).first()
+        if recent and recent.plan == plan and recent.model == model:
+            return
+        h = (pd.Timestamp(tl["t"][-1]) - c).total_seconds() / 3600
+        db.add(ForecastSnapshot(well_id=w.id, t_cut=c.to_pydatetime(), horizon_h=round(h, 2),
+                                retro=bool(hi is not None and c < pd.Timestamp(hi) - pd.Timedelta(minutes=10)), model=model, plan=plan,
+                                series={"t": tl["t"], "ecd": tl.get("ecd_circ_all") or tl.get("ecd")},
+                                ecd_last=(out.get("ecd_last") or {}).get("ppg"), created_by=user))
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+
+
+# ------------------------------------------------------------------ validasi forecast (lookback), klien 19 Des
+_VAL_CACHE: dict = {}
+
+
+def _validate_well(db: Session, w: Well, step_h: float, horizon_h: float) -> dict | None:
+    """Uji bergulir satu sumur (cache per sumur + model + data terakhir + langkah)."""
+    lo, hi = time_range(db, w.id)
+    if lo is None:
+        return None
+    rec, pred = _predictor(db)
+    key = (w.id, rec.id if rec else None, pd.Timestamp(hi).isoformat(), step_h, horizon_h)
+    if key in _VAL_CACHE:
+        return _VAL_CACHE[key]
+    df = _frame(db, w, lo, hi)
+    if df.empty or "ecd" not in df or df["ecd"].notna().sum() < 100:
+        _VAL_CACHE[key] = None
+        return None
+    survey = load_survey(db, w.id)
+    res = fv.rolling(df, pred, survey, lambda hist, t: _setup(w, hist, t, {}, strict=False)[::2], step_h=step_h, horizon_h=horizon_h)
+    res["well"], res["well_id"] = w.name, w.id
+    res["data"] = {"start": pd.Timestamp(lo).isoformat(), "end": pd.Timestamp(hi).isoformat()}
+    _VAL_CACHE[key] = res
+    return res
+
+
+def _pub(res: dict) -> dict:
+    return {**{k: v for k, v in res.items() if k != "scenarios"},
+            "scenarios": {k: {kk: vv for kk, vv in v.items() if kk != "_e"} for k, v in res["scenarios"].items()}}
+
+
+def _snapshots(db: Session, w: Well, horizon_h: float) -> dict:
+    """Nilai snapshot yang belum lengkap; hasil: daftar + metrik gabungan per horizon (real-time & uji coba)."""
+    snaps = db.scalars(select(ForecastSnapshot).where(ForecastSnapshot.well_id == w.id).order_by(ForecastSnapshot.t_cut.desc()).limit(300)).all()
+    _lo, hi = time_range(db, w.id)
+    todo = [x for x in snaps if not (x.score or {}).get("complete")]
+    parts: dict = {"live": [], "retro": []}
+    if todo:
+        a = min(pd.Timestamp(x.t_cut) for x in todo)
+        b = max(pd.Timestamp(x.t_cut) for x in todo) + pd.Timedelta(hours=horizon_h)
+        raw = load_time(db, w.id, (a - pd.Timedelta(hours=1)).to_pydatetime(), min(b, pd.Timestamp(hi)).to_pydatetime(), bucket_s=30,
+                        channels=["ecd", "flow_in"])
+        y = fv.valid_pwd(raw.assign(ecd_stale=fc.stale_ecd_mask(raw))) if len(raw) else pd.Series(dtype=float)
+        for x in todo:
+            c = pd.Timestamp(x.t_cut)
+            last = x.ecd_last
+            if last is None:
+                yb = y[y.index <= c].dropna()
+                last = float(yb.iloc[-1]) if len(yb) else None
+            sc = fv.score_snapshot(x.series, c, y, last, min(x.horizon_h, horizon_h))
+            if sc is None:
+                continue
+            e = sc.pop("_e")
+            sc["complete"] = bool(hi is not None and pd.Timestamp(hi) >= c + pd.Timedelta(hours=min(x.horizon_h, horizon_h)))
+            sc["pairs"] = {"lead": [round(v, 1) for v in e["lead"]], "y": [round(v, 3) for v in e["y"]], "p": [round(v, 3) for v in e["p"]],
+                           "persist": round(float(e["persist"].iloc[0]), 3)}
+            x.score = sc
+        db.commit()
+    rows = []
+    for x in snaps:
+        s_ = x.score or {}
+        if s_.get("pairs"):
+            pr = s_["pairs"]
+            parts["retro" if x.retro else "live"].append(pd.DataFrame({"lead": pr["lead"], "y": pr["y"], "p": pr["p"], "persist": pr["persist"], "cut": x.id}))
+        rows.append({"id": x.id, "t_cut": pd.Timestamp(x.t_cut).isoformat(), "horizon_h": x.horizon_h, "retro": x.retro, "model": x.model,
+                     "created_by": x.created_by, "created_at": x.created_at.isoformat() if x.created_at else None,
+                     "mae": s_.get("mae"), "mae_persist": s_.get("mae_persist"), "covered_min": s_.get("covered_min"), "complete": s_.get("complete")})
+    return {"n": len(snaps), "list": rows[:100], "live": fv.combine(parts["live"]), "retro": fv.combine(parts["retro"]),
+            "n_live": sum(1 for x in snaps if not x.retro), "n_scored": sum(1 for x in snaps if (x.score or {}).get("pairs"))}
+
+
+@router.get("/{wid}/forecast/validation")
+def validation(wid: int, step_h: float = 1.0, horizon_h: float = 4.0, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Validasi forecast lookback satu sumur: uji bergulir (parameter aktual vs ditahan) + snapshot pengguna."""
+    w = _well(db, wid)
+    step_h, horizon_h = min(max(step_h, 0.5), 12), min(max(horizon_h, 1), 8)
+    res = _validate_well(db, w, step_h, horizon_h)
+    rec, _p = _predictor(db)
+    return {"well": w.name, "model": _model_out(rec), "in_training": bool(rec and w.name in (rec.train_wells or [])),
+            "rolling": _pub(res) if res else None, "snapshots": _snapshots(db, w, horizon_h),
+            "tol": fv.TOL, "target": fv.TARGET, "pwd_offset_ft": _pwd_offset(w)}
+
+
+def _pwd_offset(w: Well) -> dict:
+    secs = [s for s in (w.sections or []) if s.get("pwd_offset_ft") is not None]
+    return {"default": float(get_settings().pwd_offset_ft), "sections": [{"hole_size": s.get("hole_size"), "ft": s["pwd_offset_ft"]} for s in secs]}
+
+
+_ALL_JOBS: dict = {}
+
+
+def _all_job(key: tuple, step_h: float, horizon_h: float) -> None:
+    """Latar belakang: uji bergulir semua sumur ber-PWD (±7 menit untuk 33 sumur, langkah 2 jam)."""
+    from ..db import SessionLocal  # noqa: PLC0415
+    job = _ALL_JOBS[key]
+    db = SessionLocal()
+    try:
+        rec, _p = _predictor(db)
+        train = set((rec.train_wells or []) if rec else [])
+        wells = db.scalars(select(Well).order_by(Well.name)).all()
+        job["total"] = len(wells)
+        per, parts, unseen = [], {"model": [], "actual": [], "hold": []}, {"model": [], "actual": [], "hold": []}
+        for k, w in enumerate(wells):
+            job["done"], job["current"] = k, w.name
+            try:
+                res = _validate_well(db, w, step_h, horizon_h)
+            except Exception:  # noqa: BLE001
+                db.rollback()
+                res = None
+            if not res or not res["n_cuts"]:
+                continue
+            for sc in parts:
+                e = res["scenarios"][sc]["_e"]
+                e = e.assign(cut=e["cut"].astype(str) + f"@{w.id}") if len(e) else e     # jam potong unik antar-sumur
+                parts[sc].append(e)
+                if w.name not in train:
+                    unseen[sc].append(e)
+            per.append({"well_id": w.id, "well": w.name, "n_cuts": res["n_cuts"], "in_training": w.name in train,
+                        **{f"{sc}_reliable_min": res["scenarios"][sc]["reliable_min"] for sc in parts},
+                        **{f"{sc}_beat_min": res["scenarios"][sc]["beat_min"] for sc in parts},
+                        **{f"{sc}_rows": res["scenarios"][sc]["rows"] for sc in parts}})
+        job["result"] = {"model": _model_out(rec), "wells": per, "combined": {sc: fv.combine(v) for sc, v in parts.items()},
+                         "combined_unseen": {sc: fv.combine(v) for sc, v in unseen.items()}, "train_wells": sorted(train),
+                         "step_h": step_h, "horizon_h": horizon_h, "tol": fv.TOL, "target": fv.TARGET,
+                         "finished": pd.Timestamp.now(tz="UTC").isoformat()}
+        job["state"], job["done"] = "done", job["total"]
+    except Exception as e:  # noqa: BLE001
+        job["state"], job["error"] = "error", str(e)[:300]
+    finally:
+        db.close()
+
+
+@router.get("/forecast/validation/all")
+def validation_all(step_h: float = 2.0, horizon_h: float = 4.0, start: bool = False, db: Session = Depends(get_db),
+                   _: User = Depends(current_user)):
+    """Gabungan semua sumur ber-PWD (pasangan error digabung, bukan rata-rata metrik) + gabungan sumur yang tidak ikut
+    data latih model. Dihitung di latar belakang (start=1); panggil ulang untuk progres / hasil."""
+    import threading  # noqa: PLC0415
+    step_h, horizon_h = min(max(step_h, 0.5), 12), min(max(horizon_h, 1), 8)
+    rec, _p = _predictor(db)
+    key = (rec.id if rec else None, step_h, horizon_h)
+    job = _ALL_JOBS.get(key)
+    if start and (job is None or job["state"] in ("done", "error")):
+        job = _ALL_JOBS[key] = {"state": "running", "done": 0, "total": 0, "current": None, "result": (job or {}).get("result"),
+                                "started": pd.Timestamp.now(tz="UTC").isoformat()}
+        threading.Thread(target=_all_job, args=(key, step_h, horizon_h), daemon=True).start()
+    if job is None:
+        return {"state": "idle"}
+    return {k: v for k, v in job.items()}
 
 
 def _spp_last(hist: pd.DataFrame) -> dict | None:
@@ -153,17 +332,9 @@ def _ecd_last(h: pd.DataFrame) -> dict | None:
     return {"ppg": f(e[e.index >= t - pd.Timedelta(minutes=10)].median(), 2), "t": t.isoformat(), "md": f(md.iloc[-1], 0) if len(md) else None}
 
 
-def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
-    """Hitung ramalan; dipakai halaman ECD Forecast dan laporannya (angka di laporan = angka di layar)."""
-    lo, hi, c = _cut(db, w, body.t_cut)
-    plan = [s.model_dump(exclude_none=True) for s in body.plan]
-    total_h = sum(s.get("hours") or 0 for s in plan)
-    cfg = {k: v for k, v in (("every_ft", body.every_ft), ("off_min", body.off_min), ("hole_size", body.hole_size),
-                             ("flow_exp", body.flow_exp), ("pv", body.pv), ("yp", body.yp), ("casing_id", body.casing_id),
-                             ("base", body.base), ("preset", body.preset)) if v is not None}
-    rec, pred = _predictor(db)
-    df = _frame(db, w, c - WARMUP, min(c + timedelta(hours=max(total_h, 1) + 12), hi))
-    hist = df[df.index <= c]
+def _setup(w: Well, hist: pd.DataFrame, c, cfg: dict, strict: bool = True) -> tuple[dict, dict | None, float | None]:
+    """Isian dari data section di jam mulai + string (tally / katalog); dipakai forecast dan validasi lookback."""
+    cfg = dict(cfg)
     # data section aktif di jam mulai mengisi yang tidak dikirim form (ukuran lubang, casing, string, PV/YP, shoe)
     hcol = "hole_reached" if "hole_reached" in hist else "hole_depth"
     sect = sec.section_at(w.sections, float(hist[hcol].dropna().iloc[-1]) if len(hist) and hist[hcol].notna().any() else None, c)
@@ -179,13 +350,29 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
     if str(cfg.get("preset") or "").startswith(hy.TALLY_PREFIX):
         tl_ = tly.by_name(w.tallies, cfg["preset"][len(hy.TALLY_PREFIX):])
         if not tl_:
-            raise HTTPException(400, f"Tally '{cfg['preset'][len(hy.TALLY_PREFIX):]}' tidak ada di sumur ini")
+            raise (HTTPException(400, f"Tally '{cfg['preset'][len(hy.TALLY_PREFIX):]}' tidak ada di sumur ini") if strict else ValueError(f"Tally '{cfg['preset'][len(hy.TALLY_PREFIX):]}' tidak ada di sumur ini"))
         try:
             cfg["_string"] = hy.string_from_tally(tl_)
         except ValueError as e:
-            raise HTTPException(400, str(e)) from None
+            raise (HTTPException(400, str(e)) if strict else ValueError(str(e))) from None
     elif "preset" in cfg and cfg["preset"] not in hy.bd.load_catalog()["presets"]:
-        raise HTTPException(400, f"Preset string '{cfg['preset']}' tidak ada di katalog")
+        raise (HTTPException(400, f"Preset string '{cfg['preset']}' tidak ada di katalog") if strict else ValueError(f"Preset string '{cfg['preset']}' tidak ada di katalog"))
+    return cfg, sect, shoe
+
+
+def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
+    """Hitung ramalan; dipakai halaman ECD Forecast dan laporannya (angka di laporan = angka di layar)."""
+    lo, hi, c = _cut(db, w, body.t_cut)
+    plan = [s.model_dump(exclude_none=True) for s in body.plan]
+    total_h = sum(s.get("hours") or 0 for s in plan)
+    cfg = {k: v for k, v in (("every_ft", body.every_ft), ("off_min", body.off_min), ("hole_size", body.hole_size),
+                             ("flow_exp", body.flow_exp), ("pv", body.pv), ("yp", body.yp), ("casing_id", body.casing_id),
+                             ("base", body.base), ("preset", body.preset)) if v is not None}
+    rec, pred = _predictor(db)
+    df = _frame(db, w, c - WARMUP, min(c + timedelta(hours=max(total_h, 1) + 12), hi))
+    hist = df[df.index <= c]
+    hcol = "hole_reached" if "hole_reached" in hist else "hole_depth"
+    cfg, sect, shoe = _setup(w, hist, c, cfg)
     ver, ppfg = active_ppfg(db, w.id, body.ppfg_version)
     if ver is not None and ver.well_id != w.id:
         raise HTTPException(400, "Versi PPFG bukan milik sumur ini")

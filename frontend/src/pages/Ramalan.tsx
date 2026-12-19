@@ -6,6 +6,7 @@ import { C, ft, LEVEL_COLOR, n, toLocalInput, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, Level, TIP, WellSelect } from "../components/ui";
 import { area, ForecastNumbers, ForecastText, runs, tipRows, WindowChart } from "../components/forecast";
 import { ForecastLive } from "../components/forecastLive";
+import { ForecastValidation } from "../components/forecastValidation";
 import { lang, t } from "../lib/i18n";
 
 type Row = { op: string; hours: string; to_md: string; flow: string; rpm: string; wob: string; rop: string; mw: string };
@@ -283,6 +284,8 @@ export default function Ramalan() {
           </div>
         </>
       )}
+      {/* klien 19 Des: validasi forecast lookback (horizon andal maksimum) */}
+      <ForecastValidation wellId={wellId} />
     </>
   );
 }

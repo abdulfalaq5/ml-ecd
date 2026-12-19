@@ -301,3 +301,21 @@ class TripBenchCache(Base):
     data_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     sig: Mapped[str] = mapped_column(String(64), default="")
     stands: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ForecastSnapshot(Base):
+    """Klien 19 Des (validasi forecast): setiap forecast yang dijalankan di halaman ECD Forecast disimpan, lalu dinilai
+    dengan PWD aktual per horizon (core/fc_validate.score_snapshot)."""
+    __tablename__ = "forecast_snapshots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"), index=True)
+    t_cut: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    horizon_h: Mapped[float] = mapped_column(Float)
+    retro: Mapped[bool] = mapped_column(Boolean, default=False)      # jam mulai di masa lalu (uji coba), bukan ramalan real-time
+    model: Mapped[str] = mapped_column(String(128), default="")
+    plan: Mapped[list] = mapped_column(JSON, default=list)
+    series: Mapped[dict] = mapped_column(JSON, default=dict)          # {t: [...], ecd: [...]} (ecd_circ_all, dengan sambung pipa)
+    ecd_last: Mapped[float | None] = mapped_column(Float, nullable=True)
+    score: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # diisi saat PWD sesudah jam mulai tersedia
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
