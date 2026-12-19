@@ -109,12 +109,18 @@ def _facts(key: str, df: pd.DataFrame, fl: dict, a: pd.Timestamp, b: pd.Timestam
         if pd.notna(wob.loc[i]):
             out.append(_fact("wob", wob.loc[i], "klb", _base(wob, on, a), "baseline", 1))
     elif key == "overpull":
-        i = _peak(hook, mask, seg)
+        # klien 19 Des: overpull per tarikan dari data 2 detik (val / base hanya terisi di bucket kejadian) → nilai
+        # puncak & pick-up 5 tarikan sebelumnya; tanpa itu (detektor bucket) = hookload vs baseline 120 mnt
+        per_pull = int(val.notna().sum()) == int(mask.fillna(False).sum())
+        i = _peak(val if per_pull else hook, mask, seg)
         if i is None:
             return out
-        up = _c(df, "block_vel") < -0.5
-        pu = base.loc[a]
-        out.append(_fact("hookload_pu", hook.loc[i], "klb", pu, "baseline", 0, **_ctx(hook - base, a, hook.loc[i] - pu, up)))
+        if per_pull:
+            out.append(_fact("hookload_pu", val.loc[i], "klb", base.loc[i], "pick_up", 0))
+        else:
+            up = _c(df, "block_vel") < -0.5
+            pu = base.loc[a]
+            out.append(_fact("hookload_pu", hook.loc[i], "klb", pu, "baseline", 0, **_ctx(hook - base, a, hook.loc[i] - pu, up)))
     elif key == "tag":
         i = _peak(wob, mask, seg)
         if i is None:
@@ -187,7 +193,7 @@ K_ID = {"spp": "SPP", "flow_in": "Flow in", "torque": "Torque", "rpm": "RPM", "w
         "off_bottom": "Jarak dari dasar", "ecd_pred": "ECD ⓥ", "ecd": "ECD terukur", "flow_out_pct": "Flow out",
         "active_pit": "Active pit", "stationary_min": "Pipa diam", "overbalance": "Overbalance statis MW − PP",
         "mw": "MW"}
-REF_ID = {"same_flow": "harapan pada flow sama", "baseline": "baseline 60 mnt", "before": "sebelumnya",
+REF_ID = {"pick_up": "pick-up 5 tarikan sebelumnya, data 2 dtk", "same_flow": "harapan pada flow sama", "baseline": "baseline 60 mnt", "before": "sebelumnya",
           "model": "ECD ⓥ", "limit": "batas", "mw": "MW"}
 
 

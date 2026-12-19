@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session
 
-from ..anomaly import detectors
+from ..anomaly import detectors, pulls
 from ..config import get_settings
 from ..ml.pipeline import CAL_LOOKBACK_H, active_model, predict_frame
 from ..ml.readiness import SPIKE_PPG
@@ -79,6 +79,18 @@ def delta_ecd_range(df: pd.DataFrame, t0, t1) -> dict | None:
             "n": int(len(x)), "n_spike": int(spike.sum())}
 
 
+def _pulls(db: Session, wid: int, a: datetime, b: datetime, dp: dict, cb: int) -> list[dict] | None:
+    """Overpull per tarikan dari data 2 detik (klien 19 Des, KOTABATAK: overpull palsu +48 klb dari bucket 30–60 dtk).
+    Hanya bila bucket hitung > 2 dtk; gagal / tanpa data → None (detektor bucket tetap dipakai)."""
+    if cb <= 2:
+        return None
+    try:
+        raw = load_time(db, wid, a, b, bucket_s=2, channels=["hookload", "bit_depth", "rpm", "flow_in"])
+        return pulls.trip_pulls(raw, {"wiper_klb": dp["overpull_klb"], "wiper_warn_klb": 2 * dp["overpull_klb"]})
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def compute(db: Session, well: Well, t0: datetime | None = None, t1: datetime | None = None,
             points: int = 1500, cutoff: datetime | None = None, model: MLModel | None = None,
             ppfg_version: int | None = None, minutes: int | None = None) -> dict:
@@ -98,7 +110,8 @@ def compute(db: Session, well: Well, t0: datetime | None = None, t1: datetime | 
     df = predict_frame(rec, df)
     ver, ppfg = active_ppfg(db, well.id, ppfg_version)
     df = add_margins(df, ppfg, well.shoe_md)
-    det = detectors.run(df, detector_params(db))
+    dp = detector_params(db)
+    det = detectors.run(df, dp, pulls=_pulls(db, well.id, t0 - WARMUP, end, dp, cb))
     df["risk"] = det["score"]
     df = df.join(det["packoff_potential"]) if "packoff_potential" in det else df
     df = classify(df, thresholds(db), det["detections"])

@@ -320,7 +320,7 @@ def episodes(df: pd.DataFrame, fl: dict, p: dict) -> list[dict]:
         groups.append((start, prev))
         for a, b in groups:
             seg = slice(a, b)
-            if (b - a) < mind and key not in ("tag", "influx", "loss"):
+            if (b - a) < mind and key not in ("tag", "influx", "loss") and not (key == "overpull" and p.get("_pulls")):
                 continue
             levels = lvl.loc[seg][mask.loc[seg]]
             level = max(levels, key=lambda x: LEVEL_W.get(x, 0)) if len(levels) else "ADVISORY"
@@ -356,11 +356,37 @@ def risk_score(df: pd.DataFrame, fl: dict) -> pd.Series:
     return (1 - acc).clip(0, 1)
 
 
-def run(df: pd.DataFrame, params: dict | None = None) -> dict:
-    p = {**DEFAULTS, **(params or {})}
+def pulls_flag(df: pd.DataFrame, pulls: list[dict], p: dict) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
+    """Overpull dari data 2 detik per tarikan (anomaly.pulls) dipetakan ke bucket df tempat puncaknya terjadi."""
+    mask = pd.Series(False, index=df.index)
+    lvl = pd.Series("ADVISORY", index=df.index, dtype=object)
+    val = pd.Series(np.nan, index=df.index)
+    base = pd.Series(np.nan, index=df.index)
+    if len(df.index):
+        for e in pulls:
+            if e.get("detector") != "overpull":
+                continue
+            t = pd.Timestamp(e["start"])
+            i = df.index.searchsorted(t, side="right") - 1
+            if i < 0:
+                continue
+            k = df.index[i]
+            amt = e["value"] - e["baseline"]
+            if not mask.loc[k] or amt > val.loc[k] - base.loc[k]:
+                mask.loc[k], val.loc[k], base.loc[k] = True, e["value"], e["baseline"]
+                lvl.loc[k] = "WARNING" if amt >= 2 * p["overpull_klb"] else "ADVISORY"
+    return mask, lvl, val, base
+
+
+def run(df: pd.DataFrame, params: dict | None = None, pulls: list[dict] | None = None) -> dict:
+    """pulls: overpull per tarikan dari data 2 detik (klien 19 Des). Bila diberikan, menggantikan overpull per bucket
+    (bucket ≥ 30 detik mencampur waktu di slips dengan menarik → pick-up "normal" terlalu rendah, overpull palsu)."""
+    p = {**DEFAULTS, **(params or {}), "_pulls": pulls is not None}
     if df.empty:
         return {"detections": [], "score": pd.Series(dtype=float)}
     fl = flags(df, p)
+    if pulls is not None:
+        fl["overpull"] = pulls_flag(df, pulls, p)
     po = packoff_potential(df, fl, p["po_transmission"])
     df = df.assign(spp_excess=po["spp_excess"], ecd_po=po["ecd_po"], ecd_po_hi=po["ecd_po_hi"])
     return {"detections": episodes(df, fl, p), "score": risk_score(df, fl), "flags": fl, "packoff_potential": po}

@@ -330,3 +330,20 @@ def test_trip_pulls_real_overpull():
     ev = cm.trip_pulls(_trip_df(op_at=12, op_klb=25), cm.DEFAULTS, 2)
     assert len(ev) == 1 and ev[0]["detector"] == "overpull" and ev[0]["level"] == "WARNING"
     assert 20 <= ev[0]["value"] - ev[0]["baseline"] <= 27 and 120 <= ev[0]["baseline"] <= 134 and ev[0]["run"] == 2
+
+
+def test_detector_uses_per_pull_overpull():
+    """Klien 19 Des: detektor umum (Live Monitor) memakai overpull per tarikan 2 dtk bila diberikan; bucket 60 dtk
+    mencampur slips & menarik dan tidak lagi menghasilkan overpull palsu."""
+    import pandas as pd  # noqa: PLC0415
+    from app.anomaly import detectors  # noqa: PLC0415
+    raw = _trip_df(op_at=12, op_klb=25)
+    df = raw.resample("60s").mean()
+    df["block_vel"] = df["bit_depth"].diff().fillna(0) / 60
+    pulls = cm.trip_pulls(raw, {"wiper_klb": 10.0, "wiper_warn_klb": 20.0})
+    out = detectors.run(df, None, pulls=pulls)
+    op = [d for d in out["detections"] if d["detector"] == "overpull"]
+    assert len(op) == 1 and op[0]["level"] == "WARNING" and "pick-up 5 tarikan" in op[0]["summary"]
+    none = detectors.run(df, None, pulls=cm.trip_pulls(_trip_df(), {"wiper_klb": 10.0, "wiper_warn_klb": 20.0}))
+    assert not [d for d in none["detections"] if d["detector"] == "overpull"]
+    assert isinstance(pd.Timestamp(op[0]["start"]), pd.Timestamp)
