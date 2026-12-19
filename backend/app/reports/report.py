@@ -21,6 +21,39 @@ KINDS = {"daily": "Laporan Harian ECD", "event": "Laporan Event / Studi Kasus",
          "model": "Laporan Evaluasi Model", "qc": "Laporan QC Data",
          "rathole": "Studi Kasus Rathole (H1–H3)", "blackout": "Uji Metrik ECD ⓥ — Simulasi PWD Blackout",
          "ecd_test": "Uji ECD Prediksi vs Terukur (R²)", "forecast": "Laporan ECD Forecast (Rencana & Margin)"}
+KINDS_EN = {"daily": "Daily ECD Report", "event": "Event / Case Study Report", "model": "Model Evaluation Report", "qc": "Data QC Report",
+            "rathole": "Rathole Case Study (H1–H3)", "blackout": "ECD ⓥ Metric Test — PWD Blackout Simulation",
+            "ecd_test": "Predicted vs Measured ECD Test (R²)", "forecast": "ECD Forecast Report (Plan & Margin)"}
+
+# klien 19 Des: kategori akurasi uji ECD (warna di laporan). Patokan utama MAE dan % titik dalam ±tol; R² tidak dipakai
+# (rendah bila ECD hampir konstan). Bias > BIAS_FLAG = prediksi konsisten terlalu rendah / tinggi.
+GRADE_GOOD = (0.2, 70.0)     # MAE ≤ 0,2 ppg DAN ≥ 70 % titik dalam ±tol
+GRADE_FAIR = (0.4, 40.0)     # MAE ≤ 0,4 ppg ATAU ≥ 40 %
+BIAS_FLAG = 0.2
+
+
+def accuracy_grade(m: dict | None) -> dict | None:
+    """{grade: good | fair | poor, bias_flag} dari metrik (mae, within_tol_pct, bias)."""
+    if not m or m.get("mae") is None:
+        return None
+    mae, w, b = float(m["mae"]), float(m.get("within_tol_pct") or 0), float(m.get("bias") or 0)
+    g = "good" if mae <= GRADE_GOOD[0] and w >= GRADE_GOOD[1] else "fair" if mae <= GRADE_FAIR[0] or w >= GRADE_FAIR[1] else "poor"
+    return {"grade": g, "bias_flag": abs(b) > BIAS_FLAG}
+
+
+GRADE_TXT = {"good": ("Baik", "Good"), "fair": ("Cukup", "Fair"), "poor": ("Perlu perhatian", "Needs attention")}
+
+
+def _grade_txt(m: dict, en: bool) -> str:
+    g = accuracy_grade(m)
+    if not g:
+        return ""
+    t = GRADE_TXT[g["grade"]][1 if en else 0]
+    if g["bias_flag"]:
+        lo = float(m.get("bias") or 0) < 0
+        t += (f"; prediction consistently {'low' if lo else 'high'} (bias {float(m['bias']):+.2f} ppg)" if en
+              else f"; prediksi konsisten {'lebih rendah' if lo else 'lebih tinggi'} (bias {float(m['bias']):+.2f} ppg)")
+    return (" Accuracy: " if en else " Akurasi: ") + t + "."
 
 
 # Aturan state (app/core/features.derive_state), ditulis untuk pembaca laporan. Ambang dari konfigurasi sistem.
@@ -259,6 +292,9 @@ def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None
         frame = r.pop("_frame", None)
         s.update({k: v for k, v in r.items() if k not in ("t0", "t1")})
         s["period"] = [r["t0"], r["t1"]]
+        for m in (s.get("metrics") or {}).values():
+            if isinstance(m, dict):
+                m["grade"] = accuracy_grade(m)
     elif kind == "model":
         m = db.scalar(select(MLModel).where(MLModel.status.in_(["production", "shadow", "candidate"])).order_by(MLModel.id.desc()))
         if m:
@@ -278,6 +314,14 @@ SYSTEM = (
     "Tulis dalam Bahasa Indonesia, 1–2 paragraf pendek, gaya teknis netral. "
     "Gunakan hanya angka yang ada di data ringkasan; jangan menebak penyebab atau memberi perintah operasi. "
     "Sebut ECD prediksi sebagai 'estimasi' bila sumbernya prediksi. Akhiri dengan hal yang perlu diverifikasi engineer."
+)
+
+
+SYSTEM_EN = (
+    "You write a summary paragraph for a drilling ECD monitoring report (PHR). "
+    "Write in English, 1–2 short paragraphs, neutral technical style. "
+    "Use only numbers present in the summary data; do not guess causes or give operational orders. "
+    "Call predicted ECD an 'estimate' when its source is a prediction. End with what the engineer needs to verify."
 )
 
 
@@ -306,7 +350,7 @@ def ai_narrative(summary: dict) -> tuple[str | None, str | None]:
         resp = client.messages.create(
             model=s.ai_model,
             max_tokens=4000,
-            system=SYSTEM,
+            system=SYSTEM_EN if summary.get("lang") == "en" else SYSTEM,
             messages=[{"role": "user", "content": "Data ringkasan (JSON):\n" + json.dumps(slim, ensure_ascii=False, default=str)}],
         )
     except anthropic.AuthenticationError:
@@ -345,6 +389,8 @@ def _top(items: list, key: str, k: int = 3) -> str:
 
 
 def template_narrative(s: dict) -> str:
+    if s.get("lang") == "en":
+        return template_narrative_en(s)
     kind, well = s.get("kind"), s.get("well") or "—"
     per = s.get("period") or [None, None]
     lines: list[str] = []
@@ -489,7 +535,7 @@ def ecd_test_narrative(s: dict) -> list[str]:
         m = (s.get("metrics") or {}).get(k) or {}
         out.append(f"{name}: R² {_n(m.get('r2'), 3)} (korelasi r² {_n(m.get('r2_corr'), 3)}), MAE {_n(m.get('mae'), 3)} ppg, RMSE {_n(m.get('rmse'), 3)}, "
                    f"bias {_n(m.get('bias'), 3)} ppg, {_n(m.get('within_tol_pct'), 1)}% titik dalam ±{tol:g} ppg; garis regresi terukur = "
-                   f"{_n(m.get('slope'), 3)} × prediksi + {_n(m.get('intercept'), 3)}.")
+                   f"{_n(m.get('slope'), 3)} × prediksi + {_n(m.get('intercept'), 3)}." + _grade_txt(m, False))
     yr = s.get("y_range") or [None, None]
     out.append(f"ECD terukur di periode ini {_n(yr[0])}–{_n(yr[1])} ppg (simpangan baku {_n(s.get('y_std'), 3)} ppg)"
                + (f"; {s['n_glitch']} titik ECD terukur > MW + 3 ppg dianggap glitch sensor dan tidak dinilai" if s.get("n_glitch") else "") + ". "
@@ -543,6 +589,192 @@ def blackout_narrative(s: dict) -> list[str]:
     for c in (s.get("caveats") or [])[:3]:
         out.append("Catatan: " + c)
     out.append("Perlu diverifikasi engineer: jendela yang dinilai mewakili operasi yang relevan (bor/sirkulasi), dan error besar dicek terhadap kondisi lubang.")
+    return out
+
+
+# ---------------- narasi otomatis bahasa Inggris (klien 19 Des) ----------------
+LABELS_EN = {"packoff": "SPP rise at same flow (pack-off indication)", "torque": "Torque spike / stall", "overpull": "Overpull P/U",
+             "tag": "Tag / set-down", "ecdv_spike": "ECD ⓥ jump (same flow/RPM/MW)", "residual": "Persistent positive ECD residual",
+             "loss": "Loss indication", "influx": "Influx indication", "differential": "Pipe stationary too long (differential)",
+             "static_mw": "Static MW < lower bound (pumps off)"}
+METHODS_EN = {"bo": "ECD ⓥ blackout (frozen calibration)", "raw": "Raw model (no PWD calibration)", "mw": "ECD = MW (no model)",
+              "live": "Normal ECD ⓥ (with PWD, reference)"}
+
+
+def _top_en(items: list) -> str:
+    cnt: dict = {}
+    for x in items or []:
+        k = LABELS_EN.get(x.get("detector"), x.get("label"))
+        cnt[k] = cnt.get(k, 0) + 1
+    return ", ".join(f"{a} ({b})" for a, b in sorted(cnt.items(), key=lambda t: -t[1])[:3])
+
+
+def template_narrative_en(s: dict) -> str:
+    kind, well = s.get("kind"), s.get("well") or "—"
+    per = s.get("period") or [None, None]
+    L: list[str] = []
+    if kind in ("daily", "event"):
+        if s.get("ecd_mean") is None and not s.get("detections"):
+            return f"No data for well {well} in the selected period."
+        src = "measured" if s.get("ecd_source") == "terukur" else "predicted ⓥ"
+        L.append(f"Well {well}, period " + (f"{_wib(per[0])} – {_wib(per[1])} WIB " if per[0] and per[1] else "default (latest data) ") +
+                 f"({s.get('data_minutes', 0)} min of data). {src.capitalize()} ECD average {_n(s.get('ecd_mean'))} ppg, maximum {_n(s.get('ecd_max'))} ppg.")
+        ppfg = (s.get("ppfg") or "").replace("belum ada PPFG approved", "no approved PPFG")
+        if s.get("margin_up_min") is not None or s.get("margin_low_min") is not None:
+            L.append(f"Minimum margin to FG {_n(s.get('margin_up_min'))} ppg and to PP {_n(s.get('margin_low_min'))} ppg ({ppfg}).")
+        else:
+            L.append(f"Margins to FG / lower bound not computed ({ppfg or 'PPFG not approved'}; pumps off or no ECD in the period).")
+        lv = {k: v for k, v in (s.get("level_minutes") or {}).items() if k != "NORMAL" and v}
+        if lv:
+            L.append("Time above NORMAL: " + ", ".join(f"{k} {v} min" for k, v in lv.items()) + ".")
+        det, af, hid = s.get("detections") or [], s.get("alert_filter") or {}, s.get("detections_hidden") or 0
+        crit = []
+        if af.get("min_level", "ADVISORY") != "ADVISORY":
+            crit.append(f"level {af['min_level']} and above")
+        if af.get("exclude"):
+            crit.append("excluding " + ", ".join(LABELS_EN.get(k, k) for k in af["exclude"]))
+        tail = (f" (report criteria: {'; '.join(crit)}; {hid} other indications not listed)" if crit and hid
+                else f" (report criteria: {'; '.join(crit)})" if crit else "")
+        if det:
+            L.append(f"{len(det)} indications detected{tail}; most frequent: {_top_en(det)}.")
+        elif hid:
+            L.append(f"No indications meet the report criteria{tail}.")
+        else:
+            L.append("No anomaly indications detected in the available data.")
+        ev = s.get("events") or []
+        if ev:
+            L.append(f"Events logged in this period: {len(ev)} ({_top(ev, 'category')}).")
+        L.append(f"Model: {s.get('model') or 'no active model'}.")
+        L.append("To be verified by the engineer: each indication above against rig conditions (returns, cuttings, pits, mud report) before concluding.")
+    elif kind == "model":
+        m = s.get("model")
+        if not m:
+            return "No model to evaluate yet."
+        met = m.get("metrics") or {}
+        ex, ch = met.get("experiments") or {}, met.get("chosen")
+        L.append(f"Model {m.get('name')} (status {m.get('status')}), trained on {', '.join(m.get('train_wells') or []) or '—'}; "
+                 f"blind wells: {', '.join(m.get('blind_wells') or []) or '—'}. Selected algorithm: {ch or '—'} (chosen by {met.get('selection', 'LOWO')}).")
+        base, best = ex.get("mw_only") or {}, ex.get(ch) or {}
+        if best:
+            L.append(f"LOWO MAE {_n((best.get('lowo') or {}).get('mae'), 3)} ppg vs MW-only baseline {_n((base.get('lowo') or {}).get('mae'), 3)} ppg; "
+                     f"blind MAE {_n((best.get('blind') or {}).get('mae'), 3)} ppg vs MW-only {_n((base.get('blind') or {}).get('mae'), 3)} ppg.")
+            bw = best.get("blind_per_well") or {}
+            if bw:
+                L.append("Per blind well: " + "; ".join(f"{w} MAE {_n(v.get('mae'), 3)} (bias {_n(v.get('bias'), 3)})" for w, v in bw.items()) + ".")
+        g = m.get("gates") or {}
+        L.append(f"Promotion gates met {sum(bool(v) for v in g.values())}/6.")
+        L.append("To be verified by the engineer: accuracy per operating state (especially clean-out) and blind wells before promotion.")
+    elif kind == "qc":
+        f = s.get("files") or []
+        bad = [x for x in f if any((q or {}).get("level") in ("warn", "error", "critical") for q in (x.get("qc") or []))]
+        L.append(f"{len(f)} files ingested{' for well ' + well if s.get('well') else ''}, {len(bad)} with QC warnings (warn/error).")
+        if bad:
+            L.append("Example files with findings: " + "; ".join(x.get("file", "") for x in bad[:5]) + ".")
+        L.append("To be verified: QC findings before QC sign-off.")
+    elif kind == "rathole":
+        if s.get("message"):
+            return s["message"]
+        rh, p1, p2 = s.get("rathole") or {}, s.get("phase1") or {}, s.get("phase2") or {}
+        L.append(f"Well {well} (section {s.get('well_section') or '—'}): rathole zone {_n(rh.get('top_md'), 0)}–{_n(rh.get('base_md'), 0)} ft MD "
+                 f"({_n(rh.get('length_ft'), 0)} ft open hole) since {_wib(rh.get('since'))} WIB.")
+        if p1:
+            ir = p1.get("in_rathole_depth") or {}
+            L.append(f"Phase 1 ({_wib(p1.get('t0'))} – {_wib(p1.get('t1'))}, measured ECD available): ECD ⓥ vs measured MAE {_n(p1.get('mae'), 3)} ppg, "
+                     f"bias {_n(p1.get('bias'), 3)} ppg, {_n(p1.get('coverage_pct'), 0)}% of points inside the interval (n={p1.get('n')}). "
+                     + (f"With the bit at rathole depth: MAE {_n(ir.get('mae'), 3)}, bias {_n(ir.get('bias'), 3)}, ECD−MW {_n(ir.get('ecd_minus_mw_med'))} ppg." if ir else ""))
+        if p2:
+            L.append(f"Phase 2 (since {_wib(p2.get('t0'))}): pumps on {_n((p2.get('pump_minutes') or 0) / 60, 1)} h, "
+                     f"{_n((p2.get('rathole_pump_minutes') or 0) / 60, 1)} h in the rathole zone; median ECD ⓥ {_n(p2.get('ecd_pred_med'))} ppg (max {_n(p2.get('ecd_pred_max'))}).")
+        L.append("To be verified by the engineer: indications against the daily drilling report (DDR) and actual hole condition.")
+    elif kind == "blackout":
+        L += _blackout_en(s)
+    elif kind == "ecd_test":
+        L += _ecd_test_en(s)
+    elif kind == "forecast":
+        L += _forecast_en(s)
+    else:
+        return ""
+    return "\n".join(L)
+
+
+def _ecd_test_en(s: dict) -> list[str]:
+    per = s.get("period") or [None, None]
+    out = [f"Predicted vs measured ECD test, well {s.get('well') or '—'}, {_wib(per[0])} – {_wib(per[1])} WIB, model {s.get('model') or '—'}: "
+           f"{s.get('n_points', 0)} valid measured-ECD points (pumps on)."]
+    if s.get("empty"):
+        return out + ["Not enough data to test."]
+    tol = s.get("tol") or 0.2
+    for k, name in (("model", "ECD ⓥ pure model"), ("live", "ECD ⓥ live (PWD-calibrated)")):
+        m = (s.get("metrics") or {}).get(k) or {}
+        out.append(f"{name}: R² {_n(m.get('r2'), 3)} (correlation r² {_n(m.get('r2_corr'), 3)}), MAE {_n(m.get('mae'), 3)} ppg, RMSE {_n(m.get('rmse'), 3)}, "
+                   f"bias {_n(m.get('bias'), 3)} ppg, {_n(m.get('within_tol_pct'), 1)}% of points within ±{tol:g} ppg; regression measured = "
+                   f"{_n(m.get('slope'), 3)} × predicted + {_n(m.get('intercept'), 3)}." + _grade_txt(m, True))
+    yr = s.get("y_range") or [None, None]
+    out.append(f"Measured ECD in this period {_n(yr[0])}–{_n(yr[1])} ppg (standard deviation {_n(s.get('y_std'), 3)} ppg)"
+               + (f"; {s['n_glitch']} measured points > MW + 3 ppg treated as sensor glitches and not scored" if s.get("n_glitch") else "") + ". "
+               "R² measures how well the prediction follows ECD changes; when ECD is nearly constant R² can be low even with a small MAE, so read it with MAE and bias.")
+    d = sorted((x for x in s.get("by_depth") or [] if (x.get("n") or 0) >= 30), key=lambda x: -(x.get("mae") or 0))[:2]
+    if d:
+        out.append("Depth intervals with the largest error: " + "; ".join(f"{x['md_dari']:,}–{x['md_sampai']:,} ft MAE {_n(x.get('mae'), 3)} (bias {_n(x.get('bias'), 3)})" for x in d) + ".")
+    out.append("To be verified by the engineer: large-error points against hole conditions (losses, pack-off, MW changes) and PWD data quality.")
+    return out
+
+
+def _forecast_en(s: dict) -> list[str]:
+    fc, ref = s.get("forecast") or {}, s.get("reference") or {}
+    out = [f"ECD forecast, well {s.get('well') or '—'}, from {_wib(fc.get('start'))} to {_wib(fc.get('end'))} WIB ({_n(fc.get('hours'), 1)} h), "
+           f"{_n(fc.get('md_start'), 0)} → {_n(fc.get('md_end'), 0)} ft MD, {fc.get('connections', 0)} connections. "
+           f"Last-hour reference: MW {_n(ref.get('mw'))} ppg, flow {_n(ref.get('flow'), 0)} gpm, ECD − MW {_n(ref.get('apl'))} ppg."]
+    mx, mg = fc.get("ecd_circ_max"), fc.get("margin_min")
+    if mx:
+        out.append(f"Highest estimated circulating ECD {_n(mx['ecd'])} ppg at {_wib(mx['time'])} WIB at {_n(mx['md'], 0)} ft.")
+    if mg:
+        v = s.get("ppfg") or {}
+        out.append(f"Smallest margin {_n(mg['margin'])} ppg to {mg['kind']} at {_wib(mg['time'])} WIB at {_n(mg['md'], 0)} ft (PPFG v{v.get('version')}, {v.get('status')})"
+                   + (": PPFG not approved, trial only." if v.get("status") != "approved" else "."))
+        first = next(((lv, fc["first"][lv]) for lv in ("CRITICAL", "WARNING", "ADVISORY") if (fc.get("first") or {}).get(lv)), None)
+        out.append(f"Highest level {first[0]}, first at {_wib(first[1]['time'])} WIB at {_n(first[1]['md'], 0)} ft." if first
+                   else "No margin alerts along the plan.")
+    else:
+        out.append("Margin not computed: no PPFG selected or available.")
+    w = s.get("window")
+    if w:
+        a, b = w["start"], w["end"]
+        out.append(f"Plan start → end: ECD {_n(a['ecd'])} → {_n(b['ecd'])} ppg (P10–P90 at end {_n(b['ecd_p10'])}–{_n(b['ecd_p90'])}), ECD − MW {_n(a['apl'])} → {_n(b['apl'])} ppg, "
+                   f"hydrostatic {_n(a['hydrostatic_psi'], 0)} → {_n(b['hydrostatic_psi'], 0)} psi, BHCP {_n(a['bhcp_psi'], 0)} → {_n(b['bhcp_psi'], 0)} psi (TVD {_n(a['tvd'], 0)} → {_n(b['tvd'], 0)} ft).")
+    r = s.get("regression")
+    if r:
+        m = s.get("metrics") or {}
+        out.append(f"Comparison with measured ECD after the start time: R² {_n(r.get('r2'), 3)} (correlation r² {_n(r.get('r2_corr'), 3)}), MAE {_n(r.get('mae'), 3)} ppg, "
+                   f"bias {_n(r.get('bias'), 3)} ppg, n={r.get('n')}; assuming constant ECD, MAE {_n(m.get('mae_persist'), 3)} ppg. "
+                   "R² can be low even with a small MAE when ECD is nearly constant.")
+    out.append("To be verified by the engineer: operation plan, PV/YP, hole size and PPFG before using this as a reference.")
+    return out
+
+
+def _blackout_en(s: dict) -> list[str]:
+    well, tol = s.get("well") or "—", s.get("tol") or 0.2
+    per = s.get("period") or [None, None]
+    m = s.get("metrics") or s.get("overall") or {}
+    bo, raw, mw = m.get("bo") or {}, m.get("raw") or {}, m.get("mw") or {}
+    mod = s.get("model") or {}
+    if s.get("mode") == "sweep":
+        out = [f"PWD blackout sweep, well {well}, {_wib(per[0])} – {_wib(per[1])} WIB: {_n(s.get('length_h'), 1)} h blackouts started every "
+               f"{_n(s.get('step_h'), 1)} h, {s.get('n_windows', 0)} of {s.get('n_starts', 0)} windows scorable (valid measured ECD). "
+               f"Model {mod.get('name', '—')} ({mod.get('status', '—')}), well role {mod.get('well_role', '—')}."]
+    else:
+        out = [f"PWD blackout simulation, well {well}: measured ECD hidden {_wib(per[0])} – {_wib(per[1])} WIB ({_n(s.get('hours'), 1)} h). "
+               f"Model {mod.get('name', '—')} ({mod.get('status', '—')}), well role {mod.get('well_role', '—')}. Original data unchanged."]
+    if bo.get("n"):
+        out.append(f"{METHODS_EN['bo']}: MAE {_n(bo.get('mae'), 3)} ppg, bias {_n(bo.get('bias'), 3)}, P90 |error| {_n(bo.get('p90'), 3)}, "
+                   f"max {_n(bo.get('max_abs'), 2)} ppg; {_n(bo.get('within_tol_pct'), 1)}% of points within ±{tol:g} ppg (n={bo.get('n')}). "
+                   f"Baselines: raw model MAE {_n(raw.get('mae'), 3)}, ECD = MW MAE {_n(mw.get('mae'), 3)} ppg.")
+        if s.get("mode") == "sweep":
+            hz = s.get("horizon_min")
+            out.append(f"Reliable horizon (P90 |error| ≤ {tol:g} ppg continuously from blackout start): " + (f"{hz} minutes." if hz else "not reached from the first bin."))
+    else:
+        out.append("No valid measured ECD in the window to score.")
+    out.append("To be verified by the engineer: the scored windows represent relevant operations (drilling / circulating), and large errors are checked against hole conditions.")
     return out
 
 

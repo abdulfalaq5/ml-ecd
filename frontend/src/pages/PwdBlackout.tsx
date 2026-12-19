@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { C, ft, n, toLocalInput, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, Level, TIP, WellSelect } from "../components/ui";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 
 const METHOD: Record<string, string> = {
   bo: t("ECD ⓥ blackout (kalibrasi beku)"), raw: t("Model mentah (tanpa kalibrasi PWD)"),
@@ -53,7 +53,7 @@ function SaveReport({ body, disabled }: { body: any; disabled?: boolean }) {
   const [msg, setMsg] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true); setMsg(null);
-    try { const r = await api.post("/reports", body); setMsg(t("Tersimpan di Laporan: {p0}", { p0: r.title })); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
+    try { const r = await api.post("/reports", { ...body, lang }); setMsg(t("Tersimpan di Laporan: {p0}", { p0: r.title })); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
   };
   return <span className="row"><button onClick={go} disabled={busy || disabled}>{busy ? t("Memproses…") : t("Simpan sebagai laporan")}</button>{msg && <span className="small muted">{msg}</span>}</span>;
 }

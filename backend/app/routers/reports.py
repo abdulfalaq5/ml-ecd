@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from ..anomaly.detectors import LABELS
 from ..db import get_db
 from ..models import Report, User, Well
-from ..reports.report import KINDS, build_summary, forecast_frame, narrate, to_excel
+from ..reports.report import KINDS, KINDS_EN, build_summary, forecast_frame, narrate, to_excel
 from ..security import audit, current_user, require
 from .monitor import _t
 
@@ -38,6 +38,7 @@ class ReportIn(BaseModel):
     t1: str | None = None
     ai: bool = True  # dipakai hanya bila API key AI diisi; False = paksa tanpa AI
     title: str | None = None
+    lang: str = "id"             # bahasa narasi & judul (klien 19 Des): mengikuti bahasa tampilan
     params: dict | None = None   # blackout: {mode: window|sweep, pre_min, post_min, tol, length_h, step_h, event}
 
 
@@ -64,10 +65,12 @@ def create(body: ReportIn, db: Session = Depends(get_db), u: User = Depends(requ
         raise HTTPException(400, str(e))
     if body.kind == "forecast":
         t0, t1 = _t(summary["period"][0]), _t(summary["period"][1])
+    en = body.lang == "en"
+    summary = {**summary, "lang": "en" if en else "id"}
     narrative, src, note = narrate(summary, body.ai)
     summary = {**summary, "narrative_source": src, "narrative_note": note}
     r = Report(kind=body.kind, well_id=w.id if w else None,
-               title=body.title or f"{KINDS[body.kind]}{' — ' + w.name if w else ''}",
+               title=body.title or f"{(KINDS_EN if en else KINDS)[body.kind]}{' — ' + w.name if w else ''}",
                period_start=t0, period_end=t1, summary=summary, narrative=narrative, created_by=u.username)
     db.add(r)
     audit(db, u.username, "report_create", f"{body.kind} well={w.name if w else '-'} narasi={src}")
@@ -86,6 +89,7 @@ def get(rid: int, db: Session = Depends(get_db), _: User = Depends(current_user)
 class NarrIn(BaseModel):
     narrative: str | None = None
     ai: bool = False
+    lang: str | None = None     # "Buat ulang narasi" dalam bahasa tampilan saat ini
 
 
 @router.post("/{rid}/narrative")
@@ -94,7 +98,9 @@ def narrative(rid: int, body: NarrIn, db: Session = Depends(get_db), u: User = D
     if not r:
         raise HTTPException(404, "Laporan tidak ada")
     if body.ai:  # "Buat ulang narasi": AI bila API key diisi, selain itu templat tanpa AI
-        r.narrative, src, note = narrate(r.summary)
+        sm = {**(r.summary or {}), **({"lang": "en" if body.lang == "en" else "id"} if body.lang else {})}
+        r.summary = sm
+        r.narrative, src, note = narrate(sm)
     else:
         r.narrative, src, note = body.narrative or "", "manual", None
     r.summary = {**(r.summary or {}), "narrative_source": src, "narrative_note": note}  # dict baru → JSON ter-update

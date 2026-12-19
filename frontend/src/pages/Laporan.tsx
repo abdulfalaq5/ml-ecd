@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, Level, TIP } from "../components/ui";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 import { forecastChart, ForecastScatter } from "./Ramalan";
 import { ForecastNumbers, ForecastText, WindowChart } from "../components/forecast";
 import { Logo } from "../components/Logo";
@@ -22,10 +22,10 @@ export default function Laporan() {
   const [narr, setNarr] = useState("");
   const create = async () => {
     setBusy(true); setMsg(null);
-    try { const r = await api.post("/reports", { ...f, well_id: f.kind === "model" ? null : f.well_id, ...(withAlerts ? { params: { alerts: { min_level: minLevel, exclude: excl } } } : {}) }); setSel(r); setNarr(r.narrative); list.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
+    try { const r = await api.post("/reports", { ...f, lang, well_id: f.kind === "model" ? null : f.well_id, ...(withAlerts ? { params: { alerts: { min_level: minLevel, exclude: excl } } } : {}) }); setSel(r); setNarr(r.narrative); list.reload(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
   };
   const open = async (id: number) => { const r = await api.get(`/reports/${id}`); setSel(r); setNarr(r.narrative); };
-  const saveNarr = async (ai: boolean) => { setBusy(true); try { const r = await api.post(`/reports/${sel.id}/narrative`, { narrative: narr, ai }); setSel(r); setNarr(r.narrative); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  const saveNarr = async (ai: boolean) => { setBusy(true); try { const r = await api.post(`/reports/${sel.id}/narrative`, { narrative: narr, ai, lang }); setSel(r); setNarr(r.narrative); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   const s = sel?.summary || {};
   const kinds = list.data?.kinds || {};
   return (
@@ -37,7 +37,7 @@ export default function Laporan() {
           <div className="card">
             <h3>{t("Buat laporan")}</h3>
             <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)" }}>
-              <label className="f">{t("Jenis")}<select style={{ minWidth: 0, width: "100%" }} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(kinds).filter(([k]) => k !== "forecast").map(([k, l]: any) => <option key={k} value={k}>{l}</option>)}</select></label>
+              <label className="f">{t("Jenis")}<select style={{ minWidth: 0, width: "100%" }} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(kinds).filter(([k]) => k !== "forecast").map(([k, l]: any) => <option key={k} value={k}>{t(l)}</option>)}</select></label>
               <label className="f">{t("Sumur")}<select value={f.well_id ?? ""} disabled={f.kind === "model"} onChange={(e) => setF({ ...f, well_id: Number(e.target.value) })}>{wells.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
               <label className="f">{t("Dari (WIB)")}<input type="datetime-local" value={f.t0} onChange={(e) => setF({ ...f, t0: e.target.value })} /></label>
               <label className="f">{t("Sampai (WIB)")}<input type="datetime-local" value={f.t1} onChange={(e) => setF({ ...f, t1: e.target.value })} /></label>
@@ -281,6 +281,23 @@ function ForecastReport({ s }: { s: any }) {
 }
 
 /** Uji regresi ECD prediksi vs terukur (klien 10 Des, "seperti T&D"): R², MAE, bias; scatter & tren. */
+// klien 19 Des: kategori akurasi (sama dengan accuracy_grade di backend/app/reports/report.py)
+const GRADE: Record<string, [string, string, string]> = { good: ["Baik", "#1E8E3E", "#E6F4EA"], fair: ["Cukup", "#B06000", "#FEF3E0"], poor: ["Perlu perhatian", "#C5221F", "#FCE8E6"] };
+function grade(m: any): { g: string; bias: boolean } | null {
+  if (!m || m.mae == null) return null;
+  const w = m.within_tol_pct ?? 0;
+  return { g: m.mae <= 0.2 && w >= 70 ? "good" : m.mae <= 0.4 || w >= 40 ? "fair" : "poor", bias: Math.abs(m.bias ?? 0) > 0.2 };
+}
+function GradeChip({ m, big }: { m: any; big?: boolean }) {
+  const g = grade(m);
+  if (!g) return <span className="muted">—</span>;
+  const [label, fg, bg] = GRADE[g.g];
+  return <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+    <span style={{ background: bg, color: fg, border: `1px solid ${fg}`, borderRadius: 10, padding: big ? "1px 10px" : "0 6px", fontWeight: 600, fontSize: big ? 13 : 11, whiteSpace: "nowrap" }}>{t(label)}</span>
+    {g.bias && <span className="small" style={{ color: fg, whiteSpace: "nowrap" }}>{(m.bias ?? 0) < 0 ? t("bias rendah") : t("bias tinggi")} {n(m.bias, 2)}</span>}
+  </span>;
+}
+
 function EcdTestReport({ s }: { s: any }) {
   if (s.empty) return <p className="small">{s.message}</p>;
   const m = s.metrics || {}, a = m.model || {}, l = m.live || {};
@@ -310,7 +327,7 @@ function EcdTestReport({ s }: { s: any }) {
     series: [["ecd", t("ECD terukur"), "#1B2430"], ["model", t("model murni"), "#7C4DD8"], ["live", t("live (kalibrasi PWD)"), "#E8710A"], ["mw", "MW", "#2F6FD1"]]
       .filter(([k]) => se[k]).map(([k, name, color]) => ({ name, type: "line", showSymbol: false, connectNulls: false, data: ts(k), lineStyle: { width: k === "ecd" ? 1.6 : 1.1, color }, itemStyle: { color } })),
   };
-  const row = (x: any) => <><td className="mono">{x.n}</td><td className="mono"><b>{n(x.r2, 3)}</b></td><td className="mono">{n(x.mae, 3)}</td><td className="mono">{n(x.rmse, 3)}</td><td className="mono">{n(x.bias, 3)}</td><td className="mono">{n(x.within_tol_pct, 1)}%</td></>;
+  const row = (x: any) => <><td className="mono">{x.n}</td><td className="mono"><b>{n(x.r2, 3)}</b></td><td className="mono">{n(x.mae, 3)}</td><td className="mono">{n(x.rmse, 3)}</td><td className="mono">{n(x.bias, 3)}</td><td className="mono">{n(x.within_tol_pct, 1)}%</td><td><GradeChip m={x} /></td></>;
   return (<>
     <div className="small" style={{ marginBottom: 8 }}>{t("Model")} {s.model} · {t("{p0} titik ECD terukur valid (pompa hidup)", { p0: s.n_points })}{s.n_glitch ? <> · {t("{p0} titik glitch (> MW + 3 ppg) tidak dinilai", { p0: s.n_glitch })}</> : null}</div>
     <div className="kpis">
@@ -319,14 +336,19 @@ function EcdTestReport({ s }: { s: any }) {
       <Kpi l={t("MAE model / live")} v={`${n(a.mae, 3)} / ${n(l.mae, 3)}`} s={t("bias {p0} / {p1} ppg", { p0: n(a.bias, 3), p1: n(l.bias, 3) })} />
       <Kpi l={t("Dalam ±{p0} ppg", { p0: tol })} v={`${n(a.within_tol_pct, 1)}% / ${n(l.within_tol_pct, 1)}%`} s={t("ECD terukur {p0}–{p1} ppg, sd {p2}", { p0: n(s.y_range?.[0], 2), p1: n(s.y_range?.[1], 2), p2: n(s.y_std, 3) })} />
     </div>
+    <div className="row" style={{ gap: 14, flexWrap: "wrap", margin: "2px 0 6px" }}>
+      <span className="small"><b>{t("Akurasi model murni:")}</b>{" "}<GradeChip m={a} big /></span>
+      <span className="small"><b>{t("Akurasi live:")}</b>{" "}<GradeChip m={l} big /></span>
+    </div>
+    <p className="small muted" style={{ marginTop: 0 }}>{t("Kategori akurasi: Baik = MAE ≤ 0,2 ppg dan ≥ 70% titik dalam ±0,2; Cukup = MAE ≤ 0,4 ppg atau ≥ 40% titik; selain itu Perlu perhatian. Tanda bias bila prediksi rata-rata meleset > 0,2 ppg ke satu arah. R² tidak dipakai untuk warna (rendah bila ECD hampir konstan).")}</p>
     <div className="grid" style={{ gridTemplateColumns: "minmax(280px, 1fr) 2fr" }}>
       <EChart option={scOpt} height={340} /><EChart option={tsOpt} height={340} />
     </div>
-    <table style={{ marginTop: 8 }}><thead><tr><th>{t("Metode")}</th><th>n</th><th>R²</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>±{tol}</th><th>{t("Regresi terukur = a·prediksi + b")}</th></tr></thead>
+    <table style={{ marginTop: 8 }}><thead><tr><th>{t("Metode")}</th><th>n</th><th>R²</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>±{tol}</th><th>{t("Akurasi")}</th><th>{t("Regresi terukur = a·prediksi + b")}</th></tr></thead>
       <tbody>{(s.metrics_table || []).map((x: any) => <tr key={x.metode}><td>{x.metode}</td>{row(x)}<td className="mono">{x.slope != null ? `${n(x.slope, 3)} · ${n(x.intercept, 3)}` : "—"}</td></tr>)}</tbody></table>
     {[["by_day", t("Per hari (model murni)"), "hari"], ["by_depth", t("Per interval kedalaman bit (model murni)"), "md"], ["by_state", t("Per state operasi (model murni)"), "state"]].map(([k, title, c]) => s[k]?.length > 0 && (
       <div key={k}><h3 style={{ marginTop: 12 }}>{title}</h3>
-        <table><thead><tr><th>{c === "md" ? t("Interval (ft)") : c === "hari" ? t("Hari (WIB)") : t("State")}</th><th>n</th><th>R²</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>±{tol}</th></tr></thead>
+        <table><thead><tr><th>{c === "md" ? t("Interval (ft)") : c === "hari" ? t("Hari (WIB)") : t("State")}</th><th>n</th><th>R²</th><th>MAE</th><th>RMSE</th><th>{t("Bias")}</th><th>±{tol}</th><th>{t("Akurasi")}</th></tr></thead>
           <tbody>{s[k].map((x: any, i: number) => <tr key={i}><td>{c === "md" ? `${ft(x.md_dari)}–${ft(x.md_sampai)}` : x[c]}</td>{row(x)}</tr>)}</tbody></table></div>))}
     <p className="note">{t("R² = 1 − SSE/SST: seberapa baik prediksi mengikuti naik-turun ECD terukur (1 = sempurna, 0 = sama dengan rata-rata, negatif = lebih buruk dari rata-rata, biasanya karena bias). Bila ECD hampir konstan, R² bisa rendah walau MAE kecil. Model murni = kemampuan model tanpa PWD; live = yang tampil di Live Monitor (dikalibrasi ke PWD terakhir).")}</p>
   </>);

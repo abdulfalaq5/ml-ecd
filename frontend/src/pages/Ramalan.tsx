@@ -6,7 +6,7 @@ import { C, ft, LEVEL_COLOR, n, toLocalInput, wib } from "../lib/fmt";
 import { AX, EChart, Err, Kpi, Level, TIP, WellSelect } from "../components/ui";
 import { area, ForecastNumbers, ForecastText, runs, tipRows, WindowChart } from "../components/forecast";
 import { ForecastLive } from "../components/forecastLive";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 
 type Row = { op: string; hours: string; to_md: string; flow: string; rpm: string; wob: string; rop: string; mw: string };
 const KEYS = ["hours", "to_md", "flow", "rpm", "wob", "rop", "mw"] as const;
@@ -100,7 +100,7 @@ export default function Ramalan() {
   /** Laporan dari hitungan yang sedang tampil (bukan isian yang sudah diubah tapi belum dihitung) */
   const saveReport = async () => {
     setBusy(t("menyimpan laporan…")); setErr(null);
-    try { const r = await api.post("/reports", { kind: "forecast", well_id: wellId, params: sent }); setSaved(r.title); }
+    try { const r = await api.post("/reports", { kind: "forecast", well_id: wellId, params: sent, lang }); setSaved(r.title); }
     catch (e: any) { setErr(e.message); }
     setBusy("");
   };
