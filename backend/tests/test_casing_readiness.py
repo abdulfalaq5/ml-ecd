@@ -222,3 +222,24 @@ def test_realtime_rec08_gr_mapped_to_bit_minus_offset():
     assert d["source"] == "realtime" and d["gr_curve"] == "GR" and d["offset_ft"] == 45
     assert d["md_min"] == 3210 - 45 and d["md_max"] == 3278 - 45
     assert d["gr"][0] == 65.0 and d["res_curve"] is None
+
+
+def test_phase_preliminary_until_bha_reaches_surface():
+    assert cm.phase([]) == "pre"
+    assert cm.phase([{"kind": "wiper", "to_surface": False}]) == "pre"
+    assert cm.phase([{"kind": "wiper", "to_surface": True}]) == "post"
+
+
+def test_tight_spot_status_per_run():
+    """Klien 19 Des: BHA bor → BHA HO; overpull di run 1 yang tidak muncul lagi di run 2 = bersih; muncul di keduanya = berulang."""
+    runs = [{"kind": "wiper", "bit_min": 300, "bit_max": 5700, "label": "Wiper trip / POOH (BHA bor)"},
+            {"kind": "wiper", "bit_min": 380, "bit_max": 5699, "label": "Trip dari permukaan (BHA / DP)"}]
+    tx = lambda i, e: i  # noqa: E731
+    st, txt = cm._run_status([{"run": 1}, {"run": 1}], runs, 4000, 4100, tx)
+    assert st == "cleared" and "bersih di run 2" in txt
+    st, txt = cm._run_status([{"run": 1}, {"run": 2}], runs, 4000, 4100, tx)
+    assert st == "repeat" and "berulang" in txt
+    st, _ = cm._run_status([{"run": 2}], runs, 4000, 4100, tx)
+    assert st == "new"
+    st, _ = cm._run_status([{"run": 1}], runs[:1], 4000, 4100, tx)
+    assert st == ""

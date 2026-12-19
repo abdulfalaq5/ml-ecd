@@ -435,10 +435,41 @@ def split_runs(bit: pd.Series, shoe: float) -> list[dict]:
         first = not runs and seg.index[0] == b.index[0]
         casing = not first and step is not None and CASING_STEP[0] <= step <= CASING_STEP[1]
         runs.append({"start": iso(seg.index[0]), "end": iso(seg.index[-1]), "bit_min": round(float(seg.min())), "bit_max": round(float(seg.max())),
-                     "step_ft": step, "open_hole": bool(seg.max() > shoe + 20),
+                     "step_ft": step, "open_hole": bool(seg.max() > shoe + 20), "to_surface": bool(seg.index[-1] < b.index[-1]),
                      "auto": "casing" if casing else "wiper",
                      "label": "Wiper trip / POOH (BHA bor)" if first else ("RIH casing" if casing else "Trip dari permukaan (BHA / DP)")})
     return runs
+
+
+def phase(runs: list[dict] | None) -> str:
+    """Klien 19 Des: "Preliminary prior to POOH" selama rangkaian bor belum sampai permukaan setelah TD;
+    "Post POOH" setelah sampai permukaan (atau sudah ada run casing)."""
+    return "post" if any(r.get("to_surface") or r.get("kind") == "casing" for r in runs or []) else "pre"
+
+
+def _run_status(ev: list[dict], runs: list[dict] | None, a: float, b: float, tx) -> tuple[str, str]:
+    """Tight spot per run trip BHA (klien 19 Des: BHA bor → BHA HO/TCB → casing): bersih di run berikutnya / berulang.
+    Run dihitung hanya bila bit melewati interval itu. Kembali (status, teks)."""
+    rr = [(i + 1, r) for i, r in enumerate(runs or []) if r.get("kind") == "wiper" and r.get("bit_min", 0) <= a and r.get("bit_max", 0) >= b]
+    if not rr:
+        return "", ""
+    cnt = {i: sum(1 for x in ev if x.get("run") == i) for i, _ in rr}
+    hit = [i for i, _ in rr if cnt[i]]
+    lab = {"Wiper trip / POOH (BHA bor)": ("POOH BHA bor", "POOH drilling BHA"), "Trip dari permukaan (BHA / DP)": ("trip BHA", "BHA trip")}
+    parts = "; ".join(f"run {i} ({tx(*lab.get(r.get('label'), (r.get('label'), r.get('label'))))}) {cnt[i]}×" for i, r in rr)
+    last = rr[-1][0]
+    if len(rr) == 1 or not hit:
+        st = ""
+    elif len(hit) >= 2 and last in hit:
+        st = "repeat"
+    elif last not in hit:
+        st = "cleared"
+    else:
+        st = "new"
+    note = {"repeat": tx(" → berulang: prioritas saat RIH casing.", " → repeated: priority when running casing."),
+            "cleared": tx(f" → bersih di run {last}.", f" → clean on run {last}."),
+            "new": tx(f" → baru muncul di run {last}.", f" → new on run {last}."), "": "."}[st]
+    return st, tx(" Per run: ", " Per run: ") + parts + note
 
 
 def plan_tracks(plan: pd.DataFrame, shoe: float, td: float, o: dict) -> tuple[dict, dict]:
@@ -480,7 +511,8 @@ def smooth_dls(md: np.ndarray, dl: np.ndarray, window: float) -> np.ndarray:
 def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.DataFrame, ppfg: pd.DataFrame,
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
             vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id",
-            casing_events: list[dict] | None = None, surge_in: dict | None = None, pooh_in: dict | None = None) -> dict:
+            casing_events: list[dict] | None = None, surge_in: dict | None = None, pooh_in: dict | None = None,
+            runs: list[dict] | None = None) -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
     en = lang == "en"
     tx = (lambda i, e: e) if en else (lambda i, e: i)
@@ -647,10 +679,17 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         ev = [x for x in wp if z["a"] <= x["md"] <= z["b"]]
         mx = max(ev, key=amt)
         lst = ", ".join(f"{amt(x):.0f} @ {x['md']:,.0f}" for x in sorted(ev, key=lambda x: x["md"])[:6])
-        alerts.append(_al("wiper", "WARNING" if amt(mx) >= o["wiper_warn_klb"] else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
-                          tx(f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
-                             f"{len(ev)}× overpull / set-down after TD, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).")
-                          + _litho(tracks.get("log"), z["a"], z["b"], o, tx), R["wiper"], mag=amt(mx) / 10))
+        st, rtxt = _run_status(ev, runs, z["a"], z["b"], tx)
+        lvl = "WARNING" if amt(mx) >= o["wiper_warn_klb"] or st == "repeat" else "ADVISORY"
+        if st == "cleared":
+            lvl = "ADVISORY"
+        al = _al("wiper", lvl, max(z["a"], shoe), min(z["b"], td),
+                 tx(f"{len(ev)}× overpull / set-down setelah TD, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
+                    f"{len(ev)}× overpull / set-down after TD, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).")
+                 + rtxt + _litho(tracks.get("log"), z["a"], z["b"], o, tx), R["wiper"],
+                 mag=amt(mx) / 10 * {"repeat": 1.5, "cleared": 0.5}.get(st, 1.0))
+        al["run_status"] = st or None
+        alerts.append(al)
 
     # --- POOH setelah TD (klien 19 Des): kecepatan per stand vs batas swab, hole fill dari trip tank
     if pooh_in:

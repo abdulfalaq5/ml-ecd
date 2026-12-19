@@ -29,6 +29,9 @@ const CUT_LABEL: Record<string, string> = {
 };
 /** klien 17 Des: judul halaman / peta / PowerPoint */
 export const PAGE_TITLE = "Post-Drilling Wellbore Quality & Casing Readiness Assessment";
+// klien 19 Des: sebelum rangkaian bor sampai permukaan setelah TD = preliminary; sesudahnya = post POOH
+export const PAGE_TITLE_PRE = "Preliminary Prior to POOH – Wellbore Quality & Casing Readiness Assessment";
+export const PAGE_TITLE_POST = "Post POOH – Wellbore Quality & Casing Readiness Assessment";
 const PLAN_C = "#00A651";     // warna plan (inklinasi & DLS): kontras dengan aktual biru tua / hitam
 /** ISO → "YYYY-MM-DDTHH:MM" WIB untuk input datetime-local */
 const toWibInput = (iso?: string | null) => (iso ? new Date(new Date(iso).getTime() + 7 * 3600e3).toISOString().slice(0, 16) : "");
@@ -159,7 +162,7 @@ export default function CasingMap() {
   const hidden = zones.length - shown.length;
 
   const ctally = init?.casing_tallies?.find((x: any) => x.name === inp?.casing_tally);
-  const heading = PAGE_TITLE;
+  const heading = res?.phase === "pre" ? PAGE_TITLE_PRE : res?.phase === "post" ? PAGE_TITLE_POST : PAGE_TITLE;
   const subhead = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} casing`;
   const facts = useMemo(() => res ? summary(res) : [], [res]);
   const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);

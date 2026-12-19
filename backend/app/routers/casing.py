@@ -174,8 +174,11 @@ def _detections(db: Session, w: Well, shoe: float, td: float, win: dict | None =
         t = pd.Timestamp(d["start"])
         if t_td is None or t < t_td or t > win["end"] or d["detector"] not in ("overpull", "tag"):
             continue
-        run = next((x for x in runs if pd.Timestamp(x["start"]) <= t <= pd.Timestamp(x["end"]) + timedelta(minutes=2)), None)
+        ri = next((i for i, x in enumerate(runs) if pd.Timestamp(x["start"]) <= t <= pd.Timestamp(x["end"]) + timedelta(minutes=2)), None)
+        run = runs[ri] if ri is not None else None
         kind = run["kind"] if run else "wiper"
+        if run:
+            d = {**d, "run": ri + 1}
         (wiper if kind == "wiper" else casing if kind == "casing" else []).append(d)
         if run:
             run.setdefault("n", {"overpull": 0, "tag": 0})[d["detector"]] += 1
@@ -420,11 +423,12 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
                      casing_events=casing, surge_in=(si := _surge_in(w, body)),
-                     pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None)
+                     pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None, runs=runs)
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}
     out["runs"] = runs
+    out["phase"] = cm.phase(runs) if win and win["td"] is not None else "pre"
     out["plan"] = _plan_out(w.well_plan)
     return out
 
