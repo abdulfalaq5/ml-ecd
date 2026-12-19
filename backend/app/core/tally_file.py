@@ -43,7 +43,7 @@ TYPES = (("hwdp", re.compile(r"hwdp|heavy\s*weight", re.I)), ("bitsub", re.compi
          ("xo", re.compile(r"x-?\s*over|cross\s*over|\bxo\b", re.I)), ("dc", re.compile(r"\bdc\b|drill\s*collar|nmdc|\bcollar\b", re.I)))
 UNI_FRAC = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8"}
 SIZE_RX = r"(\d{1,2}(?:\.\d+)?)(?:\s*[- ]\s*(\d{1,2})\s*/\s*(\d{1,2}))?\s*(?:\"|''|'|”|in\b|inch)"
-WELL_LABEL = re.compile(r"^\s*(common\s*well\s*name|legal\s*well\s*name|well\s*name|nama\s*sumur)\s*:?\s*$", re.I)
+WELL_LABEL = re.compile(r"^\s*(common\s*well\s*name|legal\s*well\s*name|well\s*name|nama\s*sumur|well\s*no\.?)\s*:?\s*$", re.I)
 BIT_WORD = re.compile(r"\bbit\b|pdc|tricone|rock\s*bit", re.I)
 SHOE_WORD = re.compile(r"shoe", re.I)
 PIPE_TOP = re.compile(r"\b(dp|drill\s*pipe|hwdp)\b", re.I)
@@ -228,6 +228,11 @@ def _well_names(df: pd.DataFrame, upto: int) -> list[str]:
     return names
 
 
+def _subseq(short: str, long: str) -> bool:
+    it = iter(long)
+    return all(ch in it for ch in short)
+
+
 def _well_key(s: str) -> tuple[list[str], set[int]]:
     return re.findall(r"[a-z]+", s.lower()), {int(x) for x in re.findall(r"\d+", s)}
 
@@ -242,6 +247,9 @@ def same_well(sheet_names: list[str], well: str) -> bool | None:
         if _norm(s) == _norm(well):
             return True
         if wl and wn and any(t.startswith(wl[0]) or wl[0].startswith(t) for t in sl if len(t) >= 3) and wn & sn:
+            return True
+        # singkatan rig: 'KTB583' ~ 'KOTABATAK 00583' (huruf berurutan, huruf pertama sama, nomor sama)
+        if wl and wn and any(len(t) >= 3 and t[0] == wl[0][0] and _subseq(t, wl[0]) for t in sl) and wn & sn:
             return True
     return False
 
@@ -269,6 +277,40 @@ def _header(df: pd.DataFrame) -> tuple[int, dict, bool] | None:
     return None
 
 
+def _unstack(df: pd.DataFrame, r0: int, col: dict) -> pd.DataFrame:
+    """Tally casing rig (klien 19 Des, KTB583): tabel dipecah jadi beberapa blok berdampingan
+    'NO | CT | LENGTH | COLLAR | ACCLTV' ×3 → blok disusun ke bawah, kolom kunci tiap blok dipetakan ke kolom blok pertama."""
+    if "joint" not in col or "length" not in col:
+        return df
+    hdr = [_cell(x) for x in df.iloc[r0].tolist()]
+    js = [c for c, t in enumerate(hdr) if t and KEYS["joint"].match(t)]
+    starts = [j for k, j in enumerate(js) if any(KEYS["length"].search(hdr[c] or "") for c in range(j + 1, js[k + 1] if k + 1 < len(js) else len(hdr)))]
+    if len(starts) < 2 or starts[0] != col["joint"]:
+        return df
+    w = starts[1] - starts[0]
+    body = df.iloc[r0 + 1:]
+    # tabel berakhir di baris ringkasan ('2 EA CT', 'NOTE :', 'TOTAL'): catatan di bawahnya (no. casing tidak dipakai, dll.) bukan joint
+    end_rx = re.compile(r"\bea\s+ct\b|^\s*note\b|^\s*total\b", re.I)
+    cut = next((i for i, (_, r) in enumerate(body.iterrows()) if any(end_rx.search(_cell(x)) for x in r.tolist()[:starts[-1] + 1])), None)
+    if cut is not None:
+        body = body.iloc[:cut]
+    rows = []
+    for k, j in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else min(len(hdr), j + w)
+        pos = {}
+        for key, c0 in col.items():
+            hit = next((c for c in range(j, end) if hdr[c] and KEYS[key].search(hdr[c]) and not SKIP.search(hdr[c])), None)
+            pos[key] = hit if hit is not None else (j + c0 - starts[0] if j + c0 - starts[0] < end else None)
+        for _, r in body.iterrows():
+            new = [np.nan] * df.shape[1]
+            for key, c0 in col.items():
+                if pos[key] is not None:
+                    new[c0] = r.iloc[pos[key]]
+            rows.append(new)
+    head = df.iloc[:r0 + 1].copy()
+    return pd.concat([head, pd.DataFrame(rows, columns=df.columns)], ignore_index=True)
+
+
 def _top_text(df: pd.DataFrame, upto: int) -> str:
     vals = df.iloc[:upto].astype(str).to_numpy().ravel().tolist()
     return " ".join(v for v in vals if v and v.lower() != "nan")
@@ -281,6 +323,7 @@ def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | N
     if not h:
         return None
     r0, col, metric = h
+    df = _unstack(df, r0, col)
     top = _top_text(df, r0)
     body = df.iloc[r0 + 1:]
     jt_col_is_joint = "joint" in col and bool(re.match(r"^\s*(jt|jts|jnt|joint)", _cell(df.iloc[r0, col["joint"]]), re.I))
@@ -295,11 +338,18 @@ def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | N
     m = re.search(r"(\d{2,3}(?:\.\d+)?)\s*(?:ppf|lb/ft|#/ft|lbs?/ft|#)", top, re.I)
     if m:
         head_ppf = float(m.group(1))
+    # ID casing tertulis di kepala lembar, mis. 'Csg ID 6.306 Inch' (tally casing rig)
+    head_id = None
+    for r in range(min(r0, len(df))):
+        cells = [_cell(x) for x in df.iloc[r].tolist()]
+        for c, txt in enumerate(cells):
+            if re.match(r"^\s*(csg|casing)\s*i\.?d\.?\s*:?\s*$", txt, re.I):
+                head_id = next((num(v) for v in cells[c + 1:c + 4] if num(v)), None)
     grade = re.search(r"\b([JKLNPQ]-?\d{2,3}|P-?110|C-?\d{2,3}|T-?95)\b", top)
     comps = []
     for _, row in body.iterrows():
         g = lambda k: row[col[k]] if k in col and col[k] in row.index else None  # noqa: E731
-        if re.search(r"\b(total|remaining|prepared\s*by|jumlah|grand)\b", " ".join(_cell(x) for x in row.tolist()[:8]), re.I):
+        if re.search(r"\b(total|remaining|prepared\s*by|jumlah|grand)\b|\bea\s+ct\b|^\s*note\b", " ".join(_cell(x) for x in row.tolist()[:8]), re.I):
             continue                                    # baris ringkasan di bawah tabel (Total Run Casing, Remaining, …)
         ln = num(g("length"))
         nm = str(g("name") or "").strip()
@@ -372,6 +422,8 @@ def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | N
             c["od"] = j_od
         if c["ppf"] is None and is_casing:
             c["ppf"] = head_ppf or j_ppf
+        if c["id"] is None and is_casing and head_id and c["od"] and 0.6 * c["od"] < head_id < c["od"]:
+            c["id"] = head_id
         if c["id"] is None and is_casing:
             c["id"] = casing_id(c["od"], c["ppf"]) or casing_id(c["od"], j_ppf)
         if c["id"] is None and c["od"] and not is_casing:
@@ -379,6 +431,10 @@ def _sheet(df: pd.DataFrame, label: str, fname: str, well: str = "") -> dict | N
             near = min((x for x in look if x["id"] and x["id"] < c["od"]), key=lambda x: abs(x["od"] - c["od"]), default=None)
             c["id"] = pipe_id(kind_of(c["name"]), c["od"]) or (near["id"] if near and abs(near["od"] - c["od"]) <= 0.75 else (2.8125 if c["od"] >= 6 else 2.25 if c["od"] >= 4.5 else round(c["od"] * 0.55, 3)))
             guess.append(c["name"])
+    if is_casing and head_id:
+        api = casing_id(head_od or j_od, head_ppf or j_ppf)
+        if api and abs(api - head_id) > 0.02:
+            warn.append(f"ID casing di kepala lembar {head_id:g}\" berbeda dari ID API {api:g}\" untuk {head_ppf or j_ppf:g} ppf: dipakai {head_id:g}\", periksa")
     if guess:
         uniq = list(dict.fromkeys(guess))
         warn.append(f"ID {len(guess)} komponen diperkirakan (tidak tertulis di tally): " + ", ".join(uniq[:6]) + (" …" if len(uniq) > 6 else "") + " — periksa")

@@ -154,3 +154,29 @@ def test_tally_linked_to_section_by_bit_size_and_time():
     assert tly.for_hole(ts, 12.25, pd.Timestamp("2026-11-05", tz="UTC")) is None
     assert tly.for_hole(ts, 8.5)["name"] == "C" and tly.for_hole(ts, 17.5) is None and tly.for_hole(None, 8.5) is None
     assert tly.pwd_offset(ts[0]) == 34.0
+
+
+def test_casing_tally_three_blocks_side_by_side():
+    """Klien 19 Des (KTB583): tabel 'NO | CT | LENGTH | COLLAR | ACCLTV' ×3 berdampingan, catatan di bawah, singkatan sumur."""
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+    from app.core import tally_file as tf  # noqa: PLC0415
+    rows = [["7\" CASING TALLY SHEET"] + [None] * 14,
+            ["RIG : BDSI#21", "WELL  No :", "KTB583", None, None, None, None, None, None, None, None, None, None, None, None],
+            ["Size", 7, "inch", "Weight", 23, "ppf", "Csg ID", 6.306, "Inch", None, None, None, None, None, None],
+            ["NO", "CT", "LENGTH", "COLLAR", "ACCLTV"] * 2 + ["NO", None, "LENGTH", "COLLAR", "ACCLTV"],
+            ["jts", None, "feet", "depth", "depth"] * 3]
+    n = 4
+    for i in range(n):
+        a = ["FS" if i == 0 else i, None, 1.45 if i == 0 else 38.7, np.nan, np.nan]
+        b = [n + i, None, 38.6, np.nan, np.nan]
+        c = [2 * n + i, None, 38.5 if i < 2 else None, np.nan, np.nan]
+        rows.append(a + b + c)
+    rows.append(["2 EA CT", None, 2102.2, None, None, " EA CT", None, 2206.1, None, None, "3 EA CT", None, 1394.2, None, None])
+    rows.append(["NOTE :", None, 149, None, None] + [None] * 10)
+    t = tf._sheet(pd.DataFrame(rows, dtype=object), "FS 5699", "tally.xlsx", "KOTABATAK 00583")
+    c = t["components"]
+    assert [x["name"] for x in c][:2] == ["FS", "Joint 1"] and len(c) == 4 + 4 + 2
+    assert abs(t["summary"]["length_ft"] - (1.45 + 3 * 38.7 + 4 * 38.6 + 2 * 38.5)) < 0.1
+    assert all(x["id"] == 6.306 for x in c) and t["other_well"] is False
+    assert tf.same_well(["KTB571"], "KOTABATAK 00583") is False and tf.same_well(["KTB583"], "KOTABATAK 00583") is True
