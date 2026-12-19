@@ -35,7 +35,7 @@ DEFAULTS = {
     "loss_margin": 1.5,                          # ppg; FG − MW < margin (statis)
     "ecd_fg_margin": 0.5,                        # ppg; FG − ECD terukur saat bor < margin
     "dls_adv": 3.0, "dls_warn": 5.0,             # °/100 ft
-    "wiper_klb": 15.0, "wiper_warn_klb": 25.0,   # klb overpull / set-down setelah TD (ADVISORY / WARNING)
+    "wiper_klb": 10.0, "wiper_warn_klb": 20.0,   # klb overpull / set-down setelah TD (ADVISORY / WARNING); klien 19 Des: = detektor (10, WARNING 2×)
     "hole_min_n": 3,                             # indikasi pack-off / torque / overpull berdekatan (atau satu CRITICAL)
     "cluster_gap": 150.0, "min_zone": 30.0,      # ft
     "break_circ_ft": 1000.0,                     # jarak usulan break circulation
