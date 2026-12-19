@@ -152,16 +152,16 @@ def _runs(db: Session, wid: int, shoe: float, win: dict) -> list[dict]:
 
 
 def _detections(db: Session, w: Well, shoe: float, td: float, win: dict | None = None,
-                kinds: dict | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+                kinds: dict | None = None) -> tuple[list[dict], list[dict], list[dict], list[dict], dict]:
     """Indikasi saat bor (awal → TD), lalu overpull/tag setelah TD dibagi per run: wiper (BHA bor, cleanout / HO),
     RIH casing (dipisah), atau tidak dipakai. Jenis run otomatis dari jarak sambungan; `kinds` {start run ISO: jenis} menimpa."""
     win = win or windows(db, w, shoe, td)
     if not win:
-        return [], [], [], []
+        return [], [], [], [], {}
     try:
         r = compute(db, w, t0=(win["start"] - timedelta(minutes=1)).to_pydatetime(), t1=win["end"].to_pydatetime(), points=500)
     except Exception:  # noqa: BLE001
-        return [], [], [], []
+        return [], [], [], [], {}
     dets = [] if r.get("empty") else r["detections"]
     t_td = win["td"]
     drilling = [d for d in dets if pd.Timestamp(d["start"]) >= win["start"] and not (t_td is not None and pd.Timestamp(d["start"]) >= t_td)]
@@ -169,20 +169,34 @@ def _detections(db: Session, w: Well, shoe: float, td: float, win: dict | None =
     for x in runs:
         k = (kinds or {}).get(x["start"])
         x["kind"] = k if k in cm.RUN_KINDS else x["auto"]
+    # klien 19 Des: overpull / set-down setelah TD dihitung ulang per tarikan dari data 2 detik (detektor umum memakai
+    # rata-rata 60 detik untuk rentang ini → pick-up "normal" bercampur waktu di slips, overpull palsu +48 klb)
+    frames = _run_frames(db, w, runs)
+    o = cm.DEFAULTS
     wiper, casing = [], []
-    for d in dets:
-        t = pd.Timestamp(d["start"])
-        if t_td is None or t < t_td or t > win["end"] or d["detector"] not in ("overpull", "tag"):
+    for i, x in enumerate(runs):
+        x.setdefault("n", {"overpull": 0, "tag": 0})
+        if x["kind"] not in ("wiper", "casing") or i not in frames:
             continue
-        ri = next((i for i, x in enumerate(runs) if pd.Timestamp(x["start"]) <= t <= pd.Timestamp(x["end"]) + timedelta(minutes=2)), None)
-        run = runs[ri] if ri is not None else None
-        kind = run["kind"] if run else "wiper"
-        if run:
-            d = {**d, "run": ri + 1}
-        (wiper if kind == "wiper" else casing if kind == "casing" else []).append(d)
-        if run:
-            run.setdefault("n", {"overpull": 0, "tag": 0})[d["detector"]] += 1
-    return drilling, wiper, casing, runs
+        ev = cm.trip_pulls(frames[i], o, i + 1)
+        (wiper if x["kind"] == "wiper" else casing).extend(ev)
+        for d in ev:
+            x["n"][d["detector"]] += 1
+    return drilling, wiper, casing, runs, frames
+
+
+def _run_frames(db: Session, w: Well, runs: list[dict]) -> dict[int, pd.DataFrame]:
+    """Data 2 detik tiap run setelah TD yang dipakai (wiper / casing): overpull / set-down per tarikan, POOH, RIH casing."""
+    from ..core.data import load_time        # noqa: PLC0415
+    out = {}
+    for i, x in enumerate(runs):
+        if x.get("kind") not in ("wiper", "casing"):
+            continue
+        df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=2,
+                       channels=["hookload", "bit_depth", "hole_depth", "flow_in", "rpm", "trip_tank"])
+        if not df.empty:
+            out[i] = df
+    return out
 
 
 def drill_hours(db: Session, wid: int, shoe: float, td: float, t_from=None) -> dict | None:
@@ -316,17 +330,19 @@ def delete_log(wid: int, lid: int, db: Session = Depends(get_db), u: User = Depe
     return {"ok": True}
 
 
-def _casing_in(db: Session, w: Well, runs: list[dict]) -> tuple[list[pd.DataFrame], dict | None]:
+def _casing_in(db: Session, w: Well, runs: list[dict], frames: dict | None = None) -> tuple[list[pd.DataFrame], dict | None]:
     """Run casing: data 2 detik → (data 10 detik untuk alert casing tertahan, joint TIH dari trip performance untuk
     kecepatan aktual RIH casing vs batas surge). Klien 19 Des."""
     from ..core import trips as tp           # noqa: PLC0415
     from ..core.data import load_time        # noqa: PLC0415
     held, joints = [], []
-    for x in runs:
+    for i, x in enumerate(runs):
         if x.get("kind") != "casing":
             continue
-        df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=2,
-                       channels=["hookload", "bit_depth", "hole_depth", "flow_in"])
+        df = (frames or {}).get(i)
+        if df is None:
+            df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=2,
+                           channels=["hookload", "bit_depth", "hole_depth", "flow_in"])
         if df.empty:
             continue
         held.append(df[["hookload", "bit_depth", "flow_in"]].resample("10s").mean().dropna(how="all"))
@@ -338,18 +354,20 @@ def _casing_in(db: Session, w: Well, runs: list[dict]) -> tuple[list[pd.DataFram
     return held, ({"joints": joints} if joints else None)
 
 
-def _pooh_in(db: Session, w: Well, runs: list[dict], si: dict | None) -> dict | None:
+def _pooh_in(db: Session, w: Well, runs: list[dict], si: dict | None, frames: dict | None = None) -> dict | None:
     """Stand TOH di run wiper / POOH BHA setelah TD (trip performance, 2 detik) + trip tank, untuk analisa POOH."""
     from ..core import trips as tp           # noqa: PLC0415
     from ..core.data import load_time        # noqa: PLC0415
     stands, tts = [], []
     k = 0
-    for x in runs:
+    for i, x in enumerate(runs):
         if x.get("kind") != "wiper":
             continue
         a, b = pd.Timestamp(x["start"]), pd.Timestamp(x["end"])
-        df = load_time(db, w.id, a.to_pydatetime(), b.to_pydatetime(), bucket_s=2,
-                       channels=["hookload", "bit_depth", "hole_depth", "flow_in", "trip_tank"])
+        df = (frames or {}).get(i)
+        if df is None:
+            df = load_time(db, w.id, a.to_pydatetime(), b.to_pydatetime(), bucket_s=2,
+                           channels=["hookload", "bit_depth", "hole_depth", "flow_in", "trip_tank"])
         if df.empty:
             continue
         try:
@@ -440,13 +458,13 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
         raise HTTPException(400, "Start / stop time tidak terbaca (format tanggal & jam)")
     if win and win["end"] <= win["start"]:
         raise HTTPException(400, "Stop time harus setelah start time")
-    drilling, wiper, casing, runs = _detections(db, w, body.shoe, body.td, win, body.run_kinds) if body.events and win else ([], [], [], [])
+    drilling, wiper, casing, runs, frames = _detections(db, w, body.shoe, body.td, win, body.run_kinds) if body.events and win else ([], [], [], [], {})
     out = cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
                      casing_events=casing, surge_in=(si := _surge_in(w, body)),
-                     pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None, runs=runs,
-                     held_in=(ci := _casing_in(db, w, runs) if body.events and runs else ([], None))[0], rih_in=ci[1])
+                     pooh_in=_pooh_in(db, w, runs, si, frames) if body.events and runs else None, runs=runs,
+                     held_in=(ci := _casing_in(db, w, runs, frames) if body.events and runs else ([], None))[0], rih_in=ci[1])
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}

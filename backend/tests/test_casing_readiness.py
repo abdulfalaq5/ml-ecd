@@ -303,3 +303,30 @@ def test_rih_check_flags_joints_above_surge_limit():
     over = [x for x in tracks["rih"]["joints"] if x["over"]]
     assert [x["md"] for x in over] == [5400]          # 117 ft/mnt > ±44; 5440 pompa; 5480 lambat (19,5)
     assert st["rih"]["n"] == 4 and st["rih"]["pump"] == 1 and len(al) == 1 and al[0]["type"] == "rih_fast" and al[0]["level"] == "WARNING"
+
+
+def _trip_df(op_at: int | None = None, op_klb: float = 25.0):
+    """POOH 2 detik: tiap stand 60 dtk di slips (26 klb) lalu 50 dtk menarik 127 klb, 93 ft; stand `op_at` +op_klb."""
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+    t, md, rows = pd.Timestamp("2026-12-16T08:00Z"), 4200.0, []
+    rng = np.random.default_rng(1)
+    for k in range(20):
+        for _ in range(30):
+            rows.append((t, md, 26 + rng.normal(0, 0.5))); t += pd.Timedelta(seconds=2)
+        for j in range(25):
+            md -= 93 / 25
+            extra = op_klb if (k == op_at and 8 <= j <= 16) else 0.0
+            rows.append((t, md, 127 + extra + rng.normal(0, 0.8))); t += pd.Timedelta(seconds=2)
+    return pd.DataFrame(rows, columns=["ts", "bit_depth", "hookload"]).set_index("ts")
+
+
+def test_trip_pulls_no_false_overpull_from_slips():
+    """Klien 19 Des: rata-rata 60 dtk mencampur slips & menarik → overpull palsu +48. Per tarikan 2 dtk: tidak ada."""
+    assert cm.trip_pulls(_trip_df(), cm.DEFAULTS, 2) == []
+
+
+def test_trip_pulls_real_overpull():
+    ev = cm.trip_pulls(_trip_df(op_at=12, op_klb=25), cm.DEFAULTS, 2)
+    assert len(ev) == 1 and ev[0]["detector"] == "overpull" and ev[0]["level"] == "WARNING"
+    assert 20 <= ev[0]["value"] - ev[0]["baseline"] <= 27 and 120 <= ev[0]["baseline"] <= 134 and ev[0]["run"] == 2
