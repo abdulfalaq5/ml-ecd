@@ -511,8 +511,10 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
     series[first].markArea = series[first].markArea ? series[first].markArea : zoneArea(gi);
     // top formasi / casing point dari wellplan (kolom Comments), garis tipis di semua track, nama di track paling atas
     if ((T.markers || []).length) series.push({ type: "line", xAxisIndex: gi, yAxisIndex: gi, data: [], markLine: { symbol: "none", silent: true, data: T.markers.map((m: any, k: number) => ({ xAxis: m.md,
-      lineStyle: { color: m.kind === "casing" ? "#2E75B6" : "#9C7A3C", type: "dotted", width: 1 },
-      label: gi === 0 && mkLabel[k] ? { show: true, formatter: m.name, position: "insideEndTop", fontSize: 8, color: m.kind === "casing" ? "#2E75B6" : "#7A5C26" } : { show: false } })) } });
+      // klien 19 Des: garis top formasi hitam & lebih tebal supaya jelas di atas arsir zona
+      lineStyle: m.kind === "casing" ? { color: "#2E75B6", type: "dashed", width: 1.5 } : { color: "#111111", type: "solid", width: 1.3, opacity: 0.85 },
+      label: gi === 0 && mkLabel[k] ? { show: true, formatter: m.name, position: "insideEndTop", fontSize: 9, fontWeight: 600, color: m.kind === "casing" ? "#2E75B6" : "#111111",
+        backgroundColor: "rgba(255,255,255,0.75)", padding: [1, 2] } : { show: false } })) } });
     if (row.key === "cal") series.push({ type: "line", xAxisIndex: gi, yAxisIndex: gi, data: [], markArea: zoneArea(gi) });
   });
   // klien 19 Des: legend 3 baris menimpa track pertama & nama sumbu bertumpuk. Tinggi plot ikut jumlah track (±78 px per
