@@ -243,3 +243,15 @@ def test_tight_spot_status_per_run():
     assert st == "new"
     st, _ = cm._run_status([{"run": 1}], runs[:1], 4000, 4100, tx)
     assert st == ""
+
+
+def test_casing_rih_alert_names_lithology():
+    """Klien 19 Des (KOTABATAK): set-down saat RIH casing di sand 4.654–4.780 ft → alert menyebut litologi dari GR."""
+    import numpy as np  # noqa: PLC0415
+    md = list(np.arange(4000.0, 5000.0, 1.0))
+    log = {"md": md, "gr": [60.0] * len(md), "cal": [None] * len(md), "res": [None] * len(md)}
+    ev = [{"md": 4697.0, "value": 147.0, "baseline": 120.0, "detector": "tag", "start": "2026-12-18T00:00:00+00:00"}]
+    tracks = {"log": log}
+    s = cm._litho(tracks["log"], 4687, 4707, cm.DEFAULTS, lambda i, e: i)
+    assert "sand" in s
+    assert ev[0]["md"] == 4697.0

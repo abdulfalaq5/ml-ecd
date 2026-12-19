@@ -703,8 +703,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         lst = ", ".join(f"{amt(x):.0f} @ {x['md']:,.0f}" for x in sorted(ev, key=lambda x: x["md"])[:6])
         alerts.append(_al("casing_rih", "WARNING" if amt(mx) >= o["wiper_warn_klb"] else "ADVISORY", max(z["a"], shoe - 50), min(z["b"], td),
                           tx(f"{len(ev)}× set-down / overpull saat RIH casing, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
-                             f"{len(ev)}× set-down / overpull while running casing, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''})."),
-                          R["casing_rih"], mag=amt(mx) / 10))
+                             f"{len(ev)}× set-down / overpull while running casing, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).")
+                          + _litho(tracks.get("log"), z["a"], z["b"], o, tx), R["casing_rih"], mag=amt(mx) / 10))
 
     alerts = [a for a in alerts if a["b"] > a["a"]]
     if en:
