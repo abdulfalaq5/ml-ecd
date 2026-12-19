@@ -29,8 +29,10 @@ from . import forecast as fc
 
 BINS = [(0, 30), (30, 60), (60, 120), (120, 240)]       # menit sesudah T
 BIN_LABEL = {(0, 30): "0–30 mnt", (30, 60): "30–60 mnt", (60, 120): "1–2 jam", (120, 240): "2–4 jam"}
-TOL = 0.2
-TARGET = 0.8      # horizon andal: ≥ 80 % dalam ±0,2 ppg; horizon unggul: juga MAE < ECD tetap
+TOL = 0.2         # bawaan; klien 19 Des: bisa diubah (target ditetapkan Engineering/RTO PHR)
+TARGET = 0.8      # horizon andal: ≥ 80 % dalam ±toleransi; horizon unggul: juga MAE < ECD tetap
+TOLS = (0.05, 0.1, 0.2)   # selalu ditampilkan berdampingan. PWD KOTABATAK (pompa stabil, ±1 bacaan/mnt): rentang 10 mnt
+                          # median 0,11 ppg, p90 0,23 → di bawah ±0,1 lebih banyak mengukur fluktuasi PWD
 
 
 def valid_pwd(df: pd.DataFrame) -> pd.Series:
@@ -51,8 +53,8 @@ def errors(t_cut: pd.Timestamp, pred: pd.Series, y: pd.Series, last: float, hori
                          "persist": last})
 
 
-def metrics(e: pd.DataFrame) -> list[dict]:
-    """MAE, RMSE, bias, R², % dalam ±0,2 per bin horizon, dan pembanding ECD tetap."""
+def metrics(e: pd.DataFrame, tol: float = TOL) -> list[dict]:
+    """MAE, RMSE, bias, R², % dalam ±tol (dan ±0,05 / ±0,1 / ±0,2) per bin horizon, dan pembanding ECD tetap."""
     out = []
     for a, b in BINS:
         x = e[(e["lead"] > a) & (e["lead"] <= b)]
@@ -62,18 +64,20 @@ def metrics(e: pd.DataFrame) -> list[dict]:
             sst = float(((x["y"] - x["y"].mean()) ** 2).sum())
             row.update(mae=round(float(d.abs().mean()), 3), rmse=round(float(np.sqrt((d ** 2).mean())), 3), bias=round(float(d.mean()), 3),
                        r2=round(1 - float((d ** 2).sum()) / sst, 3) if sst > 1e-9 else None,
-                       within=round(float((d.abs() <= TOL).mean()), 3),
-                       mae_persist=round(float(dp.abs().mean()), 3), within_persist=round(float((dp.abs() <= TOL).mean()), 3))
+                       within=round(float((d.abs() <= tol + 1e-9).mean()), 3),
+                       mae_persist=round(float(dp.abs().mean()), 3), within_persist=round(float((dp.abs() <= tol + 1e-9).mean()), 3),
+                       within_t={f"{t:g}": round(float((d.abs() <= t + 1e-9).mean()), 3) for t in TOLS},
+                       within_t_persist={f"{t:g}": round(float((dp.abs() <= t + 1e-9).mean()), 3) for t in TOLS})
         out.append(row)
     return out
 
 
-def reliable_horizon(rows: list[dict], beat: bool = False) -> int:
+def reliable_horizon(rows: list[dict], beat: bool = False, target: float = TARGET) -> int:
     """Menit horizon terpanjang (berurutan dari awal) dengan ≥ TARGET dalam ±0,2 ppg (beat=True: juga MAE < ECD tetap);
     0 = tidak ada. ECD yang sangat stabil membuat "ECD tetap" hampir sempurna, jadi kedua ukuran ditampilkan terpisah."""
     h = 0
     for r in rows:
-        if r.get("mae") is None or r["within"] < TARGET or (beat and r["mae"] >= r["mae_persist"]):
+        if r.get("mae") is None or r["within"] < target or (beat and r["mae"] >= r["mae_persist"]):
             break
         h = r["to_min"]
     return h
@@ -153,17 +157,20 @@ def rolling(df: pd.DataFrame, predict, survey: pd.DataFrame | None, cfg_for, ste
     out = {"n_cuts": len(per_cut), "skipped": skipped, "step_h": step_h, "horizon_h": horizon_h, "cuts": per_cut, "scenarios": {}}
     for sc, lst in errs.items():
         e = pd.concat(lst, ignore_index=True) if lst else pd.DataFrame(columns=["lead", "y", "p", "persist", "cut"])
-        rows = metrics(e)
-        out["scenarios"][sc] = {"rows": rows, "reliable_min": reliable_horizon(rows), "beat_min": reliable_horizon(rows, True), "_e": e}
+        out["scenarios"][sc] = {**summarize(e), "_e": e}
     return out
 
 
-def combine(parts: list[pd.DataFrame]) -> dict:
+def summarize(e: pd.DataFrame, tol: float = TOL, target: float = TARGET) -> dict:
+    rows = metrics(e, tol)
+    return {"rows": rows, "reliable_min": reliable_horizon(rows, False, target), "beat_min": reliable_horizon(rows, True, target)}
+
+
+def combine(parts: list[pd.DataFrame], tol: float = TOL, target: float = TARGET) -> dict:
     """Gabungan beberapa sumur (pasangan error digabung, bukan rata-rata metrik)."""
     e = pd.concat([p for p in parts if p is not None and len(p)], ignore_index=True) if any(p is not None and len(p) for p in parts) else \
         pd.DataFrame(columns=["lead", "y", "p", "persist", "cut"])
-    rows = metrics(e)
-    return {"rows": rows, "reliable_min": reliable_horizon(rows), "beat_min": reliable_horizon(rows, True)}
+    return summarize(e, tol, target)
 
 
 def score_snapshot(series: dict, t_cut: pd.Timestamp, y: pd.Series, last: float | None, horizon_h: float) -> dict | None:

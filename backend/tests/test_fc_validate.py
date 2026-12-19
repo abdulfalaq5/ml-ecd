@@ -48,3 +48,14 @@ def test_score_snapshot():
     sc = fv.score_snapshot(series, t0, y, 10.3, 4.0)
     assert sc is not None and abs(sc["mae"] - 0.05) < 1e-6 and abs(sc["mae_persist"] - 0.3) < 1e-6
     assert fv.score_snapshot(series, t0, y.iloc[:0], 10.3, 4.0) is None
+
+
+def test_tolerance_and_target_parameters():
+    e = _e(err=0.08, persist_err=0.15)
+    r2 = fv.summarize(e, 0.2, 0.8)
+    r05 = fv.summarize(e, 0.05, 0.8)
+    assert r2["rows"][0]["within"] > r05["rows"][0]["within"]
+    assert set(r2["rows"][0]["within_t"]) == {"0.05", "0.1", "0.2"}
+    assert r2["rows"][0]["within_t"]["0.2"] == r2["rows"][0]["within"]
+    assert r2["reliable_min"] == 240 and r05["reliable_min"] == 0
+    assert fv.summarize(e, 0.1, 0.99)["reliable_min"] <= fv.summarize(e, 0.1, 0.5)["reliable_min"]

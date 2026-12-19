@@ -188,12 +188,13 @@ def _validate_well(db: Session, w: Well, step_h: float, horizon_h: float) -> dic
     return res
 
 
-def _pub(res: dict) -> dict:
+def _pub(res: dict, tol: float = fv.TOL, target: float = fv.TARGET) -> dict:
+    """Ringkasan publik; metrik dihitung ulang dari pasangan error (toleransi / target bisa diubah tanpa uji ulang)."""
     return {**{k: v for k, v in res.items() if k != "scenarios"},
-            "scenarios": {k: {kk: vv for kk, vv in v.items() if kk != "_e"} for k, v in res["scenarios"].items()}}
+            "scenarios": {k: fv.summarize(v["_e"], tol, target) for k, v in res["scenarios"].items()}}
 
 
-def _snapshots(db: Session, w: Well, horizon_h: float) -> dict:
+def _snapshots(db: Session, w: Well, horizon_h: float, tol: float = fv.TOL, target: float = fv.TARGET) -> dict:
     """Nilai snapshot yang belum lengkap; hasil: daftar + metrik gabungan per horizon (real-time & uji coba)."""
     snaps = db.scalars(select(ForecastSnapshot).where(ForecastSnapshot.well_id == w.id).order_by(ForecastSnapshot.t_cut.desc()).limit(300)).all()
     _lo, hi = time_range(db, w.id)
@@ -229,20 +230,22 @@ def _snapshots(db: Session, w: Well, horizon_h: float) -> dict:
         rows.append({"id": x.id, "t_cut": pd.Timestamp(x.t_cut).isoformat(), "horizon_h": x.horizon_h, "retro": x.retro, "model": x.model,
                      "created_by": x.created_by, "created_at": x.created_at.isoformat() if x.created_at else None,
                      "mae": s_.get("mae"), "mae_persist": s_.get("mae_persist"), "covered_min": s_.get("covered_min"), "complete": s_.get("complete")})
-    return {"n": len(snaps), "list": rows[:100], "live": fv.combine(parts["live"]), "retro": fv.combine(parts["retro"]),
+    return {"n": len(snaps), "list": rows[:100], "live": fv.combine(parts["live"], tol, target), "retro": fv.combine(parts["retro"], tol, target),
             "n_live": sum(1 for x in snaps if not x.retro), "n_scored": sum(1 for x in snaps if (x.score or {}).get("pairs"))}
 
 
 @router.get("/{wid}/forecast/validation")
-def validation(wid: int, step_h: float = 1.0, horizon_h: float = 4.0, db: Session = Depends(get_db), _: User = Depends(current_user)):
+def validation(wid: int, step_h: float = 1.0, horizon_h: float = 4.0, tol: float = fv.TOL, target: float = fv.TARGET,
+               db: Session = Depends(get_db), _: User = Depends(current_user)):
     """Validasi forecast lookback satu sumur: uji bergulir (parameter aktual vs ditahan) + snapshot pengguna."""
     w = _well(db, wid)
     step_h, horizon_h = min(max(step_h, 0.5), 12), min(max(horizon_h, 1), 8)
+    tol, target = min(max(tol, 0.01), 1.0), min(max(target, 0.5), 0.99)
     res = _validate_well(db, w, step_h, horizon_h)
     rec, _p = _predictor(db)
     return {"well": w.name, "model": _model_out(rec), "in_training": bool(rec and w.name in (rec.train_wells or [])),
-            "rolling": _pub(res) if res else None, "snapshots": _snapshots(db, w, horizon_h),
-            "tol": fv.TOL, "target": fv.TARGET, "pwd_offset_ft": _pwd_offset(w)}
+            "rolling": _pub(res, tol, target) if res else None, "snapshots": _snapshots(db, w, horizon_h, tol, target),
+            "tol": tol, "target": target, "tols": list(fv.TOLS), "pwd_offset_ft": _pwd_offset(w)}
 
 
 def _pwd_offset(w: Well) -> dict:
@@ -280,12 +283,9 @@ def _all_job(key: tuple, step_h: float, horizon_h: float) -> None:
                 if w.name not in train:
                     unseen[sc].append(e)
             per.append({"well_id": w.id, "well": w.name, "n_cuts": res["n_cuts"], "in_training": w.name in train,
-                        **{f"{sc}_reliable_min": res["scenarios"][sc]["reliable_min"] for sc in parts},
-                        **{f"{sc}_beat_min": res["scenarios"][sc]["beat_min"] for sc in parts},
-                        **{f"{sc}_rows": res["scenarios"][sc]["rows"] for sc in parts}})
-        job["result"] = {"model": _model_out(rec), "wells": per, "combined": {sc: fv.combine(v) for sc, v in parts.items()},
-                         "combined_unseen": {sc: fv.combine(v) for sc, v in unseen.items()}, "train_wells": sorted(train),
-                         "step_h": step_h, "horizon_h": horizon_h, "tol": fv.TOL, "target": fv.TARGET,
+                        "_e": {sc: res["scenarios"][sc]["_e"] for sc in parts}})
+        job["_raw"] = {"per": per, "parts": parts, "unseen": unseen}
+        job["result"] = {"model": _model_out(rec), "train_wells": sorted(train), "step_h": step_h, "horizon_h": horizon_h,
                          "finished": pd.Timestamp.now(tz="UTC").isoformat()}
         job["state"], job["done"] = "done", job["total"]
     except Exception as e:  # noqa: BLE001
@@ -295,7 +295,8 @@ def _all_job(key: tuple, step_h: float, horizon_h: float) -> None:
 
 
 @router.get("/forecast/validation/all")
-def validation_all(step_h: float = 2.0, horizon_h: float = 4.0, start: bool = False, db: Session = Depends(get_db),
+def validation_all(step_h: float = 2.0, horizon_h: float = 4.0, start: bool = False, tol: float = fv.TOL, target: float = fv.TARGET,
+                   db: Session = Depends(get_db),
                    _: User = Depends(current_user)):
     """Gabungan semua sumur ber-PWD (pasangan error digabung, bukan rata-rata metrik) + gabungan sumur yang tidak ikut
     data latih model. Dihitung di latar belakang (start=1); panggil ulang untuk progres / hasil."""
@@ -305,12 +306,24 @@ def validation_all(step_h: float = 2.0, horizon_h: float = 4.0, start: bool = Fa
     key = (rec.id if rec else None, step_h, horizon_h)
     job = _ALL_JOBS.get(key)
     if start and (job is None or job["state"] in ("done", "error")):
-        job = _ALL_JOBS[key] = {"state": "running", "done": 0, "total": 0, "current": None, "result": (job or {}).get("result"),
+        job = _ALL_JOBS[key] = {"state": "running", "done": 0, "total": 0, "current": None, "result": (job or {}).get("result"), "_raw": (job or {}).get("_raw"),
                                 "started": pd.Timestamp.now(tz="UTC").isoformat()}
         threading.Thread(target=_all_job, args=(key, step_h, horizon_h), daemon=True).start()
     if job is None:
         return {"state": "idle"}
-    return {k: v for k, v in job.items()}
+    tol, target = min(max(tol, 0.01), 1.0), min(max(target, 0.5), 0.99)
+    out = {k: v for k, v in job.items() if k != "_raw"}
+    raw = job.get("_raw")
+    if raw and out.get("result"):        # metrik dihitung dari pasangan error dengan toleransi / target yang diminta
+        wells = []
+        for w in raw["per"]:
+            sm = {sc: fv.summarize(e, tol, target) for sc, e in w["_e"].items()}
+            wells.append({k: v for k, v in w.items() if k != "_e"} | {f"{sc}_reliable_min": v["reliable_min"] for sc, v in sm.items()}
+                         | {f"{sc}_beat_min": v["beat_min"] for sc, v in sm.items()} | {f"{sc}_rows": v["rows"] for sc, v in sm.items()})
+        out["result"] = {**out["result"], "wells": wells, "tol": tol, "target": target, "tols": list(fv.TOLS),
+                         "combined": {sc: fv.combine(v, tol, target) for sc, v in raw["parts"].items()},
+                         "combined_unseen": {sc: fv.combine(v, tol, target) for sc, v in raw["unseen"].items()}}
+    return out
 
 
 def _spp_last(hist: pd.DataFrame) -> dict | None:
