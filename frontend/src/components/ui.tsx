@@ -21,7 +21,7 @@ const SUP = [["0", "Overview", "/"], ["R", t("Laporan"), "/laporan"], ["S", t("P
 export const ADMIN_PAGES = ["/model", "/pengaturan", "/panduan"];
 // klien 19 Des: menu yang tidak terpakai disembunyikan supaya dashboard ringkas. Halaman tetap ada (bisa dibuka lewat
 // alamatnya); hapus path dari daftar ini untuk menampilkannya lagi.
-export const HIDDEN_PAGES = ["/anomali", "/blackout", "/laporan"];
+export const HIDDEN_PAGES = ["/anomali", "/blackout"];   // Laporan tetap (klien 19 Des: uji regresi ECD)
 const visible = ([, , h]: string[]) => !HIDDEN_PAGES.includes(h);
 
 /** Ganti password sendiri untuk akun User (halaman Pengaturan hanya untuk Admin). */
