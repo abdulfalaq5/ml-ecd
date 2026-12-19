@@ -35,6 +35,9 @@ import pandas as pd
 from ..config import get_settings
 
 DEFAULTS = {
+    "move_ft_s": 0.3,           # hookload vs depth: sampel dihitung bila bit bergerak > 0,3 ft/dtk searah trip
+    "move_min_n": 3,            # minimal sampel bergerak per stand
+    "hk_base_n": 5,             # median pick-up / slack-off = median bergulir 5 stand (urut kedalaman) di trip yang sama
     "off_bottom_ft": 100.0,     # bit minimal sejauh ini di atas dasar lubang
     "slip_margin_klb": 15.0,    # ambang in-slip = berat block + x (maks; string ringan memakai ½ berat string)
     "slip_margin_min_klb": 3.0, # batas bawah margin (noise hookload in-slip ±2 klb)
@@ -119,12 +122,23 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     t = d.index.to_series()
     brk = (ins != ins.shift()) | (t.diff().dt.total_seconds() > p["gap_s"])
     g = brk.cumsum()
-    grp = d.assign(ins=ins, off=off, hk=hk, t=t).groupby(g)
+    # klien 20 Des (hookload vs depth): hookload hanya saat pipa bergerak searah trip (naik = TOH, turun = TIH);
+    # awal angkat dari slips / pengereman tidak ikut, jadi max = overpull dan min = set-down saat jalan
+    # bergerak = bit berpindah sebelum DAN sesudah sampel (KOTABATAK 14 Des 19:02:42: hookload 46,6 klb saat slips dipasang,
+    # bit masih tercatat turun 0,6 ft dalam 2 dtk → bukan set-down)
+    dt = t.diff().dt.total_seconds()
+    vb = d["bit_depth"].diff() / dt
+    vf = (d["bit_depth"].shift(-1) - d["bit_depth"]) / dt.shift(-1)
+    m = p["move_ft_s"]
+    hk_up, hk_dn = hk.where((vb < -m) & (vf < -m)), hk.where((vb > m) & (vf > m))
+    grp = d.assign(ins=ins, off=off, hk=hk, t=t, hk_up=hk_up, hk_dn=hk_dn).groupby(g)
     seg = pd.DataFrame({
         "a": grp["t"].first(), "b": grp["t"].last(), "ins": grp["ins"].first(),
         "bit0": grp["bit_depth"].first(), "bit1": grp["bit_depth"].last(),
         "bit_rng": grp["bit_depth"].max() - grp["bit_depth"].min(),
         "off": grp["off"].mean() > 0.9, "hk": grp["hk"].median(), "flow": grp["flow_in"].median(),
+        "up_med": grp["hk_up"].median(), "up_max": grp["hk_up"].max(), "up_n": grp["hk_up"].count(),
+        "dn_med": grp["hk_dn"].median(), "dn_min": grp["hk_dn"].min(), "dn_n": grp["hk_dn"].count(),
     })
     # durasi: sampai sampel pertama segmen berikutnya (bila bersambung), jadi tidak bergantung resolusi
     nxt = seg["a"].shift(-1)
@@ -166,11 +180,43 @@ def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
         md0 = float(prev["bit1"]) if prev is not None and (r["a"] - prev["b"]).total_seconds() <= p["gap_s"] else float(r["bit0"])
         if not ok_move[i]:
             md0 = float(r["bit0"])
-        rows.append({"t": r["a"], "t_in": prev["a"] if in_s is not None else None, "dir": "TIH" if r["dbit"] > 0 else "TOH",
+        tih = r["dbit"] > 0
+        mv_n = int(r["dn_n"] if tih else r["up_n"])
+        mv_ok = mv_n >= p["move_min_n"]
+        rows.append({"hk_mv": round(float(r["dn_med"] if tih else r["up_med"]), 1) if mv_ok else None,
+                     "hk_ext": round(float(r["dn_min"] if tih else r["up_max"]), 1) if mv_ok else None, "hk_n": mv_n,
+                     "t": r["a"], "t_in": prev["a"] if in_s is not None else None, "dir": "TIH" if tih else "TOH",
                      "md": float(r["bit1"]), "ft": round(abs(float(r["bit1"]) - md0), 1), "in_s": in_s, "out_s": float(r["dur"]),
                      "stop_before": stop, "hk": round(float(r["hk"]), 1),
                      "pumping": bool(pd.notna(r["flow"]) and r["flow"] > get_settings().flow_min_gpm)})
     return pd.DataFrame(rows)
+
+
+def hook_excess(st: pd.DataFrame, p: dict) -> pd.DataFrame:
+    """Per trip (urut kedalaman): median pick-up (TOH) / slack-off (TIH) = median bergulir `hk_base_n` stand dari
+    hookload saat bergerak; kelebihan per stand: TOH overpull = max − median, TIH set-down = median − min (klb, ≥ 0)."""
+    st = st.copy()
+    st["hk_base"], st["hk_xs"] = np.nan, np.nan
+    if "hk_mv" not in st:
+        st["hk_mv"], st["hk_ext"] = np.nan, np.nan
+        return st
+    for (_tr, d), x in st[st["trip"] >= 0].groupby(["trip", "dir"]):
+        x = x.sort_values("md")
+        base = pd.to_numeric(x["hk_mv"], errors="coerce").rolling(p["hk_base_n"], center=True, min_periods=2).median()
+        ext = pd.to_numeric(x["hk_ext"], errors="coerce")
+        st.loc[x.index, "hk_base"] = base
+        st.loc[x.index, "hk_xs"] = ((ext - base) if d == "TOH" else (base - ext)).clip(lower=0)
+    return st
+
+
+def hook_top(st: pd.DataFrame, k: int = 5) -> list[dict]:
+    """Overpull (TOH) dan set-down (TIH) terbesar per trip."""
+    out = []
+    for (tr, d), x in st[(st["trip"] >= 0) & st["hk_xs"].notna()].groupby(["trip", "dir"]):
+        for r in x.nlargest(k, "hk_xs").itertuples():
+            out.append({"trip": int(tr), "dir": d, "md": round(r.md), "t": r.t.isoformat(), "xs": round(float(r.hk_xs), 1),
+                        "ext": round(float(r.hk_ext), 1), "base": round(float(r.hk_base), 1), "pumping": bool(r.pumping)})
+    return out
 
 
 def trip_groups(st: pd.DataFrame, p: dict) -> pd.Series:
@@ -197,7 +243,7 @@ def trips(st: pd.DataFrame, p: dict) -> list[dict]:
         h = max((b - a).total_seconds() / 3600, 1e-6)
         md0 = float(s["md"].iloc[0] - (s["ft"].iloc[0] if s["dir"].iloc[0] == "TIH" else -s["ft"].iloc[0]))
         md1 = float(s["md"].iloc[-1])
-        out.append({"dir": s["dir"].iloc[0], "start": a.isoformat(), "end": b.isoformat(), "hours": round(h, 2),
+        out.append({"trip": int(k), "dir": s["dir"].iloc[0], "start": a.isoformat(), "end": b.isoformat(), "hours": round(h, 2),
                     "md_from": round(md0), "md_to": round(md1), "stands": int(len(s)),
                     "stands_per_h": round(len(s) / h, 1), "ft_per_h": round(abs(md1 - md0) / h),
                     "ft_per_h_moving": round(float((s["ft"] / (s["out_s"] / 3600)).median())),
@@ -442,7 +488,9 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
                     res["kpi"][d][loc]["bench"] = bm[d][loc]
                 if loc == "all":   # target per lokasi untuk garis grafik "Semua" (cased di atas shoe, open di bawah)
                     res["kpi"][d][loc]["target_by_loc"] = {lc: res["kpi"][d][lc]["target"] for lc in ("cased", "open") if lc in res["kpi"][d]}
+    sti = hook_excess(sti, p)
     res["trips"] = tr
+    res["hook_top"] = hook_top(sti)
     res["by_depth"] = by_depth(sti, p, shoe_md)
     show = sti.tail(max_stands)
     nn = lambda v, k=2: None if v is None or pd.isna(v) else round(float(v), k)
@@ -450,6 +498,7 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
                       "in_min": nn(r.in_s / 60 if r.in_s is not None and not pd.isna(r.in_s) else None),
                       "out_min": round(r.out_s / 60, 2), "cycle_min": nn(r.cycle_s / 60), "jph": nn(r.jph, 1),
                       "jph_roll": nn(r.jph_roll, 1), "crew": r.crew, "loc": r.loc, "hk": r.hk,
+                      "hk_mv": nn(r.hk_mv, 1), "hk_ext": nn(r.hk_ext, 1), "hk_base": nn(r.hk_base, 1), "hk_xs": nn(r.hk_xs, 1),
                       "pumping": r.pumping} for r in show.itertuples()]
     res["n_stands_total"] = int(len(sti))
     return res

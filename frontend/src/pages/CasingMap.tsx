@@ -419,9 +419,14 @@ function summary(r: any, en = false) {
   const out: string[] = [];
   const W = r.window;
   if (W && en) out.push(`Data: drilling ${wib(W.start, true)} → TD ${wib(W.td, true)}; after TD to ${wib(W.end, true)}`);
-  if (h) out.push(L("Drilling on-bottom {p0} jam (ROP rata-rata {p1} ft/jam); bor keluar shoe → TD {p2} jam; open hole s.d. data terakhir {p3} jam",
-    "On-bottom drilling {p0} h (avg ROP {p1} ft/h); shoe drill-out → TD {p2} h; open hole to last data {p3} h",
-    { p0: n(h.on_bottom_h, 1), p1: ft(h.rop_avg), p2: h.section_h != null ? n(h.section_h, 1) : "—", p3: h.oh_h != null ? n(h.oh_h, 1) : "—" }));
+  // klien 20 Des: open hole berhenti saat casing sampai dasar (atau stop time), bukan data terakhir
+  if (h) out.push(L(h.oh_end === "casing" ? "Drilling on-bottom {p0} jam (ROP rata-rata {p1} ft/jam); bor keluar shoe → TD {p2} jam; open hole s.d. casing di dasar {p3} jam ({p4})"
+      : h.oh_end === "stop" ? "Drilling on-bottom {p0} jam (ROP rata-rata {p1} ft/jam); bor keluar shoe → TD {p2} jam; open hole s.d. stop time {p3} jam"
+      : "Drilling on-bottom {p0} jam (ROP rata-rata {p1} ft/jam); bor keluar shoe → TD {p2} jam; open hole s.d. data terakhir {p3} jam",
+    h.oh_end === "casing" ? "On-bottom drilling {p0} h (avg ROP {p1} ft/h); shoe drill-out → TD {p2} h; open hole until casing on bottom {p3} h ({p4})"
+      : h.oh_end === "stop" ? "On-bottom drilling {p0} h (avg ROP {p1} ft/h); shoe drill-out → TD {p2} h; open hole to stop time {p3} h"
+      : "On-bottom drilling {p0} h (avg ROP {p1} ft/h); shoe drill-out → TD {p2} h; open hole to last data {p3} h",
+    { p0: n(h.on_bottom_h, 1), p1: ft(h.rop_avg), p2: h.section_h != null ? n(h.section_h, 1) : "—", p3: h.oh_h != null ? n(h.oh_h, 1) : "—", p4: wib(h.last, true) }));
   if (S.tort_oh != null) out.push(P
     ? L("Tortuosity open hole aktual {p0}° vs plan {p1}° (TI {p2} vs {p3}°/100 ft)", "Open-hole tortuosity actual {p0}° vs plan {p1}° (TI {p2} vs {p3}°/100 ft)",
         { p0: n(S.tort_oh, 1), p1: n(S.plan_tort_oh, 1), p2: n(S.ti_oh, 2), p3: n(S.plan_ti_oh, 2) })

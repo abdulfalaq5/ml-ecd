@@ -202,3 +202,40 @@ def test_shallow_casing_run_auto_single_from_three_joints():
 def test_rolling_line_starts_at_first_stand():
     r = tp.analyze(synth_trip("TOH", n_stands=6, start_md=474.0, hole=504.0, stand_ft=57.0))
     assert r["stands"][0]["jph_roll"] is not None
+
+
+def _stands_df(df):
+    r = tp.analyze(df)
+    return pd.DataFrame(r["stands"]), r
+
+
+def test_hookload_vs_depth_setdown_and_slip_artefact():
+    """Klien 20 Des: TIH set-down = median slack-off − min saat bergerak. Sampel saat slips dipasang (bit masih
+    tercatat bergerak ±0,3 ft/dtk, hookload turun ke block) bukan set-down."""
+    df = synth_trip("TIH", n_stands=12)
+    mv = df["bit_depth"].diff() > 0
+    k = np.flatnonzero(mv.to_numpy())
+    # set-down nyata 40 klb di tengah stand ke-7 (pipa tetap bergerak)
+    stand7 = k[(k > 0)][6 * 45 + 20]
+    df.iloc[stand7, df.columns.get_loc("hookload")] = STRING - 40
+    df.iloc[stand7 + 1, df.columns.get_loc("hookload")] = STRING - 40
+    # artefak: sampel terakhir stand ke-3 hookload sudah turun (slips dipasang), bit bergerak sedikit lalu diam
+    end3 = k[3 * 45 - 1]
+    df.iloc[end3, df.columns.get_loc("hookload")] = 50.0
+    st, r = _stands_df(df)
+    assert {"hk_mv", "hk_ext", "hk_base", "hk_xs"} <= set(st.columns)
+    top = [x for x in r["hook_top"] if x["dir"] == "TIH"]
+    assert top[0]["xs"] == pytest.approx(40, abs=1)
+    big = st[st["hk_xs"] > 10]
+    assert len(big) == 1
+
+
+def test_hookload_vs_depth_overpull_toh():
+    df = synth_trip("TOH", n_stands=12, start_md=5000.0)
+    k = np.flatnonzero((df["bit_depth"].diff() < 0).to_numpy())
+    i = k[5 * 45 + 20]
+    df.iloc[i:i + 2, df.columns.get_loc("hookload")] = STRING + 25
+    st, r = _stands_df(df)
+    top = [x for x in r["hook_top"] if x["dir"] == "TOH"]
+    assert top[0]["xs"] == pytest.approx(25, abs=1) and top[0]["base"] == pytest.approx(STRING, abs=1)
+    assert (st["hk_xs"].fillna(0) < 1).sum() == len(st) - 1

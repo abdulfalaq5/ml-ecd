@@ -199,17 +199,50 @@ def _run_frames(db: Session, w: Well, runs: list[dict]) -> dict[int, pd.DataFram
     return out
 
 
-def drill_hours(db: Session, wid: int, shoe: float, td: float, t_from=None) -> dict | None:
+def _auto_runs(db: Session, wid: int, shoe: float, win: dict | None, kinds: dict | None) -> list[dict]:
+    """Run setelah TD tanpa deteksi event (tombol event mati): cukup untuk jam casing sampai dasar."""
+    if not win:
+        return []
+    try:
+        runs = _runs(db, wid, shoe, win)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return []
+    for x in runs:
+        k = (kinds or {}).get(x["start"])
+        x["kind"] = k if k in cm.RUN_KINDS else x["auto"]
+    return runs
+
+
+def casing_landed(db: Session, wid: int, runs: list[dict], td: float) -> pd.Timestamp | None:
+    """Jam casing sampai dasar (klien 20 Des: jam open hole berhenti di sini): run casing, pertama kali shoe casing
+    (bit depth) ≥ kedalaman terdalam run − 5 ft, bila terdalam ≥ TD − 150 ft (casing biasanya di-set sedikit di atas TD)."""
+    best = None
+    for x in runs or []:
+        if x.get("kind") != "casing":
+            continue
+        r = db.execute(text("""
+            WITH x AS (SELECT ts, bit_depth FROM ts_data WHERE well_id = :w AND record = 1 AND ts >= :a AND ts <= :b AND bit_depth IS NOT NULL)
+            SELECT min(ts) FILTER (WHERE bit_depth >= (SELECT max(bit_depth) FROM x) - 5), max(bit_depth) FROM x"""),
+            {"w": wid, "a": pd.Timestamp(x["start"]).to_pydatetime(), "b": pd.Timestamp(x["end"]).to_pydatetime()}).first()
+        if r and r[0] and r[1] is not None and float(r[1]) >= td - 150:
+            t = pd.Timestamp(r[0])
+            best = t if best is None or t < best else best
+    return best
+
+
+def drill_hours(db: Session, wid: int, shoe: float, td: float, t_from=None, t_to=None, landed=None) -> dict | None:
     """Jam pengeboran section (klien 17 Des no. 9) dari Rec 01 time-based:
       on-bottom   = bit ≤ 1 ft dari dasar, ROP > 0, flow > 100 gpm (jeda data > 5 mnt tidak dihitung)
       mulai       = pertama kali mengebor lubang baru di bawah shoe (+5 ft); TD = pertama hole depth ≥ TD − 5 ft
-      open hole   = mulai → data terakhir section ini (hole depth belum melewati TD + 50 ft, yaitu sebelum section berikutnya)
+      open hole   = mulai → casing sampai dasar (`landed`, klien 20 Des) atau stop time; bila tidak ada, data terakhir section
+                    ini (hole depth belum melewati TD + 50 ft, yaitu sebelum section berikutnya)
     Hole depth > TD + 50 ft = lonjakan sensor / section berikutnya, tidak dipakai."""
     q = text("""
         WITH x AS (
           SELECT ts, hole_depth, hole_depth - bit_depth AS off, rop, flow_in,
                  lead(ts) OVER (ORDER BY ts) - ts AS dt
-          FROM ts_data WHERE well_id = :w AND record = 1 AND hole_depth > :s AND hole_depth <= :m AND ts >= :f)
+          FROM ts_data WHERE well_id = :w AND record = 1 AND hole_depth > :s AND hole_depth <= :m AND ts >= :f AND ts <= :to)
         SELECT min(ts) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND hole_depth > :s5),
                min(ts) FILTER (WHERE hole_depth >= :t5),
                max(ts),
@@ -217,14 +250,20 @@ def drill_hours(db: Session, wid: int, shoe: float, td: float, t_from=None) -> d
                min(hole_depth) FILTER (WHERE off < 1 AND rop > 0 AND flow_in > 100 AND hole_depth > :s5)
         FROM x""")
     r = db.execute(q, {"w": wid, "s": shoe, "s5": shoe + 5, "m": td + 50, "t5": td - 5,
-                       "f": t_from if t_from is not None else datetime(1970, 1, 1, tzinfo=timezone.utc)}).first()
+                       "f": t_from if t_from is not None else datetime(1970, 1, 1, tzinfo=timezone.utc),
+                       "to": t_to if t_to is not None else datetime(9999, 1, 1, tzinfo=timezone.utc)}).first()
     if not r or not r[0] or not r[3]:
         return None
     t0, t_td, t_last, h_on, d0 = r
+    oh_end = "data"
+    if landed is not None and pd.Timestamp(landed) < pd.Timestamp(t_last):
+        t_last, oh_end = pd.Timestamp(landed).to_pydatetime(), "casing"
+    elif t_to is not None and pd.Timestamp(t_last) >= pd.Timestamp(t_to) - pd.Timedelta(minutes=5):
+        oh_end = "stop"
     hrs = lambda a, b: round((b - a).total_seconds() / 3600, 1) if a and b and b > a else None
     return {"start": t0.isoformat(), "td_at": t_td.isoformat() if t_td else None, "last": t_last.isoformat(),
             "on_bottom_h": round(float(h_on), 1), "section_h": hrs(t0, t_td), "oh_h": hrs(t0, t_last),
-            "after_td_h": hrs(t_td, t_last), "rop_avg": round((td - float(d0)) / float(h_on), 0) if h_on and d0 else None}
+            "after_td_h": hrs(t_td, t_last), "oh_end": oh_end, "rop_avg": round((td - float(d0)) / float(h_on), 0) if h_on and d0 else None}
 
 
 def _plan_out(p: dict | None) -> dict | None:
@@ -472,7 +511,9 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
                      casing_events=casing, surge_in=(si := _surge_in(w, body, db)),
                      pooh_in=_pooh_in(db, w, runs, si, frames) if body.events and runs else None, runs=runs,
                      held_in=(ci := _casing_in(db, w, runs, frames) if body.events and runs else ([], None))[0], rih_in=ci[1])
-    out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
+    out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None,
+                                        win["end"] if win and (win.get("manual") or {}).get("end") else None,
+                                        casing_landed(db, wid, runs or _auto_runs(db, w.id, body.shoe, win, body.run_kinds), body.td))
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}
     out["runs"] = runs
