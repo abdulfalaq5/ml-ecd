@@ -193,7 +193,7 @@ def _run_frames(db: Session, w: Well, runs: list[dict]) -> dict[int, pd.DataFram
         if x.get("kind") not in ("wiper", "casing"):
             continue
         df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=2,
-                       channels=["hookload", "bit_depth", "hole_depth", "flow_in", "rpm", "trip_tank"])
+                       channels=["hookload", "bit_depth", "hole_depth", "flow_in", "rpm", "trip_tank", "spp"])
         if not df.empty:
             out[i] = df
     return out
@@ -335,23 +335,27 @@ def _casing_in(db: Session, w: Well, runs: list[dict], frames: dict | None = Non
     kecepatan aktual RIH casing vs batas surge). Klien 19 Des."""
     from ..core import trips as tp           # noqa: PLC0415
     from ..core.data import load_time        # noqa: PLC0415
-    held, joints = [], []
+    held, joints, pump = [], [], []
     for i, x in enumerate(runs):
         if x.get("kind") != "casing":
             continue
         df = (frames or {}).get(i)
         if df is None:
             df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=2,
-                           channels=["hookload", "bit_depth", "hole_depth", "flow_in"])
+                           channels=["hookload", "bit_depth", "hole_depth", "flow_in", "spp"])
         if df.empty:
             continue
+        if "spp" in df:     # jendela pompa: SPP aktual saat washdown (median 30 dtk, flow > 50 gpm)
+            p = df[["bit_depth", "flow_in", "spp"]].resample("30s").median().dropna()
+            p = p[p["flow_in"] > 50]
+            pump += [{"md": float(a), "q": float(b), "spp": float(c)} for a, b, c in p.itertuples(index=False)]
         held.append(df[["hookload", "bit_depth", "flow_in"]].resample("10s").mean().dropna(how="all"))
         try:
             r = tp.analyze(df, unit="joint", bench=None)
         except Exception:  # noqa: BLE001
             continue
         joints += r.get("stands") or []
-    return held, ({"joints": joints} if joints else None)
+    return held, ({"joints": joints, "pump": pump} if joints or pump else None)
 
 
 def _pooh_in(db: Session, w: Well, runs: list[dict], si: dict | None, frames: dict | None = None) -> dict | None:

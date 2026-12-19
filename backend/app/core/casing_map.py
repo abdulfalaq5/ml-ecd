@@ -38,6 +38,9 @@ DEFAULTS = {
     "dls_adv": 3.0, "dls_warn": 5.0,             # °/100 ft
     "wiper_klb": 10.0, "wiper_warn_klb": 20.0,   # klb overpull / set-down setelah TD (ADVISORY / WARNING); klien 19 Des: = detektor (10, WARNING 2×)
     "held_h": 2.0, "held_ft": 40.0,              # klien 19 Des: casing tertahan ≥ 2 jam dalam rentang 40 ft (bukan di TD)
+    "spp_limit": 1200.0,                         # klien 19 Des: batas SPP rig saat washdown casing (psi)
+    "pump_fg_margin": 0.2, "pump_min_gpm": 150.0,  # ppg di bawah FG min; flow aman maks < ini = jendela sempit (WARNING)
+    "pump_q1": 300.0, "pump_q2": 400.0, "pump_q3": 600.0,  # klien 19 Des: profil ECD washdown pada flow ini (0 = tidak digambar)
     "hole_min_n": 3,                             # indikasi pack-off / torque / overpull berdekatan (atau satu CRITICAL)
     "cluster_gap": 150.0, "min_zone": 30.0,      # ft
     "break_circ_ft": 1000.0,                     # jarak usulan break circulation
@@ -76,6 +79,7 @@ TYPES = {   # judul default, warna
     "surge": ("Surge: batasi kecepatan RIH casing", "AD1457"),
     "pooh_fast": ("POOH lebih cepat dari batas swab", "00838F"),
     "rih_fast": ("RIH casing lebih cepat dari batas surge", "AD1457"),
+    "pump_window": ("Jendela pompa sempit (washdown casing)", "E65100"),
     "swab_fill": ("Hole fill kurang saat POOH (swab / influx)", "B71C1C"),
     "swab": ("Swab: batasi kecepatan POOH", "00838F"),
 }
@@ -91,6 +95,7 @@ REC = {
     "wiper": "Tight spot saat wiper trip: ream / back-ream sampai bebas sebelum POOH, atau wiper ulang; RIH casing pelan di interval ini, siap washdown.",
     "washout": "Lubang membesar: ledges mungkin; RIH pelan melewati batas washout, jangan putar paksa. Perhitungkan volume semen tambahan.",
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
+    "pump_window": "Washdown di interval ini dengan flow ≤ batas aman di track Jendela pompa (bukan hanya batas SPP rig): naikkan flow bertahap dari rendah, pantau SPP dan return; bila SPP naik tanpa kenaikan flow (restriksi / pack-off) turunkan flow, jangan dipaksa. Di zona FG rendah utamakan reciprocate / rotasi casing dibanding menaikkan flow.",
     "rih_fast": "Joint casing di interval ini turun lebih cepat dari batas surge model: perlambat RIH (≤ garis magenta di track Kec. maks), terutama di open hole dekat TD dan di zona FG rendah; pantau return / pit volume untuk tanda loss.",
     "pooh_fast": "Stand POOH di interval ini lebih cepat dari batas swab model: perlambat tarikan (≤ batas di track Kec. maks), pantau trip tank tiap stand; untuk trip berikutnya pump out bila perlu.",
     "swab_fill": "Hole fill lebih kecil dari perpindahan baja: indikasi swab / influx. Flow check; bila flow, tutup sumur sesuai prosedur well control. Bila statis, RIH kembali ke dasar, sirkulasi bottoms-up, lalu POOH lebih pelan / pump out di interval ini.",
@@ -109,7 +114,7 @@ TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Casing tertahan / dikerja lama": "Casing held / worked for a long time",
     "Surge: batasi kecepatan RIH casing": "Surge: limit casing running speed",
     "POOH lebih cepat dari batas swab": "POOH faster than swab limit",
-    "RIH casing lebih cepat dari batas surge": "Casing run faster than surge limit", "Hole fill kurang saat POOH (swab / influx)": "Short hole fill on POOH (swab / influx)", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
+    "RIH casing lebih cepat dari batas surge": "Casing run faster than surge limit", "Jendela pompa sempit (washdown casing)": "Narrow pump window (casing washdown)", "Hole fill kurang saat POOH (swab / influx)": "Short hole fill on POOH (swab / influx)", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
 }
 REC_EN = {
     "collapse": "Run casing slowly through this interval. If set-down exceeds 15–20 klb do not force it: pick up, break circulation in stages and retry; have a washdown option ready. Consider raising MW / conditioning circulation before POOH if cavings are heavy.",
@@ -123,6 +128,7 @@ REC_EN = {
     "wiper": "Tight spot on wiper trip: ream / back-ream until free before POOH, or repeat the wiper trip; run casing slowly through this interval, be ready to wash down.",
     "washout": "Enlarged hole: ledges likely; run slowly past the washout boundaries, do not force rotation. Allow for extra cement volume.",
     "undergauge": "Undergauge hole: tight spot / differential sticking; ream before running casing, keep the casing moving.",
+    "pump_window": "Wash down through this interval at flow ≤ the safe limit in the Pump window track (not just the rig SPP limit): stage the flow up from low, watch SPP and returns; if SPP rises without more flow (restriction / pack-off) reduce flow, do not force it. In low-FG zones prefer reciprocating / rotating the casing over raising flow.",
     "rih_fast": "Casing joints in this interval were run faster than the model surge limit: run slower (≤ the magenta line in the Max speed track), especially in open hole near TD and in low-FG zones; watch returns / pit volume for losses.",
     "pooh_fast": "POOH stands in this interval were faster than the model swab limit: pull slower (≤ the limit in the Max speed track), watch the trip tank every stand; pump out on the next trip if needed.",
     "swab_fill": "Hole fill smaller than steel displacement: possible swab / influx. Flow check; if flowing, shut in per well-control procedure. If static, run back to bottom, circulate bottoms-up, then POOH slower / pump out through this interval.",
@@ -133,7 +139,7 @@ REC_EN = {
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
-TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "casing_held": 5, "rih_fast": 5, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
+TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "casing_held": 5, "rih_fast": 5, "pump_window": 5, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -720,6 +726,10 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
     if rih_in:
         rih_check(rih_in, tracks, alerts, stats, shoe, td, o, tx, R)
 
+    # --- jendela pompa aman saat washdown casing (klien 19 Des: batas SPP 1200 psi → ppg, SFG … FG min)
+    if mw and surge_in and len(d) and not ppfg.empty and np.isfinite(fg).any():
+        pump_check(d, tvd_at(d), pp, fg, sfg, mw, shoe, td, bit, surge_in, (rih_in or {}).get("pump") or [], o, tracks, alerts, stats, tx, R)
+
     # --- casing tertahan / dikerja lama (klien 19 Des: KOTABATAK ±6,5 jam di 5.390–5.430 ft, tidak muncul sebagai alert)
     for df in held_in or []:
         held_check(df, alerts, shoe, td, o, tx, R, tracks.get("log"))
@@ -1070,3 +1080,151 @@ def default_casing(hole: float | None) -> str:
 
 def iso(t) -> str | None:
     return t.isoformat() if isinstance(t, (datetime, pd.Timestamp)) else t
+
+
+def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict], o: dict, tracks: dict, alerts: list, stats: dict, tx, R) -> None:
+    """Jendela pompa aman per posisi shoe casing (klien 19 Des).
+    ECD(x, q) = MW + APL annulus dari x ke permukaan / (0,052 · TVD x), casing di lubang (OD casing, string penuh).
+      flow maks  = flow terbesar dengan ECD ≤ FG min − margin di seluruh open hole di atas shoe casing
+      flow min   = flow terkecil dengan ECD ≥ SFG di seluruh open hole (tekanan menahan dinding); None = tidak tercapai
+    SPP = APL + kehilangan di luar annulus (surface, dalam casing, float) = c · q^1,8, c dikalibrasi dari SPP aktual run
+    casing (bagian atas open hole; SPP naik di atas itu dianggap restriksi di annulus — konservatif)."""
+    from . import hydraulics as hy   # noqa: PLC0415
+    od = si.get("casing_od")
+    if not od or od >= bit - 0.1:
+        return
+    r, cid, m = si["rheo"], si["casing_id"], o["pump_fg_margin"]
+    string = ((si.get("casing_label") or "casing", float(od), None, None, o["joint_ft"]),)
+    step = 20.0
+    x = np.arange(math.ceil(shoe / step) * step, td + 1e-6, step)
+    if len(x) < 2:
+        return
+    tvx = np.interp(x, d, tv)
+    qs = np.arange(0.0, 801.0, 10.0)
+    apl = np.array([[hy.annular_loss(q, z, mw, r, bit, cid, shoe, string)[0] if q else 0.0 for q in qs] for z in x])
+    ecd = mw + apl / (0.052 * tvx[:, None])
+    fgx = np.interp(x, d, np.where(np.isfinite(fg), fg, np.nan))
+    sfgx = np.interp(x, d, np.where(np.isfinite(sfg), sfg, np.nan))
+    v_hi = np.where(np.isfinite(fgx)[:, None], ecd - (fgx[:, None] - m), -np.inf)
+    v_lo = np.where(np.isfinite(sfgx)[:, None], sfgx[:, None] - ecd, -np.inf)
+    m_hi = np.maximum.accumulate(v_hi, axis=0)      # posisi shoe casing z: open hole shoe … z
+    m_lo = np.maximum.accumulate(v_lo, axis=0)
+
+    def first(mask_row, last=False):
+        i = np.where(mask_row)[0]
+        return None if not len(i) else float(qs[i[-1] if last else i[0]])
+    qmax = [first(m_hi[k] <= 0, last=True) for k in range(len(x))]
+    qmin = [first(m_lo[k] <= 0) for k in range(len(x))]
+
+    # kalibrasi kehilangan tekanan di luar annulus dari SPP aktual (run casing, flow > 100 gpm)
+    c = None
+    pts = pd.DataFrame(act)
+    if len(pts) and {"md", "q", "spp"} <= set(pts):
+        pts = pts.dropna(subset=["md", "q", "spp"])
+        pts = pts[(pts["q"] > 100) & (pts["spp"] > 50)].copy()
+    if len(pts):
+        pts["apl"] = [float(np.interp(z, x, apl[:, min(int(round(q / 10)), len(qs) - 1)])) if z >= x[0] else
+                      hy.annular_loss(float(q), float(z), mw, r, bit, cid, shoe, string)[0] for z, q in zip(pts["md"], pts["q"])]
+        ratio = (pts["spp"] - pts["apl"]) / pts["q"] ** 1.8
+        top = pts["md"] <= shoe + 0.3 * (td - shoe)
+        base = ratio[top] if int(top.sum()) >= 10 else ratio
+        c = float(np.clip(base.quantile(0.5 if int(top.sum()) >= 10 else 0.25), 0, None)) if len(base) else None
+    na = (lambda q: c * np.asarray(q, float) ** 1.8) if c is not None else (lambda q: np.zeros(np.shape(q)))
+    spp_est = apl + na(qs)[None, :]
+    lim = o.get("spp_limit") or 0
+    q_lim = [first(spp_est[k] <= lim, last=True) if lim and c is not None else None for k in range(len(x))]
+
+    def at(k, q):
+        j = min(int(round((q or 0) / 10)), len(qs) - 1)
+        return j
+
+    rows = []
+    for k, z in enumerate(x):
+        oh = slice(0, k + 1)
+        hi = np.nanmin(fgx[oh]) - m if np.isfinite(fgx[oh]).any() else np.nan
+        lo = np.nanmax(sfgx[oh]) if np.isfinite(sfgx[oh]).any() else np.nan
+        ql = q_lim[k]
+        rows.append({"md": float(z), "qmin": qmin[k], "qmax": qmax[k], "q_lim": ql,
+                     "ecd_lo": _f(lo, 2), "ecd_hi": _f(hi, 2),
+                     "psi_lo": _f(max(lo - mw, 0) * 0.052 * tvx[k], 0) if np.isfinite(lo) else None,
+                     "psi_hi": _f((hi - mw) * 0.052 * tvx[k], 0) if np.isfinite(hi) else None,
+                     "spp_qmax": _f(spp_est[k, at(k, qmax[k])], 0) if qmax[k] is not None and c is not None else None,
+                     "ecd_lim": _f(np.nanmax(ecd[oh, at(k, ql)] - (fgx[oh] - m)), 2) if ql is not None and np.isfinite(fgx[oh]).any() else None})
+
+    # titik aktual: margin model (flow aktual) dan margin bila SPP di atas model (restriksi / pack-off) seluruhnya di annulus
+    act_out = []
+    if len(pts) and c is not None:
+        pts["exc"] = (pts["spp"] - pts["apl"] - na(pts["q"])).clip(lower=0)
+        pts["bin"] = (pts["md"] // 10) * 10
+        pts["qb"] = (pts["q"] // 25) * 25
+        g = pts.groupby(["bin", "qb"]).agg(md=("md", "median"), q=("q", "median"), spp=("spp", "median"), apl=("apl", "median"),
+                                           exc=("exc", "median"), n=("q", "size")).reset_index()
+        for rr in g.itertuples():
+            k = int(np.clip(np.searchsorted(x, rr.md, side="right") - 1, 0, len(x) - 1))
+            mg = mx = None
+            if rr.md >= shoe and np.isfinite(fgx[:k + 1]).any():
+                e = ecd[:k + 1, at(k, rr.q)]
+                mg = _f(np.nanmin((fgx[:k + 1] - m) - e), 2)
+                mx = _f(np.nanmin((fgx[:k + 1] - m) - e - rr.exc / (0.052 * tvx[:k + 1])), 2)
+            act_out.append({"md": round(rr.md), "q": _f(rr.q, 0), "spp": _f(rr.spp, 0), "exc": _f(rr.exc, 0), "margin": mg, "margin_exc": mx,
+                            "over": bool(mg is not None and mg < 0), "risk": bool(mx is not None and mx < 0), "n": int(rr.n)})
+    # klien 19 Des: profil ECD washdown per flow (300 / 400 / 600 gpm) di sepanjang open hole vs PP / SFG / FG min.
+    # ECD di kedalaman x hanya bergantung pada annulus di atas x → sama untuk setiap posisi shoe casing di bawah x.
+    prof = []
+    ppx = np.interp(x, d, np.where(np.isfinite(pp), pp, np.nan)) if pp is not None else np.full(len(x), np.nan)
+    for q in [o.get(k) for k in ("pump_q1", "pump_q2", "pump_q3")]:
+        if not q or q <= 0 or q > qs[-1]:
+            continue
+        j = int(round(q / 10))
+        e = ecd[:, j]
+        mg = (fgx - m) - e
+        lo = e - sfgx
+        fin = np.isfinite(mg)
+        k = int(np.nanargmin(np.where(fin, mg, np.inf))) if fin.any() else None
+        prof.append({"q": float(q), "ecd": [_f(v, 2) for v in e],
+                     "ecd_max": _f(float(np.nanmax(e)), 2),
+                     "fg_margin": _f(mg[k], 2) if k is not None else None, "fg_md": round(float(x[k])) if k is not None else None,
+                     "fg_over_from": round(float(x[np.argmax(fin & (mg < 0))])) if (fin & (mg < 0)).any() else None,
+                     "below_sfg": bool((np.isfinite(lo) & (lo < 0)).any()),
+                     "below_pp": bool((np.isfinite(ppx) & (e < ppx)).any())})
+    tracks["pump"] = {"x": x.tolist(), "prof": prof, "rows": rows, "act": act_out, "c": c, "spp_limit": lim or None, "margin": m, "pv": r.pv, "yp": r.yp,
+                      "casing": si.get("casing_label")}
+
+    # alert: flow aman maks < batas minimum, atau batas SPP rig melewati FG
+    qmx = np.array([np.nan if v is None else v for v in qmax], float)
+    qlm = np.array([np.nan if v is None else v for v in q_lim], float)
+    narrow = np.isfinite(qmx) & (qmx < o["pump_min_gpm"]) | ~np.isfinite(qmx)
+    loose = np.isfinite(qlm) & np.isfinite(qmx) & (qlm > qmx + 5)
+    ok_any = narrow | loose
+    if ok_any.any():
+        stats["pump"] = {"qmax_min": _f(np.nanmin(qmx), 0) if np.isfinite(qmx).any() else 0,
+                         "md": round(float(x[int(np.nanargmin(np.where(np.isfinite(qmx), qmx, -1)))])), "c": c}
+    for z in [(z, True) for z in cluster(intervals(x, narrow, 0, step * 1.5), step * 2)] + \
+             [(z, False) for z in cluster(intervals(x, loose & ~narrow, 0, step * 1.5), step * 2)]:
+        z, nar = z
+        ii = (x >= z["a"] - 1e-6) & (x <= z["b"] + 1e-6)
+        q_lo = np.nanmin(np.where(np.isfinite(qmx[ii]), qmx[ii], 0))
+        qz = np.where(np.isfinite(qmx[ii]), qmx[ii], 0)
+        k = np.where(ii)[0][int(np.argmin(qz)) if nar else int(np.argsort(qz)[len(qz) // 2])]   # sempit: terburuk; SPP: tipikal
+        q_lo = qmx[k] if np.isfinite(qmx[k]) else 0.0
+        row = rows[k]
+        n_over = sum(1 for p in act_out if p["over"] and z["a"] - step <= p["md"] <= z["b"] + step)
+        n_risk = sum(1 for p in act_out if p["risk"] and not p["over"] and z["a"] - step <= p["md"] <= z["b"] + step)
+        sl = (tx(f" Batas SPP rig {lim:,.0f} psi ≈ {row['q_lim']:.0f} gpm (ECD sampai {row['ecd_lim']:+.2f} ppg dari FG min − {m:g}): tidak cukup melindungi.",
+                 f" Rig SPP limit {lim:,.0f} psi ≈ {row['q_lim']:.0f} gpm (ECD up to {row['ecd_lim']:+.2f} ppg vs FG min − {m:g}): not protective enough.")
+              if row["q_lim"] is not None and row["ecd_lim"] is not None and row["ecd_lim"] > 0 else "")
+        sp = f" (SPP ≈ {row['spp_qmax']:,.0f} psi)" if row["spp_qmax"] is not None else ""
+        gap = row["qmin"] is not None and row["qmax"] is not None and row["qmin"] > row["qmax"]
+        sp += tx(f"; flow untuk ECD ≥ SFG ({row['qmin']:.0f} gpm) sudah melewati FG — tidak ada flow yang memenuhi keduanya",
+                 f"; the flow needed for ECD ≥ SFG ({row['qmin']:.0f} gpm) already exceeds FG — no flow satisfies both") if gap else ""
+        ev = tx(f"Model hidraulik (casing {si.get('casing_label') or ''} di lubang {bit:g}\", PV {r.pv:g}/YP {r.yp:g}): dengan shoe casing di {row['md']:,.0f} ft "
+                f"ECD harus {row['ecd_lo'] or mw:.2f}–{row['ecd_hi']:.2f} ppg (SFG … FG min − {m:g}); flow aman maks {q_lo:.0f} gpm{sp}.{sl}"
+                + (f" {n_over} titik washdown aktual melewati batas." if n_over else "")
+                + (f" {n_risk} titik lain melewati batas bila SPP di atas model (restriksi / pack-off) ada di annulus." if n_risk else ""),
+                f"Hydraulic model (casing {si.get('casing_label') or ''} in {bit:g}\" hole, PV {r.pv:g}/YP {r.yp:g}): with the casing shoe at {row['md']:,.0f} ft "
+                f"ECD must stay {row['ecd_lo'] or mw:.2f}–{row['ecd_hi']:.2f} ppg (SFG … FG min − {m:g}); max safe flow {q_lo:.0f} gpm{sp}.{sl}"
+                + (f" {n_over} actual washdown points exceed the limit." if n_over else "")
+                + (f" {n_risk} more exceed it if the SPP above model (restriction / pack-off) is in the annulus." if n_risk else ""))
+        lvl = "WARNING" if (nar or n_over) else "ADVISORY"
+        alerts.append(_al("pump_window", lvl, max(shoe, z["a"] - step / 2), min(td, z["b"] + step / 2), ev, R["pump_window"],
+                          mag=(o["pump_min_gpm"] - q_lo) / 50 + n_over / 3))

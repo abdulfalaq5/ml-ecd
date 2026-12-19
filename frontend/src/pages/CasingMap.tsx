@@ -20,6 +20,7 @@ const CUT_LABEL: Record<string, string> = {
   invalid_cal: "Caliper invalid ≤ (in)", slow_rop: "Garis ROP lambat (info, ft/jam)", dp_limit: "Depleted: ΔP > (psi)",
   collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", ecd_fg_margin: "ECD saat bor: FG − ECD < (ppg)",
   dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)", held_h: "Casing tertahan ≥ (jam)", held_ft: "… dalam rentang (ft)",
+  spp_limit: "Batas SPP rig saat washdown (psi)", pump_fg_margin: "Jendela pompa: ECD ≤ FG min − (ppg)", pump_min_gpm: "Jendela pompa sempit: flow aman < (gpm)", pump_q1: "Profil ECD washdown pada (gpm), 1", pump_q2: "Profil ECD washdown pada (gpm), 2", pump_q3: "Profil ECD washdown pada (gpm), 3",
   hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
   show_top: "Alert prioritas di peta (jumlah)", dls_smooth_ft: "Garis DLS halus: jendela (ft)",
   po_min_flow_frac: "Pack-off: abaikan bila flow < (× flow normal)", po_onbottom_pct: "Pack-off saat bor: SPP naik ≥ (%, 0 = mati)",
@@ -278,6 +279,9 @@ export default function CasingMap() {
               res.stats.ecd_max != null && t("ECD saat bor maks {p0} ppg", { p0: n(res.stats.ecd_max, 2) }), res.stats.dls_max != null && t("DLS maks {p0}°/100 ft", { p0: n(res.stats.dls_max, 1) }),
               res.stats.rop_med != null && t("ROP median {p0} ft/jam", { p0: ft(res.stats.rop_med) }),
               ...facts].filter(Boolean).join(" · ")}</div>
+            {res.tracks.pump && <div className="small muted" style={{ marginTop: 4 }}>{t("Flow aman = model hidraulik annulus (casing {p0} di lubang, PV {p1} / YP {p2}) per posisi shoe casing: ECD di seluruh open hole antara SFG dan FG min − {p3} ppg; ΔECD = tekanan annulus / (0,052 × TVD). Hanya tekanan di annulus yang menaikkan ECD; SPP = annulus + kehilangan di luar annulus (surface, dalam casing, float){p4}. Titik oranye = melewati batas bila SPP di atas model (restriksi / pack-off) ada di annulus; merah = melewati batas menurut model.",
+              { p0: res.tracks.pump.casing || "", p1: res.tracks.pump.pv, p2: res.tracks.pump.yp, p3: res.tracks.pump.margin,
+                p4: res.tracks.pump.c != null ? t(", dikalibrasi dari SPP aktual run casing") : t(" (belum terkalibrasi: tidak ada data SPP run casing)") })}</div>}
             {res.tracks.surge && <div className="small muted" style={{ marginTop: 4 }}>{t("Kecepatan maks = model surge / swab steady-state (perkiraan): RIH casing {p0} {p1} sampai EMW = FG − {p2} ppg; POOH {p3} (float tertutup) sampai EMW = PP + {p4} ppg. Reologi PV {p5} / YP {p6}{p7}, lubang = ukuran bit (tanpa caliper). Angka = kecepatan gerak puncak; detik per joint/stand di alert memakai rata-rata = puncak / {p8}. Garis di {p9} ft/mnt = tidak membatasi.",
               { p0: res.tracks.surge.casing || "", p1: res.tracks.surge.closed ? t("float tertutup") : t("auto-fill"), p2: res.tracks.surge.surge_margin, p3: res.tracks.surge.string || "—", p4: res.tracks.surge.swab_margin,
                 p5: res.tracks.surge.pv, p6: res.tracks.surge.yp, p7: res.tracks.surge.rheo_src === "section" ? t(" dari Section & lubang") : t(" contoh (isi PV/YP di Section & lubang)"), p8: res.tracks.surge.peak_factor, p9: res.tracks.surge.cap })}</div>}
@@ -425,6 +429,15 @@ function summary(r: any, en = false) {
   if (S.rih_min?.v != null) out.push(L("Surge: RIH casing {p0} maks {p1} ft/menit (puncak) saat shoe di {p2} ft, {p3}", "Surge: casing {p0} max running speed {p1} ft/min (peak) with the shoe at {p2} ft, {p3}",
     { p0: SG?.casing || "", p1: ft(S.rih_min.v), p2: ft(S.rih_min.md), p3: SG?.closed ? "closed-end" : "auto-fill" }));
   if (S.pooh_min?.v != null) out.push(L("Swab: POOH maks {p0} ft/menit (puncak) saat bit di {p1} ft", "Swab: max POOH speed {p0} ft/min (peak) with the bit at {p1} ft", { p0: ft(S.pooh_min.v), p1: ft(S.pooh_min.md) }));
+  // klien 19 Des: ECD washdown per flow vs FG min / SFG / PP (model hidraulik annulus)
+  for (const pf of r.tracks.pump?.prof || []) out.push(L(
+    "Washdown {p0} gpm: ECD maks {p1} ppg; {p2}", "Washdown {p0} gpm: max ECD {p1} ppg; {p2}",
+    { p0: ft(pf.q), p1: n(pf.ecd_max, 2), p2: pf.fg_over_from != null
+      ? (en ? `over FG min − ${r.tracks.pump.margin} from ${ft(pf.fg_over_from)} ft (worst ${n(pf.fg_margin, 2)} ppg at ${ft(pf.fg_md)} ft)`
+            : t("melewati FG min − {p0} mulai {p1} ft (terburuk {p2} ppg di {p3} ft)", { p0: r.tracks.pump.margin, p1: ft(pf.fg_over_from), p2: n(pf.fg_margin, 2), p3: ft(pf.fg_md) }))
+      : pf.fg_margin != null ? (en ? `margin to FG min − ${r.tracks.pump.margin} at least ${n(pf.fg_margin, 2)} ppg (${ft(pf.fg_md)} ft)`
+            : t("margin ke FG min − {p0} paling kecil {p1} ppg ({p2} ft)", { p0: r.tracks.pump.margin, p1: n(pf.fg_margin, 2), p2: ft(pf.fg_md) })) : "—" }
+    ) + (pf.below_sfg ? (en ? "; below SFG in part of the open hole" : t("; di bawah SFG di sebagian open hole")) : ""));
   const RJ = S.rih;
   if (RJ) out.push(L("RIH casing: {p0} joint ({p1} di open hole), {p2} di atas batas surge, puncak median open hole {p3} ft/menit; {p4} joint dengan pompa (washdown) tidak dinilai",
     "Casing run: {p0} joints ({p1} in open hole), {p2} above the surge limit, median open-hole peak {p3} ft/min; {p4} joints with pumps on (washdown) not assessed",
@@ -456,6 +469,8 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
   const po = T.pooh && T.pooh.stands?.length ? T.pooh : null;
   const rj = T.rih && T.rih.joints?.length ? T.rih : null;
   if (sg || po || rj) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.9 });
+  const pw = T.pump && T.pump.rows?.length ? T.pump : null;
+  if (pw) rows.push({ key: "pw", name: t("Flow aman (gpm)"), h: 0.9 });
   if (hasRop) rows.push({ key: "rop", name: t("ROP (ft/jam)"), h: 0.9 });
   if (sv && sv.inc?.some((v: any) => v != null)) rows.push({ key: "inc", name: "Inc (°)", h: 0.6 });
   if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.8 });
@@ -480,7 +495,11 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
     const first = series.length;
     if (row.key === "gr") {
       line(gi, "GR", zip(lg.md, lg.gr), "#2E7D32");   // klien 19 Des: GR hijau
-      line(gi, t("Sand GR<{p0}", { p0: r.opt.sand_gr }), zip(lg.md, lg.gr.map((v: any) => (v != null && v < r.opt.sand_gr ? v : null))), "#E3A21A", { lineStyle: { width: 0 }, areaStyle: { color: "#E3A21A", opacity: 0.55 } });
+      // klien 19 Des: tanpa garis kuning; sand = arsiran antara kurva GR dan garis batas (seperti band uncertainty)
+      const cut = r.opt.sand_gr;
+      line(gi, t("Sand GR<{p0}", { p0: cut }), zip(lg.md, lg.gr.map((v: any) => (v == null ? null : Math.min(v, cut)))), "#E3A21A",
+        { lineStyle: { width: 0 }, areaStyle: { color: "#F2C14E", opacity: 0.5, origin: cut }, tooltip: { show: false }, z: 1,
+          markLine: { symbol: "none", silent: true, data: [{ yAxis: cut, lineStyle: { color: "#C9A227", type: "dashed", width: 1 }, label: { formatter: `${cut}`, fontSize: 10, color: "#8A6D1B" } }] } });
     }
     if (row.key === "res") line(gi, t("Resistivity {p0}", { p0: lg.res_curve }), zip(lg.md, lg.res), "#B3261E");
     if (row.key === "cal") {
@@ -498,6 +517,10 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
       }
       if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.4, color: "#E8710A" } });
       if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
+      // klien 19 Des: ECD saat washdown casing pada flow 300 / 400 / 600 gpm (model annulus) dibanding PP / SFG / FG min
+      const PC = ["#00897B", "#3949AB", "#6D4C41"];
+      (T.pump?.prof || []).forEach((pf: any, i: number) => line(gi, t("ECD washdown {p0} gpm", { p0: pf.q }), zip(T.pump.x, pf.ecd), PC[i % 3],
+        { lineStyle: { width: 1.3, type: [6, 3], color: PC[i % 3] } }));
     }
     if (row.key === "sg") {   // klien 19 Des: surge / swab; tanpa batas (≥ cap) digambar di cap
       const cap = sg?.cap ?? 300, v = (x: any) => (x == null ? cap : Math.min(x, cap));
@@ -513,6 +536,18 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
           { yAxis: r.opt.surge_adv_fpm, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.surge_adv_fpm}`, fontSize: 10 } },
           { yAxis: r.opt.surge_warn_fpm, lineStyle: { color: "#D63A40", type: "dashed" }, label: { formatter: `${r.opt.surge_warn_fpm}`, fontSize: 10 } }] } });
       if (sg?.pooh) line(gi, t("POOH maks (swab)"), sg.md.map((m: number, i: number) => [m, v(sg.pooh[i])]), "#00838F", { lineStyle: { width: 1.4, color: "#00838F", type: "dashed" } });
+    }
+    if (row.key === "pw") {   // klien 19 Des: jendela pompa aman saat washdown casing, per posisi shoe casing
+      const top = pwMax(pw), c = (x: any) => (x == null ? null : Math.min(x, top));
+      const R = pw.rows.map((x: any) => (x.ecd_hi == null ? { md: x.md } : x));   // FG kosong = jendela tidak terdefinisi
+      line(gi, t("Flow aman maks"), R.map((x: any) => [x.md, x.ecd_hi == null ? null : x.qmax == null ? 0 : c(x.qmax)]), "#2E7D32",
+        { lineStyle: { width: 1.8, color: "#2E7D32" }, areaStyle: { color: "#43A047", opacity: 0.22, origin: "start" } });
+      if (R.some((x: any) => x.qmin)) line(gi, t("Flow min (ECD ≥ SFG)"), R.map((x: any) => [x.md, c(x.qmin)]), "#8A6D3B", { lineStyle: { width: 1.2, type: "dashed", color: "#8A6D3B" } });
+      if (pw.spp_limit && R.some((x: any) => x.q_lim != null))
+        line(gi, t("Flow pada batas SPP rig {p0} psi", { p0: pw.spp_limit }), R.map((x: any) => [x.md, c(x.q_lim)]), "#D63A40", { lineStyle: { width: 1.4, type: "dashed", color: "#D63A40" } });
+      if (pw.act?.length) series.push({ name: t("Washdown aktual (flow)"), type: "scatter", xAxisIndex: gi, yAxisIndex: gi, z: 5, symbolSize: 5,
+        itemStyle: { color: "#1F3B5B", borderColor: "#fff", borderWidth: 0.5 },
+        data: pw.act.map((x: any) => ({ value: [x.md, c(x.q)], itemStyle: { color: x.over ? "#D63A40" : x.risk ? "#E8710A" : "#1F3B5B" } })) });
     }
     if (row.key === "inc") {
       line(gi, t("Inklinasi"), zip(sv.md, sv.inc), "#1F3B5B", { lineStyle: { width: 1.6, color: "#1F3B5B" }, showSymbol: true, symbolSize: 3 });
@@ -567,7 +602,7 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
   const grids = rows.map((x) => { const g = { left: 60, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   return {
     _h: Math.max(TRK_H, Math.round(y - gap + bottom)),
-    animation: false, legend: { top: 0, textStyle: { fontSize: 10 }, itemWidth: 14, itemGap: 8,
+    animation: false, legend: { top: 0, data: names, textStyle: { fontSize: 10 }, itemWidth: 14, itemGap: 8,
       // klien 19 Des: saat running casing yang dilihat block speed casing → POOH BHA (titik & batas swab) disembunyikan
       // bawaan; klik legend untuk memunculkan; pilihan legend ikut "Simpan peta"
       selected: { ...(rj ? { [t("POOH aktual (puncak per stand)")]: false, [t("POOH maks (swab)")]: false } : {}), ...(leg || {}) } },
@@ -584,12 +619,26 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
       : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, ...resRange(lg?.res || []) }
       : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, splitNumber: 2, ...incRange(sv.inc) }
       : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
+      : row.key === "pw" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: pwMax(pw), splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
       : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
-          max: row.key === "rop" ? 600 : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
+          max: row.key === "rop" ? 600 : row.key === "pp" ? ppMax(T) : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
           min: 0, ...AX, axisLabel: { ...AX.axisLabel, color: e.color, fontSize: 9 }, nameTextStyle: { color: e.color, fontSize: 10 }, splitLine: { show: false }, splitNumber: 2 }) as any)),
     series,
   };
+}
+
+/** klien 19 Des: ECD washdown 600 gpm (±17 ppg) jangan menekan skala ppg → maks = FG / ECD bor tertinggi + 2 ppg (garis di atasnya terpotong) */
+function ppMax(T: any): number | undefined {
+  const v = [...(T.fg || []), ...(T.sfg || []), ...(T.drill?.ecd || [])].filter((x: any) => x != null);
+  return T.pump?.prof?.length && v.length ? Math.ceil(Math.max(...v) + 2) : undefined;
+}
+
+/** sumbu flow track jendela pompa: flow aktual / batas SPP / flow aman (hanya bila FG ada) + 20 %, dibulatkan 100 gpm */
+function pwMax(pw: any): number {
+  const fg = pw.rows.filter((x: any) => x.ecd_hi != null);
+  const v = [...(pw.act || []).map((x: any) => x.q), ...fg.map((x: any) => x.q_lim), ...fg.map((x: any) => x.qmax)].filter((x: any) => x != null);
+  return Math.max(300, Math.ceil((Math.max(...v, 0) * 1.2) / 100) * 100);
 }
 
 /* ------------------------------------------------------------------ PowerPoint 1 slide */

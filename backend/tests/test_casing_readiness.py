@@ -347,3 +347,29 @@ def test_detector_uses_per_pull_overpull():
     none = detectors.run(df, None, pulls=cm.trip_pulls(_trip_df(), {"wiper_klb": 10.0, "wiper_warn_klb": 20.0}))
     assert not [d for d in none["detections"] if d["detector"] == "overpull"]
     assert isinstance(pd.Timestamp(op[0]["start"]), pd.Timestamp)
+
+
+def test_pump_window_narrow_in_low_fg_zone():
+    """Klien 19 Des: jendela pompa washdown casing; FG min turun ke 11,3 di bawah 5.500 ft → flow aman sempit (WARNING),
+    batas SPP rig 1200 psi tidak melindungi; profil ECD 300/400/600 gpm."""
+    import numpy as np  # noqa: PLC0415
+    from app.core import hydraulics as hy  # noqa: PLC0415
+    d = np.arange(1782, 5701, 2.0)
+    tv = 1780 + (d - 1780) * 0.65
+    pp = np.full(len(d), 8.8)
+    fg = np.where(d < 5500, 13.3, 11.3)
+    sfg = np.full(len(d), 11.0)
+    si = {"rheo": hy.Rheo(11, 23), "casing_id": 8.835, "casing_od": 7.0, "casing_label": '7"'}
+    act = [{"md": 2000 + i * 10, "q": 300.0, "spp": 400.0} for i in range(30)]
+    tracks, alerts, stats = {}, [], {}
+    o = {**cm.DEFAULTS, "joint_ft": 40.0}
+    cm.pump_check(d, tv, pp, fg, sfg, 9.8, 1780, 5700, 8.5, si, act, o, tracks, alerts, stats, lambda i, e: i, cm.REC)
+    pw = tracks["pump"]
+    deep = [r for r in pw["rows"] if r["md"] >= 5600]
+    shallow = [r for r in pw["rows"] if 3000 <= r["md"] <= 5400]
+    assert all(r["qmax"] is not None and r["qmax"] < 150 for r in deep)
+    assert all(r["qmax"] >= 300 for r in shallow)
+    assert pw["c"] is not None and pw["c"] > 0
+    assert any(a["type"] == "pump_window" and a["level"] == "WARNING" and a["b"] >= 5600 for a in alerts)
+    p300 = next(p for p in pw["prof"] if p["q"] == 300)
+    assert p300["fg_over_from"] is not None and p300["fg_over_from"] >= 5480
