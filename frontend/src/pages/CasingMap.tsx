@@ -343,6 +343,16 @@ export default function CasingMap() {
 /* ------------------------------------------------------------------ grafik */
 const TRK_H = 560;
 /** skala inklinasi dari min–max aktual (dibulatkan ke 5°) supaya lengkungnya terlihat (klien 16 Des) */
+// klien 19 Des: resistivity KOTABATAK 98 % di 0,47–7,5 ohm.m tapi ada spike 1.000 → sumbu otomatis 0,1–1.000 dan kurva
+// tertekan. Batas = persentil 1–99 % dibulatkan ke dekade; spike di luar batas terpotong di tepi track.
+export function resRange(v: any[]) {
+  const x = (v.filter((a) => a != null && a > 0) as number[]).sort((a, b) => a - b);
+  if (x.length < 5) return {};
+  const q = (p: number) => x[Math.min(x.length - 1, Math.max(0, Math.round(p * (x.length - 1))))];
+  const lo = Math.pow(10, Math.floor(Math.log10(q(0.01)))), hi = Math.pow(10, Math.ceil(Math.log10(q(0.99))));
+  return { min: lo, max: hi > lo ? hi : lo * 10 };
+}
+
 function incRange(v: any[]) {
   const x = v.filter((a) => a != null) as number[];
   if (!x.length) return {};
@@ -537,7 +547,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
     yAxis: rows.map((row, gi) => row.key === "ev"
       ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
-      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX }
+      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, ...resRange(lg?.res || []) }
       : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, splitNumber: 2, ...incRange(sv.inc) }
       : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)

@@ -80,6 +80,7 @@
 57. [x] **Klien 19 Des: garis top formasi lebih jelas** (live 19 Des 13:45 WIB): garis marker formasi hitam solid 1,3 px (dulu coklat titik-titik 1 px), label 9 px tebal dengan latar putih; marker casing biru putus-putus 1,5 px
 58. [ ] **Klien 19 Des: parser tally casing rig 3 blok berdampingan** (selesai di lokal, belum commit / deploy; tally belum di-upload): tabel "NO | CT | LENGTH | COLLAR | ACCLTV" ×3 disusun ke bawah, berhenti di baris ringkasan ("2 EA CT", "NOTE", "TOTAL"); ID dari "Csg ID" di kepala lembar (peringatan bila beda dari ID API); nama sumur "WELL No : KTB583" dikenali sebagai singkatan KOTABATAK 00583 (KTB571 = sumur lain). File klien "5. Tally Casing 7 - KB 583 (rev1).xlsx" sheet "FS 5699": 150 komponen (FS, FC, 147 joint + marker 10,92 ft) = 5.702,6 ft (sama dengan Total String Length); sebelumnya 61 komponen / 4.520 ft
 59. [ ] **Klien 19 Des: garis GR hijau** (selesai di lokal, belum commit / deploy): kurva GR di track Casing Readiness #2E7D32 (dulu abu-abu gelap #3A4552); arsir sand GR < 75 tetap kuning
+60. [ ] **Klien 19 Des: skala resistivity dari sebaran data** (selesai di lokal, belum commit / deploy): sumbu log resistivity = persentil 1–99 % dibulatkan ke dekade (dulu otomatis min–maks). KOTABATAK: 98 % data 0,47–7,5 ohm.m dengan spike 1.000 → sumbu 0,1–10 (dulu 0,1–1.000); spike terpotong di tepi track
 
 **Data yang perlu dilengkapi:**
 - [ ] Survey (Rec 07) lanjutan: MANGGA 0004 (berhenti 752 ft, data sampai 4.907), BEKA-254 (3.670 / 4.962), BLSO-717 (363 / 1.026); GULA0010 belum ada
