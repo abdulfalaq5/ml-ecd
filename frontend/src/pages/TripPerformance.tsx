@@ -160,12 +160,14 @@ const depthYof = (P: Pal) => (lo: number, hi: number) => ({ type: "value", inver
 /** Klien 20 Des: hookload vs depth per trip (data time-based → per stand). Hanya sampel saat pipa bergerak searah trip.
  *  TOH: median pick-up (median bergulir 5 stand) + max per stand → overpull = max − median.
  *  TIH: median slack-off + min per stand → set-down (drag lokal) = median − min. */
-function HookDepth({ stands, trips, top, shoe, shoeLabel, dots }: { stands: any[]; trips: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean }) {
+function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots }: { wellId: number; stands: any[]; trips: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean }) {
   const P = useContext(PalCtx), AX = axOf(P), TIP = tipOf(P), depthY = depthYof(P);
-  const [sel, setSel] = useState<string>("all");
   const tr = trips.filter((x: any) => x.trip != null);
+  const [sel, setSel] = useState<string>(() => (tr.length === 1 ? String(tr[0].trip) : "all"));
   const pick = (x: any) => sel === "all" || String(x.trip) === sel;
-  const st = stands.filter((x: any) => x.hk_mv != null && pick(x));
+  // klien 20 Des: stand di luar trip (trip −1, mis. pick-up single) tidak punya median pembanding → tidak digambar
+  const st = stands.filter((x: any) => x.hk_mv != null && x.trip != null && x.trip >= 0 && pick(x));
+  const hm = (iso: string) => wib(iso);
   const mds = st.map((x: any) => x.md);
   const lo = mds.length ? Math.max(0, Math.floor((Math.min(...mds) - 100) / 100) * 100) : 0;
   const hi = mds.length ? Math.ceil((Math.max(...mds) + 100) / 100) * 100 : 1000;
@@ -173,6 +175,15 @@ function HookDepth({ stands, trips, top, shoe, shoeLabel, dots }: { stands: any[
   const opt = (d: "TOH" | "TIH") => {
     const c = (P as any)[d] as string, ex = d === "TOH" ? P.target : (P.dark ? "#B48CFF" : "#7B4FD6");
     const s = st.filter((x: any) => x.dir === d);
+    // klien 20 Des: skala hookload minimal 20 klb (skala otomatis 37–43 klb membuat noise 2 klb tampak seperti set-down)
+    const vals = s.flatMap((x: any) => [x.hk_base, x.hk_ext, ...(dots ? [x.hk_mv] : [])]).filter((v: any) => v != null) as number[];
+    const vmin = vals.length ? Math.min(...vals) : 0, vmax = vals.length ? Math.max(...vals) : 20;
+    const span = Math.max(20, (vmax - vmin) * 1.15), mid = (vmin + vmax) / 2;
+    const xlo = Math.max(0, Math.floor((mid - span / 2) / 5) * 5), xhi = Math.ceil((xlo + span) / 5) * 5;
+    // jam WIB per stand di sisi kanan, dijarangkan supaya tidak bertumpuk (jarak minimal ±1/28 rentang kedalaman)
+    const gap = (hi - lo) / 28;
+    let last = -1e9;
+    const lab = [...s].sort((a: any, b: any) => a.md - b.md).filter((x: any) => (x.md - last >= gap ? ((last = x.md), true) : false));
     const ids = [...new Set(s.map((x: any) => x.trip))];
     const nmBase = d === "TOH" ? t("median pick-up") : t("median slack-off"), nmExt = d === "TOH" ? t("max per stand") : t("min per stand");
     const series: any[] = ids.map((id, i) => ({ name: nmBase, type: "line", showSymbol: false, connectNulls: false, lineStyle: { color: c, width: 2 }, itemStyle: { color: c },
@@ -180,16 +191,40 @@ function HookDepth({ stands, trips, top, shoe, shoeLabel, dots }: { stands: any[
     series.push({ name: nmExt, type: "scatter", symbolSize: 6, itemStyle: { color: ex }, data: s.filter((x: any) => x.hk_ext != null).map((x: any) => [x.hk_ext, x.md, x]) });
     if (dots) series.push({ name: t("median per stand"), type: "scatter", symbolSize: 4, itemStyle: { color: c, opacity: 0.5 }, data: s.map((x: any) => [x.hk_mv, x.md, x]) });
     if (!ids.length) series.push({ type: "line", data: [], markLine: shoeMark });
+    series.push({ name: "jam", type: "scatter", symbolSize: 0, silent: true, tooltip: { show: false }, data: lab.map((x: any) => [xhi, x.md]),
+      label: { show: true, position: "right", distance: 4, color: P.muted, fontSize: 10, formatter: (p: any) => hm(lab[p.dataIndex].t) } });
     return {
-      animation: false, grid: { left: 58, right: 16, top: 56, bottom: 16 },
+      animation: false, grid: { left: 58, right: 50, top: 56, bottom: 16 },
       legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, nmExt, ...(dots ? [t("median per stand")] : [])] },
       tooltip: { ...TIP, trigger: "item", formatter: (p: any) => { const x = p.value?.[2]; if (!x) return ""; return t("{p0} ft · trip {p1} · {p2}<br/>median sekitar {p3} klb · {p4} {p5} klb · stand ini median {p6} klb<br/>{p7} {p8} klb", {
         p0: ft(x.md), p1: x.trip, p2: wib(x.t, true), p3: n(x.hk_base, 1), p4: d === "TOH" ? "max" : "min", p5: n(x.hk_ext, 1), p6: n(x.hk_mv, 1),
         p7: d === "TOH" ? t("overpull") : t("set-down"), p8: n(x.hk_xs, 1) }) + (x.pumping ? `<br/>${t("sambil memompa")}` : ""); } },
-      xAxis: { type: "value", position: "top", scale: true, name: t("hookload (klb)"), nameLocation: "middle", nameGap: 22, ...AX },
+      xAxis: { type: "value", position: "top", min: xlo, max: xhi, name: t("hookload (klb)"), nameLocation: "middle", nameGap: 22, ...AX },
       yAxis: depthY(lo, hi), series };
   };
   const has = (d: string) => st.some((x: any) => x.dir === d);
+  const T = sel === "all" ? null : tr.find((x: any) => String(x.trip) === sel);
+  const ts = useFetch<any>(() => (T ? api.get(`/wells/${wellId}/trips/hookload`, { t0: T.start, t1: T.end }) : null), [wellId, T?.start, T?.end]);
+  const timeOpt = () => {
+    const D = ts.data, d = T.dir as "TOH" | "TIH", c = (P as any)[d] as string, ex = d === "TOH" ? P.target : (P.dark ? "#B48CFF" : "#7B4FD6");
+    const s = st.filter((x: any) => x.dir === d);
+    const mid = (x: any) => new Date(new Date(x.t).getTime() + (x.out_min || 0) * 30000).toISOString();   // tengah waktu bergerak stand
+    return {
+      animation: false, grid: { left: 58, right: 64, top: 36, bottom: 40 },
+      legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 } },
+      tooltip: { ...TIP, trigger: "axis", valueFormatter: (v: any) => (v == null ? "—" : n(v, 1)) },
+      xAxis: { type: "time", ...AX, axisLabel: { ...(AX as any).axisLabel, formatter: (v: number) => hm(new Date(v).toISOString()) } },
+      yAxis: [{ type: "value", scale: true, name: t("hookload (klb)"), nameLocation: "middle", nameGap: 40, ...AX },
+        { type: "value", inverse: true, scale: true, name: t("bit depth (ft)"), nameLocation: "middle", nameGap: 46, ...AX, splitLine: { show: false } }],
+      series: [
+        { name: t("hookload (2 dtk)"), type: "line", showSymbol: false, lineStyle: { color: c, width: 1 }, itemStyle: { color: c }, data: (D?.t || []).map((x: string, i: number) => [x, D.hookload[i]]) },
+        { name: t("bit depth"), type: "line", yAxisIndex: 1, showSymbol: false, lineStyle: { color: P.muted, width: 1, type: "dashed" }, itemStyle: { color: P.muted }, data: (D?.t || []).map((x: string, i: number) => [x, D.bit_depth[i]]) },
+        { name: d === "TOH" ? t("median pick-up") : t("median slack-off"), type: "line", symbolSize: 5, lineStyle: { color: P.text, width: 1.5 }, itemStyle: { color: P.text },
+          data: [...s].sort((a: any, b: any) => a.t.localeCompare(b.t)).map((x: any) => [mid(x), x.hk_base]) },
+        { name: d === "TOH" ? t("max per stand") : t("min per stand"), type: "scatter", symbolSize: 7, itemStyle: { color: ex }, data: s.filter((x: any) => x.hk_ext != null).map((x: any) => [mid(x), x.hk_ext]) },
+      ],
+    };
+  };
   const tops = top.filter(pick);
   const tbl = (d: "TOH" | "TIH") => {
     const r = tops.filter((x: any) => x.dir === d).sort((a: any, b: any) => b.xs - a.xs).slice(0, 5);
@@ -213,10 +248,15 @@ function HookDepth({ stands, trips, top, shoe, shoeLabel, dots }: { stands: any[
         </select>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 8, marginTop: 8 }}>
-        {cell("TOH", t("Trip out (TOH): median pick-up & max → overpull"))}
-        {cell("TIH", t("Trip in (TIH): median slack-off & min → set-down"))}
+        {(has("TOH") || !has("TIH")) && cell("TOH", t("Trip out (TOH): median pick-up & max → overpull"))}
+        {(has("TIH") || !has("TOH")) && cell("TIH", t("Trip in (TIH): median slack-off & min → set-down"))}
       </div>
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Median = median bergulir 5 stand (urut kedalaman) di trip yang sama. Overpull = max − median (TOH); set-down / drag lokal = median − min (TIH). Drag terhadap berat rotating off-bottom (PU − ROT, ROT − SO) tidak bisa dihitung saat trip tanpa putaran. ⓟ = sambil memompa.")}</div>
+      {T ? <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, marginTop: 8 }}>
+        <div style={{ textAlign: "center", fontWeight: 600 }}>{t("Hookload vs waktu")} · {T.dir} · {wib(T.start, true)} → {wib(T.end, true)}</div>
+        <Err e={ts.err} />
+        {ts.data?.t?.length ? <Chart option={timeOpt()} height={280} bg={P.bg} /> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{ts.loading ? "…" : t("Tidak ada data hookload di jam trip ini.")}</div>}
+      </div> : <div className="muted small" style={{ marginTop: 6 }}>{t("Pilih satu trip di menu kanan atas untuk melihat grafik hookload vs waktu.")}</div>}
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Median = median bergulir 5 stand (urut kedalaman) di trip yang sama. Overpull = max − median (TOH); set-down / drag lokal = median − min (TIH). Drag terhadap berat rotating off-bottom (PU − ROT, ROT − SO) tidak bisa dihitung saat trip tanpa putaran. ⓟ = sambil memompa.")}</div>
     </div>
   );
 }
@@ -526,7 +566,7 @@ export default function TripPerformance() {
           </div>
         </>)}
       </>)}
-      {wellId && data && !data.empty && (data.stands || []).some((x: any) => x.hk_mv != null) && <HookDepth key={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} trips={data.trips || []} top={data.hook_top || []} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} dots={dots} />}
+      {wellId && data && !data.empty && (data.stands || []).some((x: any) => x.hk_mv != null) && <HookDepth key={`${wellId}-${data.t0}-${data.t1}`} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} trips={data.trips || []} top={data.hook_top || []} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} dots={dots} />}
       {wellId && data && !data.empty && <div className="row" style={{ marginTop: 14 }}><button onClick={() => setShowLog((x) => !x)}>{showLog ? t("Sembunyikan Log vs depth") : t("Tampilkan Log vs depth")}</button></div>}
       {wellId && data && !data.empty && showLog && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} dots={dots} />}
       </div></PalCtx.Provider>}

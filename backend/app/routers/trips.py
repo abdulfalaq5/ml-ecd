@@ -142,6 +142,26 @@ def trip_performance(wid: int, t0: str | None = None, t1: str | None = None,
             "target_mode": target, "basis": basis, "hole_size": row.get("hole_size"), **res}
 
 
+@router.get("/wells/{wid}/trips/hookload")
+def trip_hookload(wid: int, t0: str, t1: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Klien 20 Des: hookload & bit depth terhadap waktu untuk satu trip (grafik di bawah Hookload vs depth).
+    ≤ 6 jam: data 2 dtk; lebih panjang: rata-rata 10 dtk (maks 24 jam)."""
+    w = _well(db, wid)
+    a, b = _t(t0), _t(t1)
+    if a is None or b is None or b <= a:
+        raise HTTPException(400, "Rentang waktu tidak valid")
+    if b - a > timedelta(hours=24):
+        raise HTTPException(400, "Rentang maksimal 24 jam")
+    step = 2 if b - a <= timedelta(hours=6) else 10
+    df = load_time(db, w.id, a, b, bucket_s=step, channels=["hookload", "bit_depth", "flow_in"])
+    if df.empty:
+        return {"t": [], "hookload": [], "bit_depth": [], "flow_in": [], "step_s": step}
+    df = df.dropna(subset=["hookload", "bit_depth"], how="all")
+    r = lambda c, k=1: [None if pd.isna(v) else round(float(v), k) for v in df[c]] if c in df else [None] * len(df)
+    return {"t": [pd.Timestamp(x).isoformat() for x in df.index], "hookload": r("hookload"), "bit_depth": r("bit_depth"),
+            "flow_in": r("flow_in", 0), "step_s": step}
+
+
 @router.get("/wells/{wid}/deviation")
 def deviation(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
     """Kolom 'Deviation data' (format SLB hal. 5): inklinasi & DLS per stasiun survey vs MD.
