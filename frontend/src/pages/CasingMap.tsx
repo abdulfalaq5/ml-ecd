@@ -281,7 +281,10 @@ export default function CasingMap() {
               ...facts].filter(Boolean).join(" · ")}</div>
             {res.tracks.pump && <div className="small muted" style={{ marginTop: 4 }}>{t("Flow aman = model hidraulik annulus (casing {p0} di lubang, PV {p1} / YP {p2}) per posisi shoe casing: ECD di seluruh open hole antara SFG dan FG min − {p3} ppg; ΔECD = tekanan annulus / (0,052 × TVD). Hanya tekanan di annulus yang menaikkan ECD; SPP = annulus + kehilangan di luar annulus (surface, dalam casing, float){p4}. Titik oranye = melewati batas bila SPP di atas model (restriksi / pack-off) ada di annulus; merah = melewati batas menurut model.",
               { p0: res.tracks.pump.casing || "", p1: res.tracks.pump.pv, p2: res.tracks.pump.yp, p3: res.tracks.pump.margin,
-                p4: res.tracks.pump.c != null ? t(", dikalibrasi dari SPP aktual run casing") : t(" (belum terkalibrasi: tidak ada data SPP run casing)") })}</div>}
+                p4: res.tracks.pump.c != null ? t(", dikalibrasi dari SPP aktual run casing") : t(" (belum terkalibrasi: tidak ada data SPP run casing)") })}
+              {" "}{res.tracks.pump.cal ? t("Gesekan annulus dikalibrasi ×{p0} dari ECD terukur saat bor (median ΔECD terukur {p1} vs model {p2} ppg, {p3} titik, ±{p4} gpm, {p5}).",
+                { p0: res.tracks.pump.cal.f, p1: res.tracks.pump.cal.meas, p2: res.tracks.pump.cal.model, p3: res.tracks.pump.cal.n, p4: res.tracks.pump.cal.q, p5: res.tracks.pump.cal.string || "" })
+                : t("Belum dikalibrasi ke ECD terukur (tidak ada ECD / flow saat bor atau tabel MW).")}</div>}
             {res.tracks.surge && <div className="small muted" style={{ marginTop: 4 }}>{t("Kecepatan maks = model surge / swab steady-state (perkiraan): RIH casing {p0} {p1} sampai EMW = FG − {p2} ppg; POOH {p3} (float tertutup) sampai EMW = PP + {p4} ppg. Reologi PV {p5} / YP {p6}{p7}, lubang = ukuran bit (tanpa caliper). Angka = kecepatan gerak puncak; detik per joint/stand di alert memakai rata-rata = puncak / {p8}. Garis di {p9} ft/mnt = tidak membatasi.",
               { p0: res.tracks.surge.casing || "", p1: res.tracks.surge.closed ? t("float tertutup") : t("auto-fill"), p2: res.tracks.surge.surge_margin, p3: res.tracks.surge.string || "—", p4: res.tracks.surge.swab_margin,
                 p5: res.tracks.surge.pv, p6: res.tracks.surge.yp, p7: res.tracks.surge.rheo_src === "section" ? t(" dari Section & lubang") : t(" contoh (isi PV/YP di Section & lubang)"), p8: res.tracks.surge.peak_factor, p9: res.tracks.surge.cap })}</div>}
@@ -463,7 +466,7 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
   const rows: { key: string; name: string; h: number }[] = [];
   if (lg && lg.gr.some((v: any) => v != null)) rows.push({ key: "gr", name: "GR (API)", h: 1 });
   if (lg && lg.cal.some((v: any) => v != null)) rows.push({ key: "cal", name: t("Caliper (in)"), h: 1 });
-  if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: 1 });
+  if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: lg.res_all && Object.keys(lg.res_all).length > 1 ? 1.3 : 1 });
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
   const sg = T.surge && T.surge.md?.length && (T.surge.rih || T.surge.pooh) ? T.surge : null;
   const po = T.pooh && T.pooh.stands?.length ? T.pooh : null;
@@ -501,7 +504,17 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
         { lineStyle: { width: 0 }, areaStyle: { color: "#F2C14E", opacity: 0.5, origin: cut }, tooltip: { show: false }, z: 1,
           markLine: { symbol: "none", silent: true, data: [{ yAxis: cut, lineStyle: { color: "#C9A227", type: "dashed", width: 1 }, label: { formatter: `${cut}`, fontSize: 10, color: "#8A6D1B" } }] } });
     }
-    if (row.key === "res") line(gi, t("Resistivity {p0}", { p0: lg.res_curve }), zip(lg.md, lg.res), "#B3261E");
+    if (row.key === "res") {
+      // klien 19 Des: semua kurva resistivity (phase P… garis penuh, attenuation A… putus; warna per spasi 16→40 in)
+      // supaya separasi / anisotropi terlihat; log lama (sebelum 19 Des) hanya punya satu kurva → upload ulang
+      const RA = lg.res_all && Object.keys(lg.res_all).length > 1 ? lg.res_all : null;
+      if (RA) Object.keys(RA).forEach((m) => {
+        const sp = +(m.match(/(\d{2})/)?.[1] || 0), att = /^A/i.test(m);
+        const col = sp >= 40 ? "#B3261E" : sp >= 34 ? "#E65100" : sp >= 28 ? "#1565C0" : sp >= 22 ? "#6A1B9A" : sp >= 16 ? "#00897B" : "#5B6775";
+        line(gi, m, zip(lg.md, RA[m]), col, { lineStyle: { width: att ? 1 : 1.2, type: att ? [4, 2] : "solid", color: col } });
+      });
+      else line(gi, t("Resistivity {p0}", { p0: lg.res_curve }), zip(lg.md, lg.res), "#B3261E");
+    }
     if (row.key === "cal") {
       line(gi, t("Caliper"), zip(lg.md, lg.cal), "#3A4552", { markLine: { symbol: "none", silent: true, data: [
         { yAxis: r.bit, lineStyle: { color: "#1B2430", type: "solid" }, label: { formatter: `bit ${r.bit}`, fontSize: 10 } },
@@ -616,7 +629,8 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
     yAxis: rows.map((row, gi) => row.key === "ev"
       ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
-      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, ...resRange(lg?.res || []) }
+      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX,
+          ...resRange([...(lg?.res || []), ...Object.values(lg?.res_all || {}).flat()]) }
       : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, splitNumber: 2, ...incRange(sv.inc) }
       : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
       : row.key === "pw" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: pwMax(pw), splitNumber: 3 }

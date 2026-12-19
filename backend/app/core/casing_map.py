@@ -320,18 +320,26 @@ def parse_oh_log(content: bytes, filename: str, offset_ft: float | None = None) 
     df = pd.DataFrame({"md": d, "gr": _to_num(raw[names[gr]]) if gr else np.nan,
                        "cal": _to_num(raw[names[cal]]) if cal else np.nan,
                        "res": _to_num(raw[names[res]]) if res else np.nan}).dropna(subset=["md"])
+    # klien 19 Des: semua kurva resistivity (ARC / EcoScope: P16H…P40H phase, A16H…A40H attenuation) untuk separasi /
+    # anisotropi; kurva utama (res) tetap satu untuk alert. Lumpur (RM, RMF, RMC) dan kurva bukan ohm.m tidak ikut.
+    rcols = [m for m in names if "OHM" in units.get(m, "") and not re.match(r"^RM(F|C)?(_|$)", m) and m != dname][:16]
+    for m in rcols:
+        df["r:" + m] = _to_num(raw[names[m]]).reindex(df.index)
     if units.get(cal or "", "") in ("MM",):
         df["cal"] = df["cal"] / 25.4
     elif units.get(cal or "", "") in ("CM",):
         df["cal"] = df["cal"] / 2.54
     df["res"] = df["res"].where(df["res"] > 0).clip(0.1, 10000)      # skala log; 60.000 HLLS = jenuh di casing
+    for m in rcols:
+        df["r:" + m] = df["r:" + m].where(df["r:" + m] > 0).clip(0.1, 10000)
     df = df[(df["md"] > 0)].sort_values("md")
     df["md"] = (df["md"] * 2).round() / 2
     df = df.groupby("md", as_index=False).mean()
     if df.empty:
         raise ValueError("File log tidak berisi data")
     return {"md": [round(x, 1) for x in df["md"]], "gr": [_f(x, 1) for x in df["gr"]], "cal": [_f(x, 2) for x in df["cal"]],
-            "res": [_f(x, 2) for x in df["res"]], "gr_curve": gr, "cal_curve": cal, "res_curve": res, "md_min": float(df["md"].min()), "md_max": float(df["md"].max())}
+            "res": [_f(x, 2) for x in df["res"]], "gr_curve": gr, "cal_curve": cal, "res_curve": res, "md_min": float(df["md"].min()), "md_max": float(df["md"].max()),
+            "res_all": {m: [_f(x, 2) for x in df["r:" + m]] for m in rcols if df["r:" + m].notna().sum() >= 10}}
 
 
 # ---------------------------------------------------------------- interval helpers (port dari tool klien)
@@ -640,6 +648,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         ug_cut, wo_cut = bit - o["ug_margin"], bit + o["wo_margin"]
         tracks["log"] = {"md": lm.tolist(), "gr": [_f(x, 1) for x in g], "cal": [_f(x, 2) for x in c_raw],
                          "res": [x for x, k in zip(log["res"], sel) if k] if log.get("res") else [], "res_curve": log.get("res_curve"),
+                         "res_all": {m: [x for x, k in zip(v, sel) if k] for m, v in (log.get("res_all") or {}).items()},
                          "ug_cut": ug_cut, "wo_cut": wo_cut,
                          "invalid": intervals(lm, np.isfinite(c_raw) & (c_raw <= o["invalid_cal"]), 1, 10)}
         if np.isfinite(c).any():
@@ -728,7 +737,8 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
 
     # --- jendela pompa aman saat washdown casing (klien 19 Des: batas SPP 1200 psi → ppg, SFG … FG min)
     if mw and surge_in and len(d) and not ppfg.empty and np.isfinite(fg).any():
-        pump_check(d, tvd_at(d), pp, fg, sfg, mw, shoe, td, bit, surge_in, (rih_in or {}).get("pump") or [], o, tracks, alerts, stats, tx, R)
+        cal = ecd_factor(drill, surge_in, shoe, td, bit, tvd_at) if drill is not None else None
+        pump_check(d, tvd_at(d), pp, fg, sfg, mw, shoe, td, bit, surge_in, (rih_in or {}).get("pump") or [], o, tracks, alerts, stats, tx, R, cal)
 
     # --- casing tertahan / dikerja lama (klien 19 Des: KOTABATAK ±6,5 jam di 5.390–5.430 ft, tidak muncul sebagai alert)
     for df in held_in or []:
@@ -1082,7 +1092,44 @@ def iso(t) -> str | None:
     return t.isoformat() if isinstance(t, (datetime, pd.Timestamp)) else t
 
 
-def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict], o: dict, tracks: dict, alerts: list, stats: dict, tx, R) -> None:
+def ecd_factor(drill: pd.DataFrame, si: dict, shoe: float, td: float, bit: float, tvd_at) -> dict | None:
+    """Klien 19 Des: faktor kalibrasi gesekan annulus = median (ECD terukur − MW) / ΔECD model drill string, dari data
+    bor section ini (bit di dasar, pompa jalan, per 5 ft). KOTABATAK 8,5": ΔECD terukur 0,75–0,90 vs model 0,92–1,01
+    → ×0,85. Dibatasi 0,5–1,5; minimal 30 titik di bawah shoe + 100 ft; MW dari tabel MW per kedalaman."""
+    from . import hydraulics as hy   # noqa: PLC0415
+    if not si.get("string") or drill is None or not len(drill) or not {"md", "ecd", "flow"} <= set(drill):
+        return None
+    mt = si.get("mw_tab")
+    if mt is None or not len(mt):
+        return None
+    x = drill[["md", "ecd", "flow"]].dropna()
+    x = x[(x["md"] > shoe + 100) & (x["md"] <= td) & (x["flow"] > 200)]
+    if len(x) < 30:
+        return None
+    mt = mt.dropna(subset=["md", "mw"]).sort_values("md")
+    x = x.assign(mw=np.interp(x["md"], mt["md"].astype(float), mt["mw"].astype(float)), tvd=tvd_at(x["md"].to_numpy(float)))
+    x = x[(x["ecd"] > x["mw"] - 0.1) & (x["ecd"] < x["mw"] + 3)]
+    if len(x) < 30:
+        return None
+    r, cid, cache = si["rheo"], si["casing_id"], {}
+
+    def model(q, m, w):
+        k = (int(round(q / 10)) * 10, int(round(m / 20)) * 20, round(w, 1))
+        if k not in cache:
+            cache[k] = hy.annular_loss(k[0], k[1], k[2], r, bit, cid, shoe, si["string"])[0]
+        return cache[k]
+    dm = np.array([model(q, m, w) for q, m, w in zip(x["flow"], x["md"], x["mw"])]) / (0.052 * x["tvd"].to_numpy(float))
+    ok = dm > 0.1
+    if ok.sum() < 30:
+        return None
+    meas = (x["ecd"] - x["mw"]).to_numpy(float)[ok]
+    f = float(np.median(meas / dm[ok]))
+    return {"f": round(float(np.clip(f, 0.5, 1.5)), 2), "raw": round(f, 2), "n": int(ok.sum()), "q": round(float(x["flow"].median())),
+            "meas": round(float(np.median(meas)), 2), "model": round(float(np.median(dm[ok])), 2), "string": si.get("string_name")}
+
+
+def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict], o: dict, tracks: dict, alerts: list, stats: dict, tx, R,
+               cal: dict | None = None) -> None:
     """Jendela pompa aman per posisi shoe casing (klien 19 Des).
     ECD(x, q) = MW + APL annulus dari x ke permukaan / (0,052 · TVD x), casing di lubang (OD casing, string penuh).
       flow maks  = flow terbesar dengan ECD ≤ FG min − margin di seluruh open hole di atas shoe casing
@@ -1101,7 +1148,8 @@ def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict],
         return
     tvx = np.interp(x, d, tv)
     qs = np.arange(0.0, 801.0, 10.0)
-    apl = np.array([[hy.annular_loss(q, z, mw, r, bit, cid, shoe, string)[0] if q else 0.0 for q in qs] for z in x])
+    f = cal["f"] if cal else 1.0      # kalibrasi dari ECD terukur saat bor (ecd_factor)
+    apl = f * np.array([[hy.annular_loss(q, z, mw, r, bit, cid, shoe, string)[0] if q else 0.0 for q in qs] for z in x])
     ecd = mw + apl / (0.052 * tvx[:, None])
     fgx = np.interp(x, d, np.where(np.isfinite(fg), fg, np.nan))
     sfgx = np.interp(x, d, np.where(np.isfinite(sfg), sfg, np.nan))
@@ -1124,7 +1172,7 @@ def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict],
         pts = pts[(pts["q"] > 100) & (pts["spp"] > 50)].copy()
     if len(pts):
         pts["apl"] = [float(np.interp(z, x, apl[:, min(int(round(q / 10)), len(qs) - 1)])) if z >= x[0] else
-                      hy.annular_loss(float(q), float(z), mw, r, bit, cid, shoe, string)[0] for z, q in zip(pts["md"], pts["q"])]
+                      f * hy.annular_loss(float(q), float(z), mw, r, bit, cid, shoe, string)[0] for z, q in zip(pts["md"], pts["q"])]
         ratio = (pts["spp"] - pts["apl"]) / pts["q"] ** 1.8
         top = pts["md"] <= shoe + 0.3 * (td - shoe)
         base = ratio[top] if int(top.sum()) >= 10 else ratio
@@ -1160,7 +1208,7 @@ def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict],
         g = pts.groupby(["bin", "qb"]).agg(md=("md", "median"), q=("q", "median"), spp=("spp", "median"), apl=("apl", "median"),
                                            exc=("exc", "median"), n=("q", "size")).reset_index()
         for rr in g.itertuples():
-            k = int(np.clip(np.searchsorted(x, rr.md, side="right") - 1, 0, len(x) - 1))
+            k = int(np.clip(np.searchsorted(x, rr.md - 1e-6, side="left"), 0, len(x) - 1))   # titik grid ≥ shoe casing (konservatif)
             mg = mx = None
             if rr.md >= shoe and np.isfinite(fgx[:k + 1]).any():
                 e = ecd[:k + 1, at(k, rr.q)]
@@ -1187,7 +1235,7 @@ def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict],
                      "fg_over_from": round(float(x[np.argmax(fin & (mg < 0))])) if (fin & (mg < 0)).any() else None,
                      "below_sfg": bool((np.isfinite(lo) & (lo < 0)).any()),
                      "below_pp": bool((np.isfinite(ppx) & (e < ppx)).any())})
-    tracks["pump"] = {"x": x.tolist(), "prof": prof, "rows": rows, "act": act_out, "c": c, "spp_limit": lim or None, "margin": m, "pv": r.pv, "yp": r.yp,
+    tracks["pump"] = {"cal": cal, "x": x.tolist(), "prof": prof, "rows": rows, "act": act_out, "c": c, "spp_limit": lim or None, "margin": m, "pv": r.pv, "yp": r.yp,
                       "casing": si.get("casing_label")}
 
     # alert: flow aman maks < batas minimum, atau batas SPP rig melewati FG
@@ -1217,11 +1265,12 @@ def pump_check(d, tv, pp, fg, sfg, mw, shoe, td, bit, si: dict, act: list[dict],
         gap = row["qmin"] is not None and row["qmax"] is not None and row["qmin"] > row["qmax"]
         sp += tx(f"; flow untuk ECD ≥ SFG ({row['qmin']:.0f} gpm) sudah melewati FG — tidak ada flow yang memenuhi keduanya",
                  f"; the flow needed for ECD ≥ SFG ({row['qmin']:.0f} gpm) already exceeds FG — no flow satisfies both") if gap else ""
-        ev = tx(f"Model hidraulik (casing {si.get('casing_label') or ''} di lubang {bit:g}\", PV {r.pv:g}/YP {r.yp:g}): dengan shoe casing di {row['md']:,.0f} ft "
+        cf = tx(f", ×{f:g} dari ECD terukur saat bor", f", ×{f:g} from measured drilling ECD") if cal else ""
+        ev = tx(f"Model hidraulik (casing {si.get('casing_label') or ''} di lubang {bit:g}\", PV {r.pv:g}/YP {r.yp:g}{cf}): dengan shoe casing di {row['md']:,.0f} ft "
                 f"ECD harus {row['ecd_lo'] or mw:.2f}–{row['ecd_hi']:.2f} ppg (SFG … FG min − {m:g}); flow aman maks {q_lo:.0f} gpm{sp}.{sl}"
                 + (f" {n_over} titik washdown aktual melewati batas." if n_over else "")
                 + (f" {n_risk} titik lain melewati batas bila SPP di atas model (restriksi / pack-off) ada di annulus." if n_risk else ""),
-                f"Hydraulic model (casing {si.get('casing_label') or ''} in {bit:g}\" hole, PV {r.pv:g}/YP {r.yp:g}): with the casing shoe at {row['md']:,.0f} ft "
+                f"Hydraulic model (casing {si.get('casing_label') or ''} in {bit:g}\" hole, PV {r.pv:g}/YP {r.yp:g}{cf}): with the casing shoe at {row['md']:,.0f} ft "
                 f"ECD must stay {row['ecd_lo'] or mw:.2f}–{row['ecd_hi']:.2f} ppg (SFG … FG min − {m:g}); max safe flow {q_lo:.0f} gpm{sp}.{sl}"
                 + (f" {n_over} actual washdown points exceed the limit." if n_over else "")
                 + (f" {n_risk} more exceed it if the SPP above model (restriction / pack-off) is in the annulus." if n_risk else ""))

@@ -283,7 +283,7 @@ def init(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user
 def _log_out(x: OhLog) -> dict:
     d = x.data or {}
     return {"id": x.id, "filename": x.filename, "gr_curve": d.get("gr_curve"), "cal_curve": d.get("cal_curve"), "res_curve": d.get("res_curve"),
-            "md_min": d.get("md_min"), "md_max": d.get("md_max"), "source": d.get("source"), "offset_ft": d.get("offset_ft"), "uploaded_by": x.uploaded_by,
+            "res_curves": list(d.get("res_all") or {}), "md_min": d.get("md_min"), "md_max": d.get("md_max"), "source": d.get("source"), "offset_ft": d.get("offset_ft"), "uploaded_by": x.uploaded_by,
             "created_at": x.created_at.isoformat() if x.created_at else None}
 
 
@@ -413,13 +413,15 @@ class AnalyzeIn(BaseModel):
     casing_tally: str | None = None
 
 
-def _surge_in(w: Well, body: AnalyzeIn) -> dict | None:
+def _surge_in(w: Well, body: AnalyzeIn, db: Session | None = None) -> dict | None:
     """Masukan model surge / swab: reologi & ID casing atas dari Section (baris di TD), OD casing dari isian / casing tally,
     string bor dari Section (tally / katalog) → tally BHA yang bitnya cocok → katalog per ukuran lubang."""
     from ..core import hydraulics as hy        # noqa: PLC0415
     from ..core import sections as sec         # noqa: PLC0415
     from ..core.tally_file import size_in      # noqa: PLC0415
     st = sec.section_at(w.sections, body.td - 1, None) or {}
+    from ..core.data import load_mw             # noqa: PLC0415
+    mw_tab = load_mw(db, w.id) if db is not None else None
     if st.get("hole_size") and abs(float(st["hole_size"]) - body.bit) > 0.5:
         st = {}                                 # baris section bukan lubang ini
     pv, yp = st.get("pv"), st.get("yp")
@@ -439,7 +441,8 @@ def _surge_in(w: Well, body: AnalyzeIn) -> dict | None:
         string = None
     return {"rheo": r, "rheo_src": "section" if pv and yp else "default", "casing_id": float(st.get("casing_id") or hy.casing_id_for(body.bit)),
             "casing_od": od, "casing_inner": tly.summary(ct)["id"] if ct else None, "casing_label": (body.casing or "").strip() or (f'{od:g}"' if od else None),
-            "string": string[1] if string else None, "string_name": string[0] if string else None}
+            "string": string[1] if string else None, "string_name": string[0] if string else None,
+            "mw_tab": mw_tab}
 
 
 @router.post("/{wid}/casing-map/analyze")
@@ -466,7 +469,7 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
     out = cm.analyze(shoe=body.shoe, td=body.td, bit=body.bit, mw=body.mw, survey=load_survey(db, wid), ppfg=ppfg,
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
-                     casing_events=casing, surge_in=(si := _surge_in(w, body)),
+                     casing_events=casing, surge_in=(si := _surge_in(w, body, db)),
                      pooh_in=_pooh_in(db, w, runs, si, frames) if body.events and runs else None, runs=runs,
                      held_in=(ci := _casing_in(db, w, runs, frames) if body.events and runs else ([], None))[0], rih_in=ci[1])
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)

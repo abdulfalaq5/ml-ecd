@@ -1552,6 +1552,8 @@ export const EN: Record<string, string> = {
   "Batas SPP rig saat washdown (psi)": "Rig SPP limit while washing down (psi)", "Jendela pompa: ECD ≤ FG min − (ppg)": "Pump window: ECD ≤ FG min − (ppg)",
   "Jendela pompa sempit: flow aman < (gpm)": "Narrow pump window: safe flow < (gpm)", "Flow aman (gpm)": "Safe flow (gpm)",
   "Flow aman maks": "Max safe flow",
+  "Gesekan annulus dikalibrasi ×{p0} dari ECD terukur saat bor (median ΔECD terukur {p1} vs model {p2} ppg, {p3} titik, ±{p4} gpm, {p5}).": "Annular friction calibrated ×{p0} from measured drilling ECD (median measured ΔECD {p1} vs model {p2} ppg, {p3} points, ±{p4} gpm, {p5}).",
+  "Belum dikalibrasi ke ECD terukur (tidak ada ECD / flow saat bor atau tabel MW).": "Not calibrated to measured ECD (no drilling ECD / flow or MW table).",
   "Washdown {p0} gpm: ECD maks {p1} ppg; {p2}": "Washdown {p0} gpm: max ECD {p1} ppg; {p2}",
   "melewati FG min − {p0} mulai {p1} ft (terburuk {p2} ppg di {p3} ft)": "over FG min − {p0} from {p1} ft (worst {p2} ppg at {p3} ft)",
   "margin ke FG min − {p0} paling kecil {p1} ppg ({p2} ft)": "margin to FG min − {p0} at least {p1} ppg ({p2} ft)", "; di bawah SFG di sebagian open hole": "; below SFG in part of the open hole", "ECD washdown {p0} gpm": "Washdown ECD {p0} gpm",

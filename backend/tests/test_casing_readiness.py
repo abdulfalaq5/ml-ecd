@@ -373,3 +373,44 @@ def test_pump_window_narrow_in_low_fg_zone():
     assert any(a["type"] == "pump_window" and a["level"] == "WARNING" and a["b"] >= 5600 for a in alerts)
     p300 = next(p for p in pw["prof"] if p["q"] == 300)
     assert p300["fg_over_from"] is not None and p300["fg_over_from"] >= 5480
+
+
+def test_ecd_factor_from_measured_drilling_ecd():
+    """Klien 19 Des: faktor gesekan annulus dari ECD terukur saat bor (median terukur / model)."""
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+    from app.core import hydraulics as hy  # noqa: PLC0415
+    name, string = hy.string_for_hole(8.5)
+    si = {"rheo": hy.Rheo(11, 23), "casing_id": 8.835, "string": string, "string_name": name,
+          "mw_tab": pd.DataFrame({"md": [1000.0, 6000.0], "mw": [9.3, 9.3]})}
+    md = np.arange(2000, 5600, 20.0)
+    tvd = lambda m: np.asarray(m, float) * 0.8  # noqa: E731
+    model = np.array([hy.annular_loss(580, m, 9.3, si["rheo"], 8.5, 8.835, 1780, string)[0] for m in md]) / (0.052 * tvd(md))
+    drill = pd.DataFrame({"md": md, "flow": 580.0, "ecd": 9.3 + 0.8 * model})
+    cal = cm.ecd_factor(drill, si, 1780, 5700, 8.5, tvd)
+    assert cal is not None and abs(cal["f"] - 0.8) <= 0.03 and cal["n"] >= 30
+    assert cm.ecd_factor(drill.iloc[:10], si, 1780, 5700, 8.5, tvd) is None
+
+
+def test_parse_all_resistivity_curves():
+    """Klien 19 Des: semua kurva resistivity (phase / attenuation) ikut tersimpan; kurva utama tetap satu."""
+    las = b"""~V
+VERS. 2.0:
+WRAP. NO:
+~W
+STRT.F 1000:
+STOP.F 1010:
+STEP.F 0.5:
+NULL. -999.25:
+~C
+DEPT.F :depth
+GR_ARC.GAPI :gamma
+A40H_ARC.OHMM :att 40
+P40H_ARC.OHMM :phase 40
+P16H_ARC.OHMM :phase 16
+RM.OHMM :mud res
+~A
+""" + b"\n".join(f"{1000 + i * 0.5} 80 {5 + i} {4 + i} {3 + i} 0.1".encode() for i in range(21))
+    (_, d), = cm.parse_oh_logs(las, "x.las")
+    assert d["res_curve"] in ("P40H_ARC", "A40H_ARC")
+    assert set(d["res_all"]) == {"A40H_ARC", "P40H_ARC", "P16H_ARC"}
