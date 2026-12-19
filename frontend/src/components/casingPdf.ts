@@ -12,7 +12,7 @@ const rgb = (hex: string): [number, number, number] => { const h = (hex || "3333
 const ft = (v: number) => Math.round(v).toLocaleString("en-US");
 
 export async function buildCasingPdf(a: { heading: string; logo: string | null; sub: string; facts: string[]; team: string; sch: echarts.ECharts;
-  trk: echarts.ECharts; zones: PdfZone[]; notes: PdfNotes; file: string }) {
+  trk: string; zones: PdfZone[]; notes: PdfNotes; file: string }) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
   const W = 13.333, H = 7.5;
   const doc = new jsPDF({ unit: "in", format: [W, H], orientation: "landscape", compress: true });
@@ -32,18 +32,22 @@ export async function buildCasingPdf(a: { heading: string; logo: string | null; 
   if (a.sub) { font(10, "bold"); doc.text(san(a.sub), 0.4, 0.67, { maxWidth: 10.9 }); }
   if (a.logo) { try { img(a.logo, 11.35, 0.1, 1.6, 0.55); } catch { /* logo rusak: lewati */ } }
   if (a.team) { font(9, "bold"); doc.text(san(a.team), a.logo ? 11.2 : 12.95, 0.45, { align: "right" }); }
-  box(0.4, 0.8, 3.9, 4.35); font(12, "bold"); doc.text("Well Schematic", 0.5, 1.05);
-  img(chart(a.sch), 0.45, 1.15, 3.8, 3.95);
-  img(chart(a.trk), 4.5, 0.75, 8.45, 4.1);
+  // klien 19 Des: skema sumur kecil (hanya visual), plot track & alert yang utama
+  box(0.4, 0.8, 2.85, 2.85); font(10, "bold"); doc.text("Well Schematic", 0.48, 1.0);
+  img(chart(a.sch), 0.45, 1.07, 2.75, 2.55);
+  // klien 19 Des: plot lebih besar (gambar ekspor berproporsi kotak), daftar alert dipadatkan
+  img(a.trk, 3.45, 0.75, 9.5, 4.9);
 
-  box(4.5, 4.95, 8.45, 2.3);
-  font(12, "bold", NAVY); doc.text(`${a.zones.length} alert`, 4.58, 5.17);
-  let y = 5.36;
-  a.zones.slice(0, 9).forEach((z, i) => {
+  box(3.45, 5.7, 9.5, 1.55);
+  font(11, "bold", NAVY); doc.text(`${a.zones.length} alert`, 3.53, 5.88);
+  const nz = a.zones.length > 10 ? 9 : 10;             // dua kolom × 5 baris
+  const pos = (i: number) => [3.53 + (i >= 5 ? 4.7 : 0), 6.06 + (i % 5) * 0.21] as const;
+  a.zones.slice(0, nz).forEach((z, i) => {
     font(8.5, z.level === "WARNING" ? "bold" : "normal", z.color);
-    doc.text(san(`${i + 1}. ${z.level === "WARNING" ? "[W]" : "[A]"} ${z.title} — ${ft(z.a)}–${ft(z.b)}'`), 4.58, y, { maxWidth: 8.3 }); y += 0.19;
+    const [x, yy] = pos(i);
+    doc.text(san(`${i + 1}. ${z.level === "WARNING" ? "[W]" : "[A]"} ${z.title} — ${ft(z.a)}–${ft(z.b)}'`), x, yy, { maxWidth: 4.6 });
   });
-  if (a.zones.length > 9) { font(8.5, "normal", MUTED); doc.text(`... +${a.zones.length - 9} (see table)`, 4.58, y); }
+  if (a.zones.length > nz) { font(8, "normal", MUTED); const [x, yy] = pos(nz); doc.text(`... +${a.zones.length - nz} (see table)`, x, yy); }
 
   const nb = (v: string) => (v && v.trim() ? v.trim() : "Type here...");
   const para = (x: number, y0: number, w: number, h: number, title: string, parts: [string, string, boolean][]) => {
@@ -57,8 +61,8 @@ export async function buildCasingPdf(a: { heading: string; logo: string | null; 
       lines.forEach((l, k) => { if (yy < y0 + h - 0.04) doc.text(l, x + 0.08 + (k === 0 ? lw : 0), yy); yy += 0.14; });
     }
   };
-  para(0.4, 5.25, 3.9, 0.95, "Wiper trip & conditioning before casing", [["Tight spot / overpull: ", nb(a.notes.tight_spot), false], ["Mud conditioning: ", nb(a.notes.mud), true]]);
-  para(0.4, 6.3, 3.9, 0.95, "Recommended break circulation depth", nb(a.notes.break_circ).split("\n").filter(Boolean).map((l) => ["", `• ${l}`, true] as [string, string, boolean]));
+  para(0.4, 3.75, 2.85, 1.6, "Wiper trip & conditioning", [["Tight spot / overpull: ", nb(a.notes.tight_spot), false], ["Mud conditioning: ", nb(a.notes.mud), true]]);
+  para(0.4, 5.45, 2.85, 1.8, "Break circulation depth", nb(a.notes.break_circ).split("\n").filter(Boolean).map((l) => ["", `• ${l}`, true] as [string, string, boolean]));
   if (a.facts.length) {
     let fs = 7, lines: string[] = [];
     for (; fs >= 5; fs -= 0.5) { font(fs); lines = doc.splitTextToSize(san(a.facts.join("  ·  ")), 9.6); if (lines.length <= 2) break; }

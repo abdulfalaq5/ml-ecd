@@ -166,14 +166,29 @@ export default function CasingMap() {
   const subhead = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} casing`;
   const facts = useMemo(() => res ? summary(res) : [], [res]);
   const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);
-  const trkOpt = useMemo(() => res && tracks(res, shown, showFlt), [res, shown, showFlt]);
+  const trkOpt = useMemo(() => res && tracks(res, shown, showFlt, inp?.leg), [res, shown, showFlt, inp?.leg]);
+  // gambar track khusus ekspor: proporsi kotak PDF / PowerPoint (9,5 × 4,9 in), bukan proporsi layar yang hampir persegi
+  const trkExport = async () => {
+    const ec = await import("echarts");
+    const w = 1300, h = Math.round(1300 * 4.9 / 9.5);
+    const div = document.createElement("div");
+    div.style.cssText = `position:fixed;left:-10000px;top:0;width:${w}px;height:${h}px`;
+    document.body.appendChild(div);
+    const c = ec.init(div, undefined, { width: w, height: h, renderer: "canvas" });
+    try {
+      const o: any = tracks(res, shown, showFlt, inp?.leg, { w, h });
+      delete o._h;
+      c.setOption(o, { notMerge: true });
+      return c.getDataURL({ type: "png", pixelRatio: 3, backgroundColor: "#FFFFFF" });
+    } finally { c.dispose(); div.remove(); }
+  };
   const poF = res?.stats?.po_filtered || {};
   const nFlt = (poF.low_flow || 0) + (poF.on_bottom || 0);
 
   const pptx = async () => {
     if (!schRef.current || !trkRef.current) return;
     setBusy(t("membuat PowerPoint…"));
-    try { await buildPptx({ heading, logo, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "), facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
+    try { await buildPptx({ heading, logo, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "), facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: await trkExport(), zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` }); }
     catch (e: any) { setErr(e.message || String(e)); }
     setBusy("");
   };
@@ -185,7 +200,7 @@ export default function CasingMap() {
     try {
       const { buildCasingPdf } = await import("../components/casingPdf");
       await buildCasingPdf({ heading, logo, sub: [subhead, ctally ? `Casing tally ${ctally.name}: ${ctally.n} items, ${Math.round(ctally.length_ft).toLocaleString("en-US")} ft` : ""].filter(Boolean).join(" · "),
-        facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: trkRef.current, zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` });
+        facts: summary(res, true), team: inp?.team || "", sch: schRef.current, trk: await trkExport(), zones: shown, notes, file: `${init?.well}_RIH_${inp?.casing}_casing_alert_map` });
     } catch (e: any) { setErr(e.message || String(e)); }
     setBusy("");
   };
@@ -252,7 +267,11 @@ export default function CasingMap() {
             <div className="small" style={{ marginBottom: 8, color: "#1F3B5B", fontWeight: 600 }}>{subhead}</div>
             <div className="grid" style={{ gridTemplateColumns: "minmax(260px, 30%) 1fr", alignItems: "start" }}>
               <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={trkOpt?._h ?? TRK_H} onReady={(c) => { schRef.current = c; }} /></div>
-              <div><EChart option={trkOpt} height={trkOpt?._h ?? TRK_H} onReady={(c) => { trkRef.current = c; }} /></div>
+              <div><EChart option={trkOpt} height={trkOpt?._h ?? TRK_H} onReady={(c) => {
+                trkRef.current = c;
+                c.off("legendselectchanged");
+                c.on("legendselectchanged", (e: any) => setInp((p: any) => ({ ...p, leg: e.selected })));
+              }} /></div>
             </div>
             <div className="small muted">{[res.stats.pp_min != null && t("PP min {p0} ppg", { p0: n(res.stats.pp_min, 1) }), res.stats.dp_max != null && t("ΔP maks {p0} psi", { p0: ft(res.stats.dp_max) }),
               res.stats.fg_min != null && t("FG min {p0} ppg", { p0: n(res.stats.fg_min, 1) }), res.stats.sfg_max != null && t("SFG maks {p0} ppg", { p0: n(res.stats.sfg_max, 1) }),
@@ -419,7 +438,7 @@ function summary(r: any, en = false) {
   return out;
 }
 
-function tracks(r: any, zones: Zone[], showFlt = false) {
+function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boolean> | null, size?: { w: number; h: number }) {
   const T = r.tracks;
   const PL = T.plan && T.plan.md?.length ? T.plan : null;
   const lg = T.log && T.log.md?.length ? T.log : null;
@@ -540,13 +559,18 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   // klien 19 Des: legend 3 baris menimpa track pertama & nama sumbu bertumpuk. Tinggi plot ikut jumlah track (±78 px per
   // satuan tinggi), ruang legend dari perkiraan lebar teks (lebar plot ±820 px).
   const names = [...new Set(series.map((x) => x.name).filter(Boolean))] as string[];
-  const legRows = Math.max(1, Math.ceil(names.reduce((a, nm) => a + nm.length * 5.6 + 34, 0) / 820));
-  const top0 = 10 + legRows * 20, bottom = 40, gap = 12, unit = 78;
+  const legRows = Math.max(1, Math.ceil(names.reduce((a, nm) => a + nm.length * 5.6 + 34, 0) / (size ? size.w - 110 : 820)));
+  const top0 = 10 + legRows * 20, bottom = 40, gap = 12;
+  // klien 19 Des: ekspor PDF / PowerPoint digambar ulang dengan proporsi lebar (size) supaya plot mengisi kotaknya
+  const unit = size ? Math.max(40, (size.h - top0 - bottom - gap * (rows.length - 1)) / rows.reduce((a, x) => a + x.h, 0)) : 78;
   let y = top0;
   const grids = rows.map((x) => { const g = { left: 60, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   return {
     _h: Math.max(TRK_H, Math.round(y - gap + bottom)),
-    animation: false, legend: { top: 0, textStyle: { fontSize: 10 }, itemWidth: 14, itemGap: 8 },
+    animation: false, legend: { top: 0, textStyle: { fontSize: 10 }, itemWidth: 14, itemGap: 8,
+      // klien 19 Des: saat running casing yang dilihat block speed casing → POOH BHA (titik & batas swab) disembunyikan
+      // bawaan; klik legend untuk memunculkan; pilihan legend ikut "Simpan peta"
+      selected: { ...(rj ? { [t("POOH aktual (puncak per stand)")]: false, [t("POOH maks (swab)")]: false } : {}), ...(leg || {}) } },
     tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line" }, valueFormatter: (v: any) => (v == null ? "—" : typeof v === "number" ? n(v, 1) : v) },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     grid: grids,
@@ -570,7 +594,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
 
 /* ------------------------------------------------------------------ PowerPoint 1 slide */
 
-async function buildPptx(a: { heading: string; logo: string | null; sub: string; facts: string[]; team: string; sch: echarts.ECharts; trk: echarts.ECharts; zones: Zone[]; notes: Notes; file: string }) {
+async function buildPptx(a: { heading: string; logo: string | null; sub: string; facts: string[]; team: string; sch: echarts.ECharts; trk: string; zones: Zone[]; notes: Notes; file: string }) {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pres = new PptxGenJS();
   pres.layout = "LAYOUT_WIDE";
@@ -582,30 +606,32 @@ async function buildPptx(a: { heading: string; logo: string | null; sub: string;
   if (a.sub) s.addText(a.sub, { ...TB, x: 0.4, y: 0.52, w: 11, h: 0.22, fontSize: 10, bold: true, color: TXT });
   if (a.logo) s.addImage({ data: a.logo, x: 11.35, y: 0.1, w: 1.6, h: 0.55, sizing: { type: "contain", w: 1.6, h: 0.55 } });
   if (a.team) s.addText(a.team, { ...TB, x: a.logo ? 9.6 : 11.6, y: 0.25, w: 1.6, h: 0.4, fontSize: 9, bold: true, color: TXT, align: "right" });
-  // skema
-  s.addShape(pres.ShapeType.rect, { x: 0.4, y: 0.8, w: 3.9, h: 4.35, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });
-  s.addText("Well Schematic", { ...TB, x: 0.5, y: 0.85, w: 2.5, h: 0.3, fontSize: 12, bold: true, color: TXT });
-  s.addImage({ data: img(a.sch), x: 0.45, y: 1.15, w: 3.8, h: 3.95, sizing: { type: "contain", w: 3.8, h: 3.95 } });
+  // klien 19 Des: skema sumur kecil (hanya visual), plot track & alert yang utama
+  s.addShape(pres.ShapeType.rect, { x: 0.4, y: 0.8, w: 2.85, h: 2.85, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });
+  s.addText("Well Schematic", { ...TB, x: 0.45, y: 0.82, w: 2.5, h: 0.25, fontSize: 10, bold: true, color: TXT });
+  s.addImage({ data: img(a.sch), x: 0.45, y: 1.07, w: 2.75, h: 2.55, sizing: { type: "contain", w: 2.75, h: 2.55 } });
   // track
-  s.addImage({ data: img(a.trk), x: 4.5, y: 0.75, w: 8.45, h: 4.1, sizing: { type: "contain", w: 8.45, h: 4.1 } });
+  s.addImage({ data: a.trk, x: 3.45, y: 0.75, w: 9.5, h: 4.9, sizing: { type: "contain", w: 9.5, h: 4.9 } });
   // ringkasan alert di slide peta
-  const ns = a.zones.length;
-  s.addText([
-    { text: `${ns} alert`, options: { bold: true, fontSize: 12, color: NAVY, breakLine: true } },
-    ...a.zones.slice(0, 9).map((z, i) => ({ text: `${i + 1}. ${z.level === "WARNING" ? "▲" : "△"} ${z.title} — ${z.a.toLocaleString("en-US")}–${z.b.toLocaleString("en-US")}'`, options: { fontSize: 8.5, color: z.color, bold: z.level === "WARNING", breakLine: true } })),
-    ...(ns > 9 ? [{ text: `… +${ns - 9} (see table)`, options: { fontSize: 8.5, color: MUTED } }] : []),
-  ], { ...TB, x: 4.5, y: 4.95, w: 8.45, h: 2.3, valign: "top", line: { color: BORDER, width: 0.75 } });
+  const ns = a.zones.length, nz = ns > 10 ? 9 : 10;     // dua kolom × 5 baris (klien 19 Des)
+  s.addShape(pres.ShapeType.rect, { x: 3.45, y: 5.7, w: 9.5, h: 1.55, line: { color: BORDER, width: 0.75 }, fill: { color: "FFFFFF" } });
+  s.addText(`${ns} alert`, { ...TB, x: 3.5, y: 5.72, w: 3, h: 0.25, fontSize: 11, bold: true, color: NAVY });
+  const item = (z: Zone, i: number) => ({ text: `${i + 1}. ${z.level === "WARNING" ? "▲" : "△"} ${z.title} — ${z.a.toLocaleString("en-US")}–${z.b.toLocaleString("en-US")}'`, options: { fontSize: 8.5, color: z.color, bold: z.level === "WARNING", breakLine: true } });
+  const more = ns > nz ? [{ text: `… +${ns - nz} (see table)`, options: { fontSize: 8, color: MUTED } }] : [];
+  [a.zones.slice(0, 5).map((z, i) => item(z, i)), [...a.zones.slice(5, nz).map((z, i) => item(z, i + 5)), ...more]].forEach((col, k) => {
+    if (col.length) s.addText(col, { ...TB, x: 3.5 + k * 4.7, y: 5.97, w: 4.6, h: 1.25, valign: "top", paraSpaceAfter: 0 });
+  });
   // catatan kiri bawah
   const nb = (v: string) => (v && v.trim() ? v.trim() : "Type here...");
   s.addText([
     { text: "Wiper trip & conditioning before casing", options: { bold: true, fontSize: 11, color: NAVY, breakLine: true } },
     { text: "Tight spot / overpull: ", options: { bold: true, fontSize: 8.5, color: TXT } }, { text: nb(a.notes.tight_spot), options: { fontSize: 8.5, color: TXT, breakLine: true } },
     { text: "Mud conditioning: ", options: { bold: true, fontSize: 8.5, color: TXT } }, { text: nb(a.notes.mud), options: { fontSize: 8.5, color: TXT, italic: true } },
-  ], { ...TB, x: 0.4, y: 5.25, w: 3.9, h: 0.95, valign: "top", line: { color: BORDER, width: 0.75 } });
+  ], { ...TB, x: 0.4, y: 3.75, w: 2.85, h: 1.6, valign: "top", line: { color: BORDER, width: 0.75 } });
   s.addText([
     { text: "Recommended break circulation depth", options: { bold: true, fontSize: 11, color: NAVY, breakLine: true } },
     ...nb(a.notes.break_circ).split("\n").filter(Boolean).map((l) => ({ text: l, options: { bullet: true, fontSize: 8.5, color: TXT, italic: true, breakLine: true } })),
-  ], { ...TB, x: 0.4, y: 6.3, w: 3.9, h: 0.95, valign: "top", line: { color: BORDER, width: 0.75 } });
+  ], { ...TB, x: 0.4, y: 5.45, w: 2.85, h: 1.8, valign: "top", line: { color: BORDER, width: 0.75 } });
   if (a.facts.length) s.addText(a.facts.join("  ·  "), { ...TB, x: 0.4, y: 7.27, w: 9.6, h: 0.2, fontSize: 7, color: TXT, fit: "shrink" });
   s.addText(`Paningal · ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB`, { ...TB, x: 10.1, y: 7.28, w: 2.85, h: 0.18, fontSize: 7, color: MUTED, align: "right" });
   if (a.zones.length) {
