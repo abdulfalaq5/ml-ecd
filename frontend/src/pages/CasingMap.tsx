@@ -445,7 +445,7 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   rows.forEach((row, gi) => {
     const first = series.length;
     if (row.key === "gr") {
-      line(gi, "GR", zip(lg.md, lg.gr), "#3A4552");
+      line(gi, "GR", zip(lg.md, lg.gr), "#2E7D32");   // klien 19 Des: GR hijau
       line(gi, t("Sand GR<{p0}", { p0: r.opt.sand_gr }), zip(lg.md, lg.gr.map((v: any) => (v != null && v < r.opt.sand_gr ? v : null))), "#E3A21A", { lineStyle: { width: 0 }, areaStyle: { color: "#E3A21A", opacity: 0.55 } });
     }
     if (row.key === "res") line(gi, t("Resistivity {p0}", { p0: lg.res_curve }), zip(lg.md, lg.res), "#B3261E");
