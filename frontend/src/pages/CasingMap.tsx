@@ -406,6 +406,10 @@ function summary(r: any, en = false) {
   if (S.rih_min?.v != null) out.push(L("Surge: RIH casing {p0} maks {p1} ft/menit (puncak) saat shoe di {p2} ft, {p3}", "Surge: casing {p0} max running speed {p1} ft/min (peak) with the shoe at {p2} ft, {p3}",
     { p0: SG?.casing || "", p1: ft(S.rih_min.v), p2: ft(S.rih_min.md), p3: SG?.closed ? "closed-end" : "auto-fill" }));
   if (S.pooh_min?.v != null) out.push(L("Swab: POOH maks {p0} ft/menit (puncak) saat bit di {p1} ft", "Swab: max POOH speed {p0} ft/min (peak) with the bit at {p1} ft", { p0: ft(S.pooh_min.v), p1: ft(S.pooh_min.md) }));
+  const RJ = S.rih;
+  if (RJ) out.push(L("RIH casing: {p0} joint ({p1} di open hole), {p2} di atas batas surge, puncak median open hole {p3} ft/menit; {p4} joint dengan pompa (washdown) tidak dinilai",
+    "Casing run: {p0} joints ({p1} in open hole), {p2} above the surge limit, median open-hole peak {p3} ft/min; {p4} joints with pumps on (washdown) not assessed",
+    { p0: RJ.n, p1: RJ.oh, p2: RJ.over, p3: RJ.peak_med_oh ?? "—", p4: RJ.pump }));
   const PO = S.pooh;
   if (PO) out.push(L("POOH setelah TD: {p0} stand, {p1} di atas batas swab; {p2}", "POOH after TD: {p0} stands, {p1} above the swab limit; {p2}",
     { p0: PO.n, p1: PO.over, p2: !PO.tt ? (en ? "no trip tank data (hole fill not checked)" : t("trip tank kosong (hole fill tidak dicek)"))
@@ -431,7 +435,8 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
   const sg = T.surge && T.surge.md?.length && (T.surge.rih || T.surge.pooh) ? T.surge : null;
   const po = T.pooh && T.pooh.stands?.length ? T.pooh : null;
-  if (sg || po) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.9 });
+  const rj = T.rih && T.rih.joints?.length ? T.rih : null;
+  if (sg || po || rj) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.9 });
   if (hasRop) rows.push({ key: "rop", name: t("ROP (ft/jam)"), h: 0.9 });
   if (sv && sv.inc?.some((v: any) => v != null)) rows.push({ key: "inc", name: "Inc (°)", h: 0.6 });
   if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.8 });
@@ -478,7 +483,12 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
     if (row.key === "sg") {   // klien 19 Des: surge / swab; tanpa batas (≥ cap) digambar di cap
       const cap = sg?.cap ?? 300, v = (x: any) => (x == null ? cap : Math.min(x, cap));
       if (po) series.push({ name: t("POOH aktual (puncak per stand)"), type: "scatter", xAxisIndex: gi, yAxisIndex: gi, symbolSize: (d: any) => (d[2] ? 8 : 4),
-        itemStyle: { color: (p: any) => (p.data[2] ? "#D63A40" : "#00838F") }, data: po.stands.filter((x: any) => x.peak != null).map((x: any) => [x.md + x.ft / 2, Math.min(x.peak, cap), x.over]) });
+        itemStyle: { color: "#00838F" }, data: po.stands.filter((x: any) => x.peak != null).map((x: any) => ({ value: [x.md + x.ft / 2, Math.min(x.peak, cap), x.over], itemStyle: { color: x.over ? "#D63A40" : "#00838F" } })) });
+      // klien 19 Des: kecepatan aktual RIH casing (puncak per joint) dibanding garis batas surge; segitiga = pompa jalan (washdown, tidak dinilai)
+      if (rj) series.push({ name: t("RIH casing aktual (puncak per joint)"), type: "scatter", xAxisIndex: gi, yAxisIndex: gi, z: 5,
+        symbol: (d: any) => (d[3] ? "triangle" : "circle"), symbolSize: (d: any) => (d[2] ? 9 : 5),
+        itemStyle: { color: "#AD1457", borderColor: "#fff", borderWidth: 0.5 },
+        data: rj.joints.filter((x: any) => x.peak != null).map((x: any) => ({ value: [x.md + x.ft / 2, Math.min(x.peak, cap), x.over, x.pump], itemStyle: { color: x.over ? "#D63A40" : "#AD1457" } })) });
       if (sg?.rih) line(gi, t("RIH casing {p0} maks (surge)", { p0: sg.casing || "" }), sg.md.map((m: number, i: number) => [m, v(sg.rih[i])]), "#AD1457", { lineStyle: { width: 1.8, color: "#AD1457" },
         markLine: { symbol: "none", silent: true, data: [
           { yAxis: r.opt.surge_adv_fpm, lineStyle: { color: "#E0A100", type: "dashed" }, label: { formatter: `${r.opt.surge_adv_fpm}`, fontSize: 10 } },

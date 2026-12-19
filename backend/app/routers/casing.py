@@ -316,18 +316,26 @@ def delete_log(wid: int, lid: int, db: Session = Depends(get_db), u: User = Depe
     return {"ok": True}
 
 
-def _held_in(db: Session, w: Well, runs: list[dict]) -> list[pd.DataFrame]:
-    """Data 10 detik tiap run casing, untuk alert casing tertahan / dikerja lama (klien 19 Des)."""
+def _casing_in(db: Session, w: Well, runs: list[dict]) -> tuple[list[pd.DataFrame], dict | None]:
+    """Run casing: data 2 detik → (data 10 detik untuk alert casing tertahan, joint TIH dari trip performance untuk
+    kecepatan aktual RIH casing vs batas surge). Klien 19 Des."""
+    from ..core import trips as tp           # noqa: PLC0415
     from ..core.data import load_time        # noqa: PLC0415
-    out = []
+    held, joints = [], []
     for x in runs:
         if x.get("kind") != "casing":
             continue
-        df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=10,
-                       channels=["hookload", "bit_depth", "flow_in"])
-        if not df.empty:
-            out.append(df)
-    return out
+        df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=2,
+                       channels=["hookload", "bit_depth", "hole_depth", "flow_in"])
+        if df.empty:
+            continue
+        held.append(df[["hookload", "bit_depth", "flow_in"]].resample("10s").mean().dropna(how="all"))
+        try:
+            r = tp.analyze(df, unit="joint", bench=None)
+        except Exception:  # noqa: BLE001
+            continue
+        joints += r.get("stands") or []
+    return held, ({"joints": joints} if joints else None)
 
 
 def _pooh_in(db: Session, w: Well, runs: list[dict], si: dict | None) -> dict | None:
@@ -438,7 +446,7 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
                      casing_events=casing, surge_in=(si := _surge_in(w, body)),
                      pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None, runs=runs,
-                     held_in=_held_in(db, w, runs) if body.events and runs else None)
+                     held_in=(ci := _casing_in(db, w, runs) if body.events and runs else ([], None))[0], rih_in=ci[1])
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}

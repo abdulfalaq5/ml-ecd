@@ -291,3 +291,15 @@ def test_casing_held_ignores_short_stop_washdown_and_td():
         al: list = []
         cm.held_check(df, al, 1780, td, o, lambda i, e: i, cm.REC, None)
         assert al == []
+
+
+def test_rih_check_flags_joints_above_surge_limit():
+    """Klien 19 Des: kecepatan aktual RIH casing per joint vs batas surge; joint dengan pompa (washdown) tidak dinilai."""
+    tracks = {"surge": {"md": [1780, 4000, 5700], "rih": [240, 90, 35], "cap": 300, "peak_factor": 1.5}}
+    j = [{"t": f"2026-12-18T0{k}:00:00+00:00", "dir": "TIH", "md": md, "ft": 39.0, "out_min": om, "pumping": pm}
+         for k, (md, om, pm) in enumerate([(3000, 0.5, False), (5400, 0.5, False), (5440, 0.5, True), (5480, 3.0, False)])]
+    al, st = [], {}
+    cm.rih_check({"joints": j}, tracks, al, st, 1780, 5700, cm.DEFAULTS, lambda i, e: i, cm.REC)
+    over = [x for x in tracks["rih"]["joints"] if x["over"]]
+    assert [x["md"] for x in over] == [5400]          # 117 ft/mnt > ±44; 5440 pompa; 5480 lambat (19,5)
+    assert st["rih"]["n"] == 4 and st["rih"]["pump"] == 1 and len(al) == 1 and al[0]["type"] == "rih_fast" and al[0]["level"] == "WARNING"

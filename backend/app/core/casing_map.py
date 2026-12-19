@@ -74,6 +74,7 @@ TYPES = {   # judul default, warna
     "undergauge": ("Undergauge", "7E57C2"),
     "surge": ("Surge: batasi kecepatan RIH casing", "AD1457"),
     "pooh_fast": ("POOH lebih cepat dari batas swab", "00838F"),
+    "rih_fast": ("RIH casing lebih cepat dari batas surge", "AD1457"),
     "swab_fill": ("Hole fill kurang saat POOH (swab / influx)", "B71C1C"),
     "swab": ("Swab: batasi kecepatan POOH", "00838F"),
 }
@@ -89,6 +90,7 @@ REC = {
     "wiper": "Tight spot saat wiper trip: ream / back-ream sampai bebas sebelum POOH, atau wiper ulang; RIH casing pelan di interval ini, siap washdown.",
     "washout": "Lubang membesar: ledges mungkin; RIH pelan melewati batas washout, jangan putar paksa. Perhitungkan volume semen tambahan.",
     "undergauge": "Lubang menyempit: tight spot / differential sticking; ream sebelum running casing, jaga casing bergerak.",
+    "rih_fast": "Joint casing di interval ini turun lebih cepat dari batas surge model: perlambat RIH (≤ garis magenta di track Kec. maks), terutama di open hole dekat TD dan di zona FG rendah; pantau return / pit volume untuk tanda loss.",
     "pooh_fast": "Stand POOH di interval ini lebih cepat dari batas swab model: perlambat tarikan (≤ batas di track Kec. maks), pantau trip tank tiap stand; untuk trip berikutnya pump out bila perlu.",
     "swab_fill": "Hole fill lebih kecil dari perpindahan baja: indikasi swab / influx. Flow check; bila flow, tutup sumur sesuai prosedur well control. Bila statis, RIH kembali ke dasar, sirkulasi bottoms-up, lalu POOH lebih pelan / pump out di interval ini.",
     "surge": "RIH casing di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per joint {L} ft): lepas slips dan mulai gerak pelan, jangan rem mendadak; fill-up rutin, break circulation dengan pompa dinaikkan bertahap; pantau return dan pit volume.",
@@ -105,7 +107,8 @@ TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands", "Set-down saat RIH casing": "Set-down while running casing",
     "Casing tertahan / dikerja lama": "Casing held / worked for a long time",
     "Surge: batasi kecepatan RIH casing": "Surge: limit casing running speed",
-    "POOH lebih cepat dari batas swab": "POOH faster than swab limit", "Hole fill kurang saat POOH (swab / influx)": "Short hole fill on POOH (swab / influx)", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
+    "POOH lebih cepat dari batas swab": "POOH faster than swab limit",
+    "RIH casing lebih cepat dari batas surge": "Casing run faster than surge limit", "Hole fill kurang saat POOH (swab / influx)": "Short hole fill on POOH (swab / influx)", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
 }
 REC_EN = {
     "collapse": "Run casing slowly through this interval. If set-down exceeds 15–20 klb do not force it: pick up, break circulation in stages and retry; have a washdown option ready. Consider raising MW / conditioning circulation before POOH if cavings are heavy.",
@@ -119,6 +122,7 @@ REC_EN = {
     "wiper": "Tight spot on wiper trip: ream / back-ream until free before POOH, or repeat the wiper trip; run casing slowly through this interval, be ready to wash down.",
     "washout": "Enlarged hole: ledges likely; run slowly past the washout boundaries, do not force rotation. Allow for extra cement volume.",
     "undergauge": "Undergauge hole: tight spot / differential sticking; ream before running casing, keep the casing moving.",
+    "rih_fast": "Casing joints in this interval were run faster than the model surge limit: run slower (≤ the magenta line in the Max speed track), especially in open hole near TD and in low-FG zones; watch returns / pit volume for losses.",
     "pooh_fast": "POOH stands in this interval were faster than the model swab limit: pull slower (≤ the limit in the Max speed track), watch the trip tank every stand; pump out on the next trip if needed.",
     "swab_fill": "Hole fill smaller than steel displacement: possible swab / influx. Flow check; if flowing, shut in per well-control procedure. If static, run back to bottom, circulate bottoms-up, then POOH slower / pump out through this interval.",
     "surge": "Run casing through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft joint): release slips and start slowly, do not brake abruptly; fill up regularly, break circulation by raising pump rate in stages; watch returns and pit volume.",
@@ -128,7 +132,7 @@ REC_EN = {
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
-TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "casing_held": 5, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
+TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "casing_held": 5, "rih_fast": 5, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -517,7 +521,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
             vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id",
             casing_events: list[dict] | None = None, surge_in: dict | None = None, pooh_in: dict | None = None,
-            runs: list[dict] | None = None, held_in: list[pd.DataFrame] | None = None) -> dict:
+            runs: list[dict] | None = None, held_in: list[pd.DataFrame] | None = None, rih_in: dict | None = None) -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
     en = lang == "en"
     tx = (lambda i, e: e) if en else (lambda i, e: i)
@@ -710,6 +714,10 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                           tx(f"{len(ev)}× set-down / overpull saat RIH casing, terbesar {amt(mx):.0f} klb di {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).",
                              f"{len(ev)}× set-down / overpull while running casing, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).")
                           + _litho(tracks.get("log"), z["a"], z["b"], o, tx), R["casing_rih"], mag=amt(mx) / 10))
+
+    # --- kecepatan aktual RIH casing per joint vs batas surge (klien 19 Des)
+    if rih_in:
+        rih_check(rih_in, tracks, alerts, stats, shoe, td, o, tx, R)
 
     # --- casing tertahan / dikerja lama (klien 19 Des: KOTABATAK ±6,5 jam di 5.390–5.430 ft, tidak muncul sebagai alert)
     for df in held_in or []:
@@ -923,6 +931,48 @@ def pooh_check(pi: dict, tracks: dict, alerts: list, stats: dict, shoe: float, t
     stats["pooh"] = {"n": int(len(st)), "over": int(st["over"].sum()), "fill_n": len(out["fill"]),
                      "fill_short": sum(f["short"] for f in out["fill"]),
                      "fill_ratio_med": _f(float(np.median([f["ratio"] for f in out["fill"]])), 2) if out["fill"] else None, "tt": out["tt"]}
+
+
+def rih_check(ri: dict, tracks: dict, alerts: list, stats: dict, shoe: float, td: float, o: dict, tx, R) -> None:
+    """Joint TIH di run casing: kecepatan puncak (= rata-rata gerak × peak_factor) dibanding batas surge RIH casing di
+    kedalaman shoe casing itu. Joint dengan pompa (washdown) digambar tetapi tidak dinilai: model surge tanpa sirkulasi."""
+    st = pd.DataFrame(ri.get("joints") or [])
+    if st.empty or "dir" not in st:
+        return
+    st = st[st["dir"] == "TIH"].copy()
+    if st.empty:
+        return
+    st["t"] = pd.to_datetime(st["t"], utc=True)
+    st = st.sort_values("t").reset_index(drop=True)
+    sw = tracks.get("surge") or {}
+    pf = float(sw.get("peak_factor") or 1.5)
+    st["fpm"] = st["ft"] / st["out_min"].where(st["out_min"] > 0)
+    st["peak"] = st["fpm"] * pf
+    st["mid"] = st["md"] + st["ft"] / 2
+    lim = np.full(len(st), np.nan)
+    if sw.get("rih") and sw.get("md"):
+        smd = np.asarray(sw["md"], float)
+        sv = np.asarray([sw.get("cap", 300.0) if v is None else v for v in sw["rih"]], float)
+        lim = np.interp(st["mid"], smd, sv, left=np.nan, right=sv[-1])
+    st["lim"] = lim
+    pump = st["pumping"].fillna(False).astype(bool) if "pumping" in st else pd.Series(False, index=st.index)
+    st["pump"] = pump
+    st["over"] = np.isfinite(st["lim"]) & (st["peak"] > st["lim"]) & ~pump
+    tracks["rih"] = {"joints": [{"t": r.t.isoformat(), "md": round(r.md), "ft": r.ft, "fpm": _f(r.fpm, 0), "peak": _f(r.peak, 0),
+                                 "lim": _f(r.lim, 0), "over": bool(r.over), "pump": bool(r.pump)} for r in st.itertuples()],
+                     "peak_factor": pf}
+    oh = st[st["mid"] >= shoe - 50]
+    stats["rih"] = {"n": int(len(st)), "oh": int(len(oh)), "over": int(st["over"].sum()), "pump": int(pump.sum()),
+                    "peak_med_oh": _f(float(oh["peak"].median()), 0) if len(oh) and oh["peak"].notna().any() else None}
+    ov = st[st["over"] & (st["mid"] >= shoe - 50)]
+    for z in cluster([[r.md, r.md + r.ft] for r in ov.itertuples()], 150):
+        e = ov[(ov["md"] >= z["a"] - 1) & (ov["md"] <= z["b"] + 1)]
+        k = (e["peak"] / e["lim"]).idxmax()
+        ratio = float(e.at[k, "peak"] / e.at[k, "lim"])
+        alerts.append(_al("rih_fast", "WARNING" if ratio >= 1.2 or len(e) >= 3 else "ADVISORY", max(z["a"], shoe), min(z["b"], td),
+                          tx(f"{len(e)} joint casing melewati batas surge: puncak ±{e.at[k, 'peak']:.0f} ft/menit (rata-rata {e.at[k, 'fpm']:.0f}) di {e.at[k, 'md']:,.0f} ft, batas {e.at[k, 'lim']:.0f} ft/menit ({e.at[k, 't'].tz_convert('Asia/Jakarta'):%d/%m %H:%M} WIB).",
+                             f"{len(e)} casing joints above the surge limit: peak ±{e.at[k, 'peak']:.0f} ft/min (average {e.at[k, 'fpm']:.0f}) at {e.at[k, 'md']:,.0f} ft, limit {e.at[k, 'lim']:.0f} ft/min ({e.at[k, 't'].tz_convert('Asia/Jakarta'):%d/%m %H:%M} WIB)."),
+                          R["rih_fast"], mag=len(e) / 3 + (ratio - 1) * 3))
 
 
 def _surge_swab(d, tv, pp, fg, mw, shoe, td, bit, si: dict, o: dict, tracks: dict, alerts: list, stats: dict, tx, R) -> None:
