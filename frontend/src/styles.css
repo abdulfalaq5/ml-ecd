@@ -126,6 +126,9 @@ table.plan button.danger { padding: 2px 9px; }
   padding: 2px 7px; font-size: 11px; line-height: 18px; border-radius: 6px; opacity: .55; background: #FFFFFF; }
 .echart-wrap:hover .chart-dl, .chart-dl:focus-visible { opacity: 1; }
 @media print { .chart-dl, .no-print { display: none !important; } }
+/* klien 19 Des: Cetak / PDF laporan hanya isi laporan (tanpa menu, form, arsip) */
+.print-only { display: none; }
+@media print { .print-only { display: block; } .nav, .top { display: none !important; } .lap-grid { display: block !important; } #print { border: 0; box-shadow: none; padding: 0; } .main { padding: 0 !important; } }
 /* ECD Forecast: angka awal → akhir, mud weight window, teks WhatsApp */
 .fc-hero { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); align-items: start; margin-bottom: 12px; }
 .fc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-bottom: 10px; }

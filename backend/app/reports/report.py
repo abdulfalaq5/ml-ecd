@@ -208,6 +208,10 @@ def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None
         s["period"] = [b.get("t0"), b.get("t1")]
     elif kind in ("daily", "event") and well:
         r = compute(db, well, t0, t1, points=3000)
+        # periode kosong = 1 jam terakhir data (compute); tabel state & event memakai periode yang sama (klien 19 Des:
+        # laporan "60 mnt" tetapi tabel state 64 jam = seluruh data sumur)
+        t0, t1 = r.get("t0") or t0, r.get("t1") or t1
+        s["period"] = [pd.Timestamp(t0).isoformat() if t0 is not None else None, pd.Timestamp(t1).isoformat() if t1 is not None else None]
         if not r.get("empty"):
             df = r["df_full"]  # resolusi hitung penuh: menit per level/state dihitung akurat
             frame = df
