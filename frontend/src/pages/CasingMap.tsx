@@ -251,8 +251,8 @@ export default function CasingMap() {
               {logo && <img src={logo} alt="logo" style={{ maxHeight: 44, maxWidth: 180, objectFit: "contain" }} />}</div>
             <div className="small" style={{ marginBottom: 8, color: "#1F3B5B", fontWeight: 600 }}>{subhead}</div>
             <div className="grid" style={{ gridTemplateColumns: "minmax(260px, 30%) 1fr", alignItems: "start" }}>
-              <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={TRK_H} onReady={(c) => { schRef.current = c; }} /></div>
-              <div><EChart option={trkOpt} height={TRK_H} onReady={(c) => { trkRef.current = c; }} /></div>
+              <div><div className="small" style={{ fontWeight: 600 }}>{t("Skema sumur")}</div><EChart option={schOpt} height={trkOpt?._h ?? TRK_H} onReady={(c) => { schRef.current = c; }} /></div>
+              <div><EChart option={trkOpt} height={trkOpt?._h ?? TRK_H} onReady={(c) => { trkRef.current = c; }} /></div>
             </div>
             <div className="small muted">{[res.stats.pp_min != null && t("PP min {p0} ppg", { p0: n(res.stats.pp_min, 1) }), res.stats.dp_max != null && t("ΔP maks {p0} psi", { p0: ft(res.stats.dp_max) }),
               res.stats.fg_min != null && t("FG min {p0} ppg", { p0: n(res.stats.fg_min, 1) }), res.stats.sfg_max != null && t("SFG maks {p0} ppg", { p0: n(res.stats.sfg_max, 1) }),
@@ -421,21 +421,20 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
   const sg = T.surge && T.surge.md?.length && (T.surge.rih || T.surge.pooh) ? T.surge : null;
   const po = T.pooh && T.pooh.stands?.length ? T.pooh : null;
-  if (sg || po) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.8 });
-  if (hasRop) rows.push({ key: "rop", name: "ROP (ft/jam)", h: 0.9 });
+  if (sg || po) rows.push({ key: "sg", name: t("Kec. maks (ft/mnt)"), h: 0.9 });
+  if (hasRop) rows.push({ key: "rop", name: t("ROP (ft/jam)"), h: 0.9 });
   if (sv && sv.inc?.some((v: any) => v != null)) rows.push({ key: "inc", name: "Inc (°)", h: 0.6 });
   if (sv) rows.push({ key: "dls", name: "DLS °/100ft", h: 0.8 });
   rows.push({ key: "ev", name: t("Indikasi"), h: 0.45 });
-  const top0 = 44, bottom = 40, H = TRK_H - top0 - bottom, gap = 10;
-  const unit = (H - gap * (rows.length - 1)) / rows.reduce((a, x) => a + x.h, 0);
-  let y = top0;
-  const grids = rows.map((x) => { const g = { left: 56, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   const x0 = r.shoe, x1 = r.td;
   // nama top formasi hanya bila cukup jauh dari label sebelumnya (KOTABATAK: 13 top dalam 800 ft); garisnya tetap semua
   const mkLabel: boolean[] = []; let lastMk = -1e9;
   (T.markers || []).forEach((m: any) => { const ok = m.kind === "casing" || m.md - lastMk >= (x1 - x0) * 0.03; mkLabel.push(ok); if (ok) lastMk = m.md; });
+  // klien 19 Des: zona bertumpuk (KOTABATAK 4.100–5.700: collapse + loss + surge + diff + …) membuat track gelap dan
+  // kurva tidak terbaca → opacity dibagi akar jumlah zona yang menumpuk di tengah zona itu; garis tepi tetap tegas.
+  const over = zones.map((z) => { const m = (z.a + z.b) / 2; return Math.max(1, zones.filter((w) => w.a <= m && w.b >= m).length); });
   const zoneArea = (gi: number) => ({
-    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: z.level === "WARNING" ? 0.32 : 0.2,   // klien 19 Des: arsir lebih mencolok + garis tepi
+    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: (z.level === "WARNING" ? 0.32 : 0.2) / Math.sqrt(over[i]),   // klien 19 Des: arsir lebih mencolok + garis tepi
         borderColor: hex(z.color), borderWidth: z.level === "WARNING" ? 1.5 : 1, borderType: z.level === "WARNING" ? "solid" : "dashed" },
       label: gi === 0 ? { show: true, position: "insideTop", formatter: `${i + 1}`, color: hex(z.color), fontWeight: 700, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
   });
@@ -516,8 +515,16 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
       label: gi === 0 && mkLabel[k] ? { show: true, formatter: m.name, position: "insideEndTop", fontSize: 8, color: m.kind === "casing" ? "#2E75B6" : "#7A5C26" } : { show: false } })) } });
     if (row.key === "cal") series.push({ type: "line", xAxisIndex: gi, yAxisIndex: gi, data: [], markArea: zoneArea(gi) });
   });
+  // klien 19 Des: legend 3 baris menimpa track pertama & nama sumbu bertumpuk. Tinggi plot ikut jumlah track (±78 px per
+  // satuan tinggi), ruang legend dari perkiraan lebar teks (lebar plot ±820 px).
+  const names = [...new Set(series.map((x) => x.name).filter(Boolean))] as string[];
+  const legRows = Math.max(1, Math.ceil(names.reduce((a, nm) => a + nm.length * 5.6 + 34, 0) / 820));
+  const top0 = 10 + legRows * 20, bottom = 40, gap = 12, unit = 78;
+  let y = top0;
+  const grids = rows.map((x) => { const g = { left: 60, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   return {
-    animation: false, legend: { top: 0, textStyle: { fontSize: 10 }, itemWidth: 14 },
+    _h: Math.max(TRK_H, Math.round(y - gap + bottom)),
+    animation: false, legend: { top: 0, textStyle: { fontSize: 10 }, itemWidth: 14, itemGap: 8 },
     tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line" }, valueFormatter: (v: any) => (v == null ? "—" : typeof v === "number" ? n(v, 1) : v) },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     grid: grids,
@@ -527,12 +534,12 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
     xAxis: rows.map((_, gi) => ({ type: "value", gridIndex: gi, min: x0, max: x1, ...AX, axisLabel: { ...AX.axisLabel, show: gi === rows.length - 1, formatter: (v: number) => ft(v) },
       name: gi === rows.length - 1 ? t("Measured depth (ft MD)") : "", nameLocation: "middle", nameGap: 22 })),
     yAxis: rows.map((row, gi) => row.key === "ev"
-      ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
-      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX }
-      : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, splitNumber: 2, ...incRange(sv.inc) }
-      : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
+      ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, min: -0.5, max: 3.5, ...AX, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }
+      : row.key === "res" ? { type: "log", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX }
+      : row.key === "inc" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, splitNumber: 2, ...incRange(sv.inc) }
+      : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
-      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 38, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
+      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
           max: row.key === "rop" ? 600 : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
           min: 0, ...AX, axisLabel: { ...AX.axisLabel, color: e.color, fontSize: 9 }, nameTextStyle: { color: e.color, fontSize: 10 }, splitLine: { show: false }, splitNumber: 2 }) as any)),
     series,
