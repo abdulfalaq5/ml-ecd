@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ago, C, ft, n, RATHOLE, STATE_LABEL, wib, toLocalInput } from "../lib/fmt";
-import { EChart, Err, Evidence, Kpi, Level, WellSelect, ZoneTag } from "../components/ui";
+import { EChart, Err, Evidence, Kpi, Level, WellSelect, ZoneTag, HIDDEN_PAGES } from "../components/ui";
 import { buildTracks, CHANNELS, PRESETS } from "../components/tracks";
 import { PHR, PhrLog } from "../components/PhrLog";
 import { DeltaEcd } from "./Overview";
@@ -134,7 +134,7 @@ export default function LiveMonitor() {
                   </div>
                 );
               })}
-              <Link to="/anomali" className="small">{t("Buka Analisis Anomali →")}</Link>
+              {!HIDDEN_PAGES.includes("/anomali") && <Link to="/anomali" className="small">{t("Buka Analisis Anomali →")}</Link>}
             </div>
           </div>
         </div>

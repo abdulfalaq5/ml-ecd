@@ -282,6 +282,7 @@ function TripLabelCell({ trip, labels, canEdit, onSet }: { trip: any; labels: Re
 export default function TripPerformance() {
   const { wellId, can } = useApp();
   const [labelErr, setLabelErr] = useState<string | null>(null);
+  const [showLog, setShowLog] = useState(false);   // klien 19 Des: Log vs depth jarang dipakai → disembunyikan, buka bila perlu
   const [t0, setT0] = useState(""); const [t1, setT1] = useState("");
   const [unit, setUnit] = useState("auto");
   const [tmode, setTmode] = useState("rig"); const [basis, setBasis] = useState("p75");
@@ -461,7 +462,8 @@ export default function TripPerformance() {
           </div>
         </>)}
       </>)}
-      {wellId && data && !data.empty && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} dots={dots} />}
+      {wellId && data && !data.empty && <div className="row" style={{ marginTop: 14 }}><button onClick={() => setShowLog((x) => !x)}>{showLog ? t("Sembunyikan Log vs depth") : t("Tampilkan Log vs depth")}</button></div>}
+      {wellId && data && !data.empty && showLog && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} dots={dots} />}
       </div></PalCtx.Provider>}
       {has && (<>
         <div className="card">

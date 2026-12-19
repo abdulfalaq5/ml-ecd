@@ -375,6 +375,8 @@ export const EN: Record<string, string> = {
   "trip tank kosong (hole fill tidak dicek)": "no trip tank data (hole fill not checked)",
   "hole fill median {p0}× perpindahan baja, {p1} blok kurang": "hole fill median {p0}× steel displacement, {p1} short block(s)",
   "stand terlalu sedikit untuk cek hole fill": "too few stands for a hole-fill check",
+  "Sembunyikan Log vs depth": "Hide log vs depth",
+  "Tampilkan Log vs depth": "Show log vs depth",
   "Hapus": "Delete",
   "Hapus pencarian": "Clear search",
   "Hapus segmen": "Delete segment",

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, wib, toLocalInput } from "../lib/fmt";
-import { Err, Level } from "../components/ui";
+import { Err, Level, HIDDEN_PAGES } from "../components/ui";
 import { t } from "../lib/i18n";
 
 const REVIEW_COLOR: Record<string, string> = { Draft: "#5B6775", "Menunggu review": "#B98900", Dikonfirmasi: "#1E9E5A", Ditolak: "#D63A40" };
@@ -90,7 +90,7 @@ export default function RiwayatEvent() {
               {sel.review_status === "Draft" && can("event_label") && <button onClick={() => review(t("Menunggu review"))}>{t("Ajukan review")}</button>}
               {can("event_review") && sel.review_status !== "Dikonfirmasi" && <button className="pri" onClick={() => review("Dikonfirmasi")}>{t("Konfirmasi")}</button>}
               {can("event_review") && sel.review_status !== "Ditolak" && <button className="danger" onClick={() => review("Ditolak")}>{t("Tolak")}</button>}
-              <Link to="/anomali" className="small">{t("Lihat di Analisis Anomali →")}</Link>
+              {!HIDDEN_PAGES.includes("/anomali") && <Link to="/anomali" className="small">{t("Lihat di Analisis Anomali →")}</Link>}
             </div>
             <h3 style={{ marginTop: 14 }}>{t("Riwayat")}</h3>
             {(sel.history || []).map((h: any, i: number) => <div key={i} className="small muted">{wib(h.at, true)} · {h.by}: {h.action}{h.note ? ` — ${h.note}` : ""}</div>)}

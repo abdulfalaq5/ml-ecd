@@ -19,6 +19,10 @@ const CORE = GROUPS.flat();
 const ANALYTICS = [["D", t("Dashboard Analytics"), "/analytics"], ["A", t("Analisis Anomali"), "/anomali"], ["C", t("Wellbore Quality & Casing Readiness"), "/casing"], ["B", t("Simulasi PWD Blackout"), "/blackout"]];
 const SUP = [["0", "Overview", "/"], ["R", t("Laporan"), "/laporan"], ["S", t("Pengaturan"), "/pengaturan"], ["?", t("Panduan"), "/panduan"]];
 export const ADMIN_PAGES = ["/model", "/pengaturan", "/panduan"];
+// klien 19 Des: menu yang tidak terpakai disembunyikan supaya dashboard ringkas. Halaman tetap ada (bisa dibuka lewat
+// alamatnya); hapus path dari daftar ini untuk menampilkannya lagi.
+export const HIDDEN_PAGES = ["/anomali", "/blackout", "/laporan"];
+const visible = ([, , h]: string[]) => !HIDDEN_PAGES.includes(h);
 
 /** Ganti password sendiri untuk akun User (halaman Pengaturan hanya untuk Admin). */
 async function changeMyPassword() {
@@ -35,6 +39,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const { user, logout, can, wellId } = useApp();
   // klien (p): dari ECD Forecast, Data & Upload langsung membuka sumur yang sama (menu lain tetap lewat Rig & Sumur)
   const fromForecast = useLocation().pathname === "/ramalan";
+  const sup = SUP.slice(1).filter(visible).filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users"));
   const item = ([k, l, h]: string[]) => (
     <NavLink key={k} to={h} state={h === "/data" && fromForecast ? { openWell: wellId } : undefined} end={h === "/"} className={({ isActive }) => "it" + (isActive ? " on" : "")}>
       <span className="k">{k}</span>{l}
@@ -49,9 +54,9 @@ export function Layout({ children }: { children: ReactNode }) {
         {item(SUP[0])}
         {GROUPS.map((g, i) => <div key={i} className="navgrp">{g.filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users")).map(item)}</div>)}
         <span className="sec">{t("ANALYTICS")}</span>
-        {ANALYTICS.map(item)}
-        <span className="sec">{t("PENDUKUNG")}</span>
-        {SUP.slice(1).filter(([, , h]) => !ADMIN_PAGES.includes(h) || can("users")).map(item)}
+        {ANALYTICS.filter(visible).map(item)}
+        {sup.length > 0 && <span className="sec">{t("PENDUKUNG")}</span>}
+        {sup.map(item)}
         <div className="me">
           <span>{user?.username}</span>
           <span className="muted small">{t("Peran:")}{" "}{user?.role_label}{" "}{t("· akun lokal")}</span>
