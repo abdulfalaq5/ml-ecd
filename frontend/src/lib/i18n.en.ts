@@ -1546,6 +1546,8 @@ export const EN: Record<string, string> = {
   "R² model murni": "R² pure model",
   "Tidak ada alert dari data yang tersedia.": "No alerts from the available data.",
   "Wiper WARNING ≥ (klb)": "Wiper WARNING ≥ (klb)",
+  "Casing tertahan ≥ (jam)": "Casing held ≥ (h)",
+  "… dalam rentang (ft)": "… within a range of (ft)",
   "Wiper: overpull ≥ (klb)": "Wiper: overpull ≥ (klb)",
   "bias {p0} / {p1} ppg": "bias {p0} / {p1} ppg",
   "korelasi r² {p0}": "correlation r² {p0}",

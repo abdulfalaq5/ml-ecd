@@ -19,7 +19,7 @@ const CUT_LABEL: Record<string, string> = {
   sand_gr: "Sand: GR < (API)", shale_gr: "Shale: GR > (API)", ug_margin: "Undergauge: bit − (in)", wo_margin: "Washout: bit + (in)",
   invalid_cal: "Caliper invalid ≤ (in)", slow_rop: "Garis ROP lambat (info, ft/jam)", dp_limit: "Depleted: ΔP > (psi)",
   collapse_margin: "Collapse: SFG > MW − (ppg)", loss_margin: "Loss: FG − MW < (ppg)", ecd_fg_margin: "ECD saat bor: FG − ECD < (ppg)",
-  dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)",
+  dls_adv: "DLS ADVISORY ≥ (°/100 ft)", dls_warn: "DLS WARNING ≥ (°/100 ft)", wiper_klb: "Wiper: overpull ≥ (klb)", wiper_warn_klb: "Wiper WARNING ≥ (klb)", held_h: "Casing tertahan ≥ (jam)", held_ft: "… dalam rentang (ft)",
   hole_min_n: "Masalah lubang: min. indikasi", break_circ_ft: "Break circulation tiap (ft)",
   show_top: "Alert prioritas di peta (jumlah)", dls_smooth_ft: "Garis DLS halus: jendela (ft)",
   po_min_flow_frac: "Pack-off: abaikan bila flow < (× flow normal)", po_onbottom_pct: "Pack-off saat bor: SPP naik ≥ (%, 0 = mati)",

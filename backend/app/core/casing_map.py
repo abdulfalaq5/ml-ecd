@@ -36,6 +36,7 @@ DEFAULTS = {
     "ecd_fg_margin": 0.5,                        # ppg; FG − ECD terukur saat bor < margin
     "dls_adv": 3.0, "dls_warn": 5.0,             # °/100 ft
     "wiper_klb": 10.0, "wiper_warn_klb": 20.0,   # klb overpull / set-down setelah TD (ADVISORY / WARNING); klien 19 Des: = detektor (10, WARNING 2×)
+    "held_h": 2.0, "held_ft": 40.0,              # klien 19 Des: casing tertahan ≥ 2 jam dalam rentang 40 ft (bukan di TD)
     "hole_min_n": 3,                             # indikasi pack-off / torque / overpull berdekatan (atau satu CRITICAL)
     "cluster_gap": 150.0, "min_zone": 30.0,      # ft
     "break_circ_ft": 1000.0,                     # jarak usulan break circulation
@@ -69,6 +70,7 @@ TYPES = {   # judul default, warna
     "wiper": ("Tight spot saat wiper trip", "6A1B9A"),
     "washout": ("Washout", "5B7A99"),
     "casing_rih": ("Set-down saat RIH casing", "455A64"),
+    "casing_held": ("Casing tertahan / dikerja lama", "37474F"),
     "undergauge": ("Undergauge", "7E57C2"),
     "surge": ("Surge: batasi kecepatan RIH casing", "AD1457"),
     "pooh_fast": ("POOH lebih cepat dari batas swab", "00838F"),
@@ -91,6 +93,7 @@ REC = {
     "swab_fill": "Hole fill lebih kecil dari perpindahan baja: indikasi swab / influx. Flow check; bila flow, tutup sumur sesuai prosedur well control. Bila statis, RIH kembali ke dasar, sirkulasi bottoms-up, lalu POOH lebih pelan / pump out di interval ini.",
     "surge": "RIH casing di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per joint {L} ft): lepas slips dan mulai gerak pelan, jangan rem mendadak; fill-up rutin, break circulation dengan pompa dinaikkan bertahap; pantau return dan pit volume.",
     "swab": "POOH di interval ini ≤ {v} ft/menit puncak (rata-rata ±{s} detik per stand {L} ft); pantau trip tank / hole fill tiap stand, flow check bila fill kurang; pompa keluar (pump out) bila swab berulang.",
+    "casing_held": "Casing lama tertahan di interval ini: jangan melebihi batas tarik / set-down string casing; usahakan casing tetap bergerak (differential sticking bila ada sand depleted); naikkan pompa bertahap (surge / loss); evaluasi kondisi lubang (collapse, ledge, dogleg) dan opsi washdown / rotasi sesuai prosedur sebelum melanjutkan.",
     "casing_rih": "Tercatat saat RIH casing: bandingkan dengan alert lain di kedalaman ini; untuk run berikutnya kurangi kecepatan di interval ini, siapkan washdown / rotasi casing bila prosedur mengizinkan.",
 }
 TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
@@ -100,6 +103,7 @@ TITLE_EN = {   # klien 17 Des: isi alert bisa bahasa Inggris (lang="en")
     "Washout": "Washout", "Undergauge": "Undergauge", "Pack-off / hole cleaning": "Pack-off / hole cleaning",
     "Torque tinggi saat bor": "High torque while drilling", "Tight spot saat bor": "Tight spot while drilling",
     "Washed-out shale": "Washed-out shale", "Undergauge sands": "Undergauge sands", "Set-down saat RIH casing": "Set-down while running casing",
+    "Casing tertahan / dikerja lama": "Casing held / worked for a long time",
     "Surge: batasi kecepatan RIH casing": "Surge: limit casing running speed",
     "POOH lebih cepat dari batas swab": "POOH faster than swab limit", "Hole fill kurang saat POOH (swab / influx)": "Short hole fill on POOH (swab / influx)", "Swab: batasi kecepatan POOH": "Swab: limit POOH speed",
 }
@@ -119,11 +123,12 @@ REC_EN = {
     "swab_fill": "Hole fill smaller than steel displacement: possible swab / influx. Flow check; if flowing, shut in per well-control procedure. If static, run back to bottom, circulate bottoms-up, then POOH slower / pump out through this interval.",
     "surge": "Run casing through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft joint): release slips and start slowly, do not brake abruptly; fill up regularly, break circulation by raising pump rate in stages; watch returns and pit volume.",
     "swab": "POOH through this interval at ≤ {v} ft/min peak (average ±{s} s per {L} ft stand); watch the trip tank / hole fill every stand, flow check if fill is short; pump out if swabbing repeats.",
+    "casing_held": "Casing held for a long time in this interval: stay within the casing string pull / set-down limits; keep the casing moving (differential sticking where sands are depleted); bring pumps up in steps (surge / loss); assess hole condition (collapse, ledge, dogleg) and washdown / rotation options per procedure before continuing.",
     "casing_rih": "Recorded while running casing: compare with other alerts at this depth; on the next run slow down through this interval and have washdown / casing rotation ready if the procedure allows.",
 }
 LEVEL_W = {"WARNING": 2, "ADVISORY": 1}
 # bobot jenis untuk urutan prioritas: batas tekanan (kick / loss / collapse / sticking) di atas kejadian & geometri
-TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
+TYPE_W = {"swab_fill": 6, "pooh_fast": 4, "surge": 5, "swab": 5, "casing_rih": 3, "casing_held": 5, "collapse": 5, "loss": 5, "ecd_fg": 5, "diff": 4, "wiper": 4, "undergauge": 4, "hole": 3, "dls": 2, "washout": 2}
 MAX_ALERTS = 40
 HOLE_DETECTORS = ("packoff", "torque", "overpull", "tag")   # ditampilkan di track
 HOLE_ALERT = ("packoff", "torque", "overpull")              # dasar alert: tag saat bor kebanyakan bit kembali ke dasar (normal)
@@ -512,7 +517,7 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
             drill: pd.DataFrame, log: dict | None, detections: list[dict], wiper: list[dict], opt: dict | None = None,
             vs_az: float | None = None, plan: pd.DataFrame | None = None, markers: list[dict] | None = None, lang: str = "id",
             casing_events: list[dict] | None = None, surge_in: dict | None = None, pooh_in: dict | None = None,
-            runs: list[dict] | None = None) -> dict:
+            runs: list[dict] | None = None, held_in: list[pd.DataFrame] | None = None) -> dict:
     o = {**DEFAULTS, **{k: v for k, v in (opt or {}).items() if v is not None}}
     en = lang == "en"
     tx = (lambda i, e: e) if en else (lambda i, e: i)
@@ -706,6 +711,10 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                              f"{len(ev)}× set-down / overpull while running casing, largest {amt(mx):.0f} klb at {mx['md']:,.0f} ft (klb @ ft: {lst}{'…' if len(ev) > 6 else ''}).")
                           + _litho(tracks.get("log"), z["a"], z["b"], o, tx), R["casing_rih"], mag=amt(mx) / 10))
 
+    # --- casing tertahan / dikerja lama (klien 19 Des: KOTABATAK ±6,5 jam di 5.390–5.430 ft, tidak muncul sebagai alert)
+    for df in held_in or []:
+        held_check(df, alerts, shoe, td, o, tx, R, tracks.get("log"))
+
     alerts = [a for a in alerts if a["b"] > a["a"]]
     if en:
         for a in alerts:
@@ -736,6 +745,78 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
     stats["n_advisory"] = sum(a["level"] == "ADVISORY" for a in alerts)
     return {"opt": o, "shoe": shoe, "td": td, "bit": bit, "mw": mw, "tracks": tracks, "zones": alerts,
             "schematic": sch, "stats": stats, "suggest": suggestions(shoe, td, mw, alerts, wiper, o, en), "lang": "en" if en else "id"}
+
+
+def held_episodes(bit: pd.Series, shoe: float, td: float, o: dict) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Rentang waktu bit casing ≥ held_h jam dalam rentang held_ft (median 1 menit), di open hole dan bukan di TD.
+    Episode berurutan (jeda ≤ 30 menit, rentang gabungan ≤ 1,5 × held_ft) digabung. Washdown pelan (KOTABATAK ±47 ft/jam)
+    tidak ikut karena dalam 2 jam bergerak > 40 ft."""
+    b = bit.dropna().resample("1min").median().dropna()
+    v, t = b.to_numpy(), b.index
+    eps: list[list] = []
+    i, n = 0, len(v)
+    while i < n:
+        if v[i] < shoe or v[i] > td - 30:
+            i += 1
+            continue
+        lo = hi = v[i]
+        j = i
+        while j + 1 < n and max(hi, v[j + 1]) - min(lo, v[j + 1]) <= o["held_ft"] and (t[j + 1] - t[j]).total_seconds() <= 600:
+            j += 1
+            lo, hi = min(lo, v[j]), max(hi, v[j])
+        if (t[j] - t[i]).total_seconds() >= o["held_h"] * 3600 * 0.5:     # setengah batas: digabung dulu, disaring setelahnya
+            if eps and (t[i] - eps[-1][1]).total_seconds() <= 1800 and max(hi, eps[-1][3]) - min(lo, eps[-1][2]) <= 1.5 * o["held_ft"] and hi <= td - 30:
+                eps[-1][1], eps[-1][2], eps[-1][3] = t[j], min(lo, eps[-1][2]), max(hi, eps[-1][3])
+            elif hi <= td - 30:
+                eps.append([t[i], t[j], lo, hi])
+            i = j + 1
+        else:
+            i += 1
+    return [(a, b_) for a, b_, *_ in eps if (b_ - a).total_seconds() >= o["held_h"] * 3600]
+
+
+def held_check(df: pd.DataFrame, alerts: list, shoe: float, td: float, o: dict, tx, R: dict, log: dict | None) -> None:
+    """Alert casing tertahan: durasi, interval, beban tarik maks vs pick-up normal 3 jam sebelumnya, slack-off min vs normal
+    (tidak termasuk in-slips: hookload ≈ berat block), pompa."""
+    if df is None or df.empty or "bit_depth" not in df or "hookload" not in df:
+        return
+    end = df.index[-1]
+    h = df["hookload"]
+    blk = float(h.quantile(0.05))                              # in-slips = berat block
+    v = df["bit_depth"].diff() / df.index.to_series().diff().dt.total_seconds() * 60    # ft/menit, + = turun
+    vs = v.rolling(5, min_periods=1).mean()
+    free = h > blk + 15
+    for a, b in held_episodes(df["bit_depth"], shoe, td, o):
+        pre = slice(a - pd.Timedelta(hours=3), a)
+        pu = h[pre][(vs[pre] < -3) & free[pre]].median()
+        so = h[pre][(vs[pre] > 3) & free[pre]].median()
+        seg = df.loc[a:b]
+        hs = seg["hookload"]
+        top = float(hs.quantile(0.998))
+        lowv = hs[hs > blk + 15]
+        low = float(lowv.quantile(0.01)) if len(lowv) > 20 else None
+        dur = (b - a).total_seconds() / 3600
+        md0, md1 = float(seg["bit_depth"].min()), float(seg["bit_depth"].max())
+        op = top - pu if pu == pu else None
+        sd = so - low if so == so and low is not None else None
+        gpm = float(seg["flow_in"].median()) if "flow_in" in seg and seg["flow_in"].notna().any() else None
+        still = (end - b).total_seconds() <= 600
+        wib = lambda x: x.tz_convert("Asia/Jakarta").strftime("%d/%m %H:%M")   # noqa: E731
+        parts_i = [f"Casing tertahan {dur:.1f} jam di {md0:,.0f}–{md1:,.0f} ft ({wib(a)}–{wib(b)} WIB{', masih berlangsung di data terakhir' if still else ''})."]
+        parts_e = [f"Casing held {dur:.1f} h at {md0:,.0f}–{md1:,.0f} ft ({wib(a)}–{wib(b)} WIB{', still ongoing at last data' if still else ''})."]
+        if op is not None:
+            parts_i.append(f" Tarikan maks {top:.0f} klb vs pick-up normal {pu:.0f} klb (overpull ±{op:.0f} klb).")
+            parts_e.append(f" Max pull {top:.0f} klb vs normal pick-up {pu:.0f} klb (overpull ±{op:.0f} klb).")
+        if sd is not None and sd > 0:
+            parts_i.append(f" Slack-off min {low:.0f} klb vs normal {so:.0f} klb (set-down ±{sd:.0f} klb; in-slips ±{blk:.0f} klb tidak dihitung).")
+            parts_e.append(f" Min slack-off {low:.0f} klb vs normal {so:.0f} klb (set-down ±{sd:.0f} klb; in-slips ±{blk:.0f} klb excluded).")
+        if gpm is not None:
+            parts_i.append(f" Pompa median {gpm:.0f} gpm." if gpm >= 50 else " Pompa mati sebagian besar waktu.")
+            parts_e.append(f" Pumps median {gpm:.0f} gpm." if gpm >= 50 else " Pumps off most of the time.")
+        worst = max(op or 0, sd or 0)
+        lvl = "WARNING" if worst >= o["wiper_warn_klb"] or dur >= 2 * o["held_h"] or still else "ADVISORY"
+        alerts.append(_al("casing_held", lvl, md0 - 10, md1 + 10, tx("".join(parts_i), "".join(parts_e)) + _litho(log, md0, md1, o, tx),
+                          R["casing_held"], mag=min(3.0, dur / o["held_h"] + worst / 50)))
 
 
 def _litho(lg: dict | None, a: float, b: float, o: dict, tx) -> str:

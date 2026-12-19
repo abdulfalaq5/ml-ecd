@@ -316,6 +316,20 @@ def delete_log(wid: int, lid: int, db: Session = Depends(get_db), u: User = Depe
     return {"ok": True}
 
 
+def _held_in(db: Session, w: Well, runs: list[dict]) -> list[pd.DataFrame]:
+    """Data 10 detik tiap run casing, untuk alert casing tertahan / dikerja lama (klien 19 Des)."""
+    from ..core.data import load_time        # noqa: PLC0415
+    out = []
+    for x in runs:
+        if x.get("kind") != "casing":
+            continue
+        df = load_time(db, w.id, pd.Timestamp(x["start"]).to_pydatetime(), pd.Timestamp(x["end"]).to_pydatetime(), bucket_s=10,
+                       channels=["hookload", "bit_depth", "flow_in"])
+        if not df.empty:
+            out.append(df)
+    return out
+
+
 def _pooh_in(db: Session, w: Well, runs: list[dict], si: dict | None) -> dict | None:
     """Stand TOH di run wiper / POOH BHA setelah TD (trip performance, 2 detik) + trip tank, untuk analisa POOH."""
     from ..core import trips as tp           # noqa: PLC0415
@@ -423,7 +437,8 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
                      drill=_drill(db, wid, body.shoe, body.td), log=log, detections=drilling, wiper=wiper, opt=body.opt,
                      vs_az=body.vs_az, plan=wpl.frame(w.well_plan), markers=(w.well_plan or {}).get("markers"), lang=body.lang,
                      casing_events=casing, surge_in=(si := _surge_in(w, body)),
-                     pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None, runs=runs)
+                     pooh_in=_pooh_in(db, w, runs, si) if body.events and runs else None, runs=runs,
+                     held_in=_held_in(db, w, runs) if body.events and runs else None)
     out["stats"]["hours"] = drill_hours(db, wid, body.shoe, body.td, win["start"] if win else None)
     out["window"] = None if not win else {"auto": win["auto"], "start": iso(win["start"]), "td": iso(win["td"]), "end": iso(win["end"]),
                                           "next_section": win["next_section"], "manual": win["manual"]}

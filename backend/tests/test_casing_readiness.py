@@ -255,3 +255,39 @@ def test_casing_rih_alert_names_lithology():
     s = cm._litho(tracks["log"], 4687, 4707, cm.DEFAULTS, lambda i, e: i)
     assert "sand" in s
     assert ev[0]["md"] == 4697.0
+
+
+def _held_df(hold_h: float, wash_ft_h: float = 0.0):
+    """Casing turun 30 ft/mnt ke 5.400 ft, lalu tertahan `hold_h` jam (dikerja: tarik 200, slack-off 40, in-slips 26)."""
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+    t0 = pd.Timestamp("2026-12-19T00:00Z")
+    rows = []
+    md = 4500.0
+    for k in range(0, 3 * 360):                       # 3 jam RIH, data 10 dtk: turun 5 ft, sesekali naik (pick-up)
+        up = k % 12 in (6, 7, 8)
+        md += -2.0 if up else 0.85
+        rows.append((t0 + pd.Timedelta(seconds=10 * k), md, 120.0 if up else 80.0, 0.0))
+    t1 = rows[-1][0]
+    for k in range(int(hold_h * 360)):
+        hk = [200.0, 40.0, 26.0, 130.0][k % 4]
+        rows.append((t1 + pd.Timedelta(seconds=10 * (k + 1)), 5400.0 + 15 * np.sin(k / 7) + wash_ft_h * k / 360, hk, 300.0))
+    df = pd.DataFrame(rows, columns=["ts", "bit_depth", "hookload", "flow_in"]).set_index("ts")
+    return df
+
+
+def test_casing_held_alert():
+    """Klien 19 Des (KOTABATAK): casing ±6,5 jam di 5.388–5.430 ft tidak jadi alert → alert casing tertahan."""
+    o = cm.DEFAULTS
+    al: list = []
+    cm.held_check(_held_df(3.0), al, 1780, 5700, o, lambda i, e: i, cm.REC, None)
+    assert len(al) == 1 and al[0]["type"] == "casing_held" and al[0]["level"] == "WARNING"
+    assert 5370 <= al[0]["a"] and al[0]["b"] <= 5430 and "masih berlangsung" in al[0]["desc"] and "overpull" in al[0]["desc"]
+
+
+def test_casing_held_ignores_short_stop_washdown_and_td():
+    o = cm.DEFAULTS
+    for df, td in ((_held_df(1.0), 5700), (_held_df(3.0, wash_ft_h=47), 5700), (_held_df(3.0), 5420)):
+        al: list = []
+        cm.held_check(df, al, 1780, td, o, lambda i, e: i, cm.REC, None)
+        assert al == []
