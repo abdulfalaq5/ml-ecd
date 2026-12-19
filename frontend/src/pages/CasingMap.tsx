@@ -435,7 +435,8 @@ function tracks(r: any, zones: Zone[], showFlt = false) {
   const mkLabel: boolean[] = []; let lastMk = -1e9;
   (T.markers || []).forEach((m: any) => { const ok = m.kind === "casing" || m.md - lastMk >= (x1 - x0) * 0.03; mkLabel.push(ok); if (ok) lastMk = m.md; });
   const zoneArea = (gi: number) => ({
-    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: z.level === "WARNING" ? 0.16 : 0.08 },
+    silent: true, data: zones.map((z, i) => [{ xAxis: z.a, itemStyle: { color: hex(z.color), opacity: z.level === "WARNING" ? 0.32 : 0.2,   // klien 19 Des: arsir lebih mencolok + garis tepi
+        borderColor: hex(z.color), borderWidth: z.level === "WARNING" ? 1.5 : 1, borderType: z.level === "WARNING" ? "solid" : "dashed" },
       label: gi === 0 ? { show: true, position: "insideTop", formatter: `${i + 1}`, color: hex(z.color), fontWeight: 700, fontSize: 11 } : { show: false } }, { xAxis: z.b }]),
   });
   const series: any[] = [];
