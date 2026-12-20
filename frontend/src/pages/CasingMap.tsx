@@ -12,7 +12,8 @@ import { lang, t } from "../lib/i18n";
  *  diunduh sebagai PowerPoint untuk dikirim ke grup rig sebelum RIH casing. */
 
 type Zone = { type: string; a: number; b: number; title: string; color: string; desc: string; rec: string; level: string; show?: boolean; score?: number | null };
-type Notes = { tight_spot: string; mud: string; break_circ: string };
+type SchNote = { md: number; text: string; color: string };
+type Notes = { tight_spot: string; mud: string; break_circ: string; sch?: SchNote[] };
 const PALETTE = ["5B7A99", "8A6D3B", "7E57C2", "E53935", "1AA39A", "D9822B", "C62828"];
 const LVL: Record<string, string> = { WARNING: "#D63A40", ADVISORY: "#E0A100" };
 const CUT_LABEL: Record<string, string> = {
@@ -105,7 +106,8 @@ export default function CasingMap() {
       });
       setRes(d);
       setZones(keep ? keep.zones.map((z: any) => ({ level: "ADVISORY", ...z, show: z.show !== false })) : d.zones.map((z: any) => ({ type: z.type, a: z.a, b: z.b, title: z.title, color: z.color, desc: z.desc, rec: z.rec, level: z.level, show: z.show !== false, score: z.score })));
-      setNotes(keep ? keep.notes : { tight_spot: d.suggest.tight_spot, mud: d.suggest.mud, break_circ: d.suggest.break_circ });
+      // catatan skema pengguna (klien 20 Des) tetap dipertahankan saat analisa ulang
+      setNotes((prev) => (keep ? keep.notes : { tight_spot: d.suggest.tight_spot, mud: d.suggest.mud, break_circ: d.suggest.break_circ, sch: prev.sch }));
     } catch (e: any) { setErr(e.message); }
     setBusy("");
   };
@@ -166,7 +168,7 @@ export default function CasingMap() {
   const heading = res?.phase === "pre" ? PAGE_TITLE_PRE : res?.phase === "post" ? PAGE_TITLE_POST : PAGE_TITLE;
   const subhead = `${init?.well ?? ""} | ${init?.rig ?? t("(rig)")} | RIH ${inp?.casing || ""} casing`;
   const facts = useMemo(() => res ? summary(res) : [], [res]);
-  const schOpt = useMemo(() => res && schematic(res, inp?.casing), [res, inp?.casing]);
+  const schOpt = useMemo(() => res && schematic(res, inp?.casing, notes.sch || [], lang === "en"), [res, inp?.casing, notes.sch]); // eslint-disable-line react-hooks/exhaustive-deps
   const trkOpt = useMemo(() => res && tracks(res, shown, showFlt, inp?.leg), [res, shown, showFlt, inp?.leg]);
   // gambar track khusus ekspor: proporsi kotak PDF / PowerPoint (9,5 × 4,9 in), bukan proporsi layar yang hampir persegi
   const trkExport = async () => {
@@ -349,6 +351,23 @@ export default function CasingMap() {
               <label className="f">{t("Mud conditioning")}<textarea rows={4} value={notes.mud} placeholder={t("mis. sirkulasi 2× BU, spot HiVis + lubricant")} onChange={(e) => setNotes({ ...notes, mud: e.target.value })} /></label>
               <label className="f">{t("Rekomendasi kedalaman break circulation")}<textarea rows={4} value={notes.break_circ} onChange={(e) => setNotes({ ...notes, break_circ: e.target.value })} /></label>
             </div>
+            {/* klien 20 Des: catatan / highlight di skema sumur (ikut tersimpan, PNG, PDF, PowerPoint) */}
+            <div style={{ marginTop: 10 }}>
+              <div className="small" style={{ fontWeight: 600 }}>{t("Catatan / highlight di skema sumur")}</div>
+              {(notes.sch || []).map((x, k) => (
+                <div key={k} className="row" style={{ gap: 6, marginTop: 4 }}>
+                  <input type="number" step="any" style={{ width: 90 }} placeholder="MD (ft)" value={Number.isFinite(x.md) ? x.md : ""}
+                    onChange={(e) => setNotes({ ...notes, sch: (notes.sch || []).map((y, j) => (j === k ? { ...y, md: e.target.value === "" ? NaN : Number(e.target.value) } : y)) })} />
+                  <input style={{ flex: 1, minWidth: 220 }} maxLength={120} placeholder={t("mis. Tight spot, overpull 20 klb")} value={x.text}
+                    onChange={(e) => setNotes({ ...notes, sch: (notes.sch || []).map((y, j) => (j === k ? { ...y, text: e.target.value } : y)) })} />
+                  <select value={x.color} onChange={(e) => setNotes({ ...notes, sch: (notes.sch || []).map((y, j) => (j === k ? { ...y, color: e.target.value } : y)) })}>
+                    {SCH_COLORS.map(([c, nm]) => <option key={c} value={c}>{t(nm)}</option>)}
+                  </select>
+                  <button onClick={() => setNotes({ ...notes, sch: (notes.sch || []).filter((_, j) => j !== k) })} title={t("Hapus catatan")}>×</button>
+                </div>))}
+              <button style={{ marginTop: 4 }} disabled={(notes.sch || []).length >= 30} onClick={() => setNotes({ ...notes, sch: [...(notes.sch || []), { md: NaN, text: "", color: "#F2C94C" }] })}>{t("+ Tambah catatan skema")}</button>
+              <span className="small muted">{" "}{t("Tampil sebagai label berwarna di kedalaman itu pada skema sumur; ikut tersimpan bersama peta dan ikut di PNG, PDF, dan PowerPoint.")}</span>
+            </div>
             <div className="row" style={{ marginTop: 10 }}>
               <label className="f">{t("Nama peta")}<input value={title} placeholder={mapTitle()} onChange={(e) => setTitle(e.target.value)} style={{ width: 280 }} /></label>
               {can("report") && <button className="pri" onClick={save}>{mapId ? t("Simpan perubahan") : t("Simpan peta")}</button>}
@@ -386,28 +405,89 @@ function incRange(v: any[]) {
   return { min: lo, max: hi > lo ? hi : lo + 5 };
 }
 
-function schematic(r: any, casing: string) {
+/** Klien 20 Des (contoh HTML): pipa tebal + halo, open hole diwarnai per zona PPFG, callout 2 baris, top formasi dari
+ *  wellplan, dan catatan / highlight pengguna (`notes.sch`). */
+const SCH_COLORS: [string, string][] = [["#F2C94C", "Kuning"], ["#F4A3A3", "Merah"], ["#9CC3F5", "Biru"], ["#A8DDB5", "Hijau"], ["#D7B8F3", "Ungu"]];
+const SCH_ZONE: Record<string, { c: string; id: string; en: string }> = {
+  collapse: { c: "#B8926A", id: "Collapse (SFG > MW)", en: "Collapse (SFG > MW)" },
+  low_fg: { c: "#E8A0A0", id: "Low FG", en: "Low FG" },
+  depleted: { c: "#F2B544", id: "Depleted ΔP > batas", en: "Depleted ΔP > limit" },
+};
+function schematic(r: any, casing: string, notesSch: SchNote[] = [], en = false) {
   const s = r.schematic;
   if (!s?.md?.length) return { title: { text: t("Belum ada survey"), left: "center", top: "middle", textStyle: { color: "#8A94A3", fontSize: 13 } } };
   const pts = s.md.map((m: number, i: number) => [s.vs[i], s.tvd[i], m]);
-  const cased = pts.filter((p: any) => p[2] <= r.shoe), oh = pts.filter((p: any) => p[2] >= r.shoe);
+  const at = (m: number) => {   // [vs, tvd] di MD m (interpolasi survey)
+    const k = s.md.findIndex((x: number) => x >= m);
+    if (k <= 0) return k === 0 ? [s.vs[0], s.tvd[0]] : [s.vs[s.md.length - 1], s.tvd[s.md.length - 1]];
+    const f = (m - s.md[k - 1]) / (s.md[k] - s.md[k - 1] || 1);
+    return [s.vs[k - 1] + f * (s.vs[k] - s.vs[k - 1]), s.tvd[k - 1] + f * (s.tvd[k] - s.tvd[k - 1])];
+  };
+  const seg = (a: number, b: number) => [[...at(a), a], ...pts.filter((p: any) => p[2] > a && p[2] < b), [...at(b), b]];
+  const cased = seg(0, r.shoe), oh = seg(r.shoe, r.td);
+  const vsMin = Math.min(...s.vs), vsMax = Math.max(...s.vs), tvdMax = Math.max(...s.tvd);
+  // label di kolom kiri bila titik lewat 20 % lebar dari kiri (panel skema sempit: label di kanan terpotong)
+  const right = (vs: number) => (vsMax - vsMin < 1 ? false : vs > vsMin + (vsMax - vsMin) * 0.2);
   const co = s.callouts || {};
-  const mark = (c: any, label: string, color: string) => c && ({ value: [c.vs, c.tvd], label: { show: true, formatter: label, position: "right", color, fontSize: 10, fontWeight: 600, lineHeight: 13 }, itemStyle: { color } });
-  const marks = [
-    mark(co.kop, `KOP ${ft(co.kop?.md)}' MD`, "#1AA39A"),
-    co.max_inc && co.max_inc.md !== co.td?.md && mark(co.max_inc, `${t("inc maks")} ${n(co.max_inc.inc, 1)}° @ ${ft(co.max_inc.md)}'`, "#5B6775"),
-    mark(co.shoe, `${t("shoe")} ${ft(co.shoe?.md)}' MD\nTVD ${ft(co.shoe?.tvd)}'`, "#2E75B6"),
-    mark(co.td, `TD ${ft(co.td?.md)}' MD\nTVD ${ft(co.td?.tvd)}' · inc ${n(co.td?.inc, 1)}°`, "#1F3B5B"),
-  ].filter(Boolean);
+  const rich = (c: string) => ({ h: { color: c, fontWeight: 700, fontSize: 11, lineHeight: 15 }, d: { color: "#3E4A57", fontSize: 10, lineHeight: 13 } });
+  type Lab = { vs: number; tvd: number; md: number; head: string; sub: string; color: string; note?: boolean };
+  const labs: Lab[] = [];
+  const call = (c: any, head: string, sub: string, color: string) => { if (c) labs.push({ vs: c.vs, tvd: c.tvd, md: c.md, head, sub, color }); };
+  const L = (id: string, e: string) => (en ? e : t(id));
+  const kopSub = co.build_to ? (en ? `build to ${n(co.build_to.inc, 1)}° inc at ${ft(co.build_to.md)}'` : t("build ke {p0}° inc di {p1}'", { p0: n(co.build_to.inc, 1), p1: ft(co.build_to.md) })) : "";
+  const shoeSub = `TVD ${ft(co.shoe?.tvd)}'` + (co.shoe?.vertical_from != null ? ` | ${en ? "vertical (<1°) from" : t("vertikal (<1°) sejak")} ${ft(co.shoe.vertical_from)}'` : co.shoe ? ` | inc ${n(co.shoe.inc, 1)}°` : "");
+  call(co.kop, `KOP ${ft(co.kop?.md)}' MD`, kopSub, "#1AA39A");
+  if (co.max_inc && Math.abs(co.max_inc.md - (co.td?.md ?? -1e9)) > 50 && Math.abs(co.max_inc.md - (co.build_to?.md ?? -1e9)) > 30)
+    call(co.max_inc, `${L("inc maks", "max inc")} ${n(co.max_inc.inc, 1)}°`, `@ ${ft(co.max_inc.md)}' MD`, "#5B6775");
+  call(co.shoe, `${L("shoe", "shoe")} ${ft(co.shoe?.md)}' MD`, shoeSub, "#2E75B6");
+  if (co.top_depleted) call(co.top_depleted, `${L("Top depleted", "Top depleted")} ${ft(co.top_depleted.md)}' MD`, co.top_depleted.pp_min != null ? `PP min ${n(co.top_depleted.pp_min, 1)} ppg` : "", "#C98A14");
+  call(co.td, `TD ${ft(co.td?.md)}' MD`, `TVD ${ft(co.td?.tvd)}' | inc ${n(co.td?.inc, 1)}°`, "#1F3B5B");
+  notesSch.filter((x) => x.md != null && isFinite(x.md) && x.text).forEach((x) => { const [vs, tvd] = at(x.md); labs.push({ vs, tvd, md: x.md, head: `${ft(x.md)}' · ${x.text}`, sub: "", color: x.color || "#F2C94C", note: true }); });
+  // tata letak label bertingkat (klien 20 Des: sumur horizontal → TD, top depleted, catatan berdekatan di ujung): urut TVD,
+  // jarak minimal per label, lalu didorong naik bila melewati dasar; garis penunjuk dari titik ke label
+  const yMax = tvdMax * 1.12, hOf = (l: Lab) => tvdMax * (l.sub ? 0.085 : 0.055);
+  labs.sort((a, b) => a.tvd - b.tvd);
+  const ys = labs.map((l) => l.tvd);
+  for (let k = 1; k < ys.length; k++) ys[k] = Math.max(ys[k], ys[k - 1] + hOf(labs[k - 1]));
+  for (let k = ys.length - 1; k >= 0; k--) ys[k] = Math.min(ys[k], k === ys.length - 1 ? yMax - hOf(labs[k]) * 0.6 : ys[k + 1] - hOf(labs[k]));
+  const range = Math.max(1, vsMax - vsMin);
+  const ax = (l: Lab) => (right(l.vs) ? vsMin - range * 0.08 : l.vs + range * 0.12);   // label di kiri untuk titik di separuh kanan
+  const leader = labs.map((l, k) => ({ type: "line", silent: true, z: 5, symbol: "none", lineStyle: { color: "#9AA5B1", width: 1 }, data: [[l.vs, l.tvd], [ax(l), ys[k]]] }));
+  const marks = labs.filter((l) => !l.note).map((l) => ({ value: [l.vs, l.tvd, l.md], symbolSize: 11, itemStyle: { color: l.color, borderColor: "#FFFFFF", borderWidth: 2 }, label: { show: false } }));
+  const pins = labs.filter((l) => l.note).map((l) => ({ value: [l.vs, l.tvd, l.md], symbol: "pin", symbolSize: 18, itemStyle: { color: l.color }, label: { show: false } }));
+  const texts = labs.map((l, k) => ({ value: [ax(l), ys[k], l.md], symbolSize: 1, itemStyle: { color: "transparent" },
+    label: l.note ? { show: true, position: "right", distance: 2, formatter: l.head, backgroundColor: l.color, color: "#1B2430", padding: [3, 6], borderRadius: 3, fontSize: 10, fontWeight: 600 }
+      : { show: true, position: "right", distance: 2, formatter: `{h|${l.head}}${l.sub ? `\n{d|${l.sub}}` : ""}`, rich: rich(l.color), backgroundColor: "rgba(255,255,255,0.85)", padding: [1, 3] } }));
+  // top formasi / casing point wellplan: tanda kecil, label dijarangkan (jarak minimal ±4 % tinggi TVD)
+  let lv = -1e9, lt = -1e9;
+  const vsR = Math.max(1, vsMax - vsMin);
+  const fm = (s.markers || []).filter((m: any) => m.kind === "formation" && m.md >= r.shoe - 50).map((m: any) => {
+    const show = Math.hypot((m.vs - lv) / vsR, (m.tvd - lt) / Math.max(1, tvdMax)) >= 0.06; if (show) { lv = m.vs; lt = m.tvd; }
+    return { value: [m.vs, m.tvd, m.md], symbol: "rect", symbolSize: [10, 2], itemStyle: { color: "#6B7785" },
+      label: { show, position: right(m.vs) ? "left" : "right", distance: 6, formatter: `${m.name} ${ft(m.md)}'`, color: "#6B7785", fontSize: 9 } };
+  });
+  const zs = (s.zones || []).slice().sort((a: any, b: any) => ["collapse", "low_fg", "depleted"].indexOf(a.kind) - ["collapse", "low_fg", "depleted"].indexOf(b.kind));
+  const used = [...new Set(zs.map((z: any) => z.kind))] as string[];
+  const zName = (k: string) => (en ? SCH_ZONE[k].en : t(SCH_ZONE[k].id));
+  const tube = (data: any[], color: string, w: number, name?: string, z = 2) => ({ type: "line", data, showSymbol: false, silent: true, z, lineStyle: { width: w, color, cap: "round", join: "round" }, itemStyle: { color }, ...(name ? { name } : {}) });
+  const nmCas = en ? "Casing" : t("Casing"), nmOh = en ? `Open hole${casing ? ` → ${casing}` : ""}` : t("Open hole {p0}", { p0: casing ? `→ ${casing}` : "" });
   return {
-    animation: false, grid: { left: 52, right: 110, top: 10, bottom: 36 },
+    animation: false, grid: { left: 58, right: 24, top: 14, bottom: 74 },
+    legend: { bottom: 0, left: 0, icon: "rect", itemWidth: 14, itemHeight: 8, textStyle: { fontSize: 10, color: "#3E4A57" }, data: [nmCas, nmOh, ...used.map(zName)] },
     tooltip: { ...TIP, trigger: "item", formatter: (p: any) => p.value?.[2] != null ? `MD ${ft(p.value[2])} ft<br/>TVD ${ft(p.value[1])} ft · VS ${ft(p.value[0])} ft` : "" },
-    xAxis: { type: "value", ...AX, name: t("Vertical section (ft)"), nameLocation: "middle", nameGap: 22, scale: true },
-    yAxis: { type: "value", ...AX, inverse: true, name: "TVD (ft)", min: 0 },
+    xAxis: { type: "value", ...AX, name: t("Vertical section (ft)"), nameLocation: "middle", nameGap: 22, scale: true, min: (v: any) => Math.floor((Math.min(v.min, vsMin - range * 0.1)) / 250) * 250 },
+    yAxis: { type: "value", ...AX, inverse: true, name: "TVD (ft)", nameLocation: "middle", nameGap: 44, min: 0, max: (v: any) => Math.ceil(Math.max(v.max, yMax) / 500) * 500 },
     series: [
-      { type: "line", data: cased, showSymbol: false, lineStyle: { width: 5, color: "#5B7A99" }, name: t("Casing") },
-      { type: "line", data: oh, showSymbol: false, lineStyle: { width: 3, color: "#D9A441" }, name: t("Open hole {p0}", { p0: casing ? `→ ${casing}` : "" }) },
-      { type: "scatter", data: marks, symbolSize: 9, z: 5 },
+      tube(pts.filter((p: any) => p[2] <= r.td), "rgba(91,122,153,0.18)", 18, undefined, 1),
+      tube(cased, "#4F6D8C", 9, nmCas),
+      tube(oh, "#9DBF9E", 8, nmOh),
+      ...zs.map((z: any) => tube(seg(Math.max(z.a, r.shoe), Math.min(z.b, r.td)), SCH_ZONE[z.kind].c, 8, zName(z.kind), 3)),
+      // label digeser vertikal bila bertumpuk (sumur horizontal: TD, top depleted, dan top formasi berdekatan di ujung)
+      { type: "scatter", data: fm, z: 4, silent: true, labelLayout: { hideOverlap: true } },
+      ...leader,
+      { type: "scatter", data: marks, z: 6 },
+      { type: "scatter", data: pins, z: 7 },
+      { type: "scatter", data: texts, z: 8, silent: true },
     ],
   };
 }

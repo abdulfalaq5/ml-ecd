@@ -756,6 +756,10 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
         stats.update(pst)
     if markers:
         tracks["markers"] = [m for m in markers if shoe - 50 <= m["md"] <= td + 50 and m.get("kind") in ("formation", "casing")]
+    # klien 20 Des (well schematic): zona PPFG open hole diwarnai (depleted ΔP > batas / collapse / low FG), dari semua zona
+    # sebelum dipangkas MAX_ALERTS
+    sch_zones = [{"kind": {"diff": "depleted", "collapse": "collapse", "loss": "low_fg"}[a["type"]], "a": a["a"], "b": a["b"], "level": a["level"]}
+                 for a in alerts if a["type"] in ("diff", "collapse", "loss")]
     alerts.sort(key=lambda a: (a["a"], -LEVEL_W[a["level"]]))
     alerts = prioritize(alerts[:MAX_ALERTS], o["show_top"])
 
@@ -770,6 +774,29 @@ def analyze(*, shoe: float, td: float, bit: float, mw: float | None, survey: pd.
                         "inc": round(float(np.interp(m, traj["md"], traj["inc"])), 1)}
         sch["callouts"] = {"kop": at(kop) if kop else None, "max_inc": {**at(float(mx["md"])), "inc": round(float(mx["inc"]), 1)},
                            "shoe": at(shoe), "td": at(td)}
+        # klien 20 Des: keterangan baris kedua callout (contoh HTML klien)
+        inc, mdv = traj["inc"].to_numpy(float), traj["md"].to_numpy(float)
+        if kop:   # build sampai inklinasi tangen pertama: puncak lokal pertama setelah KOP (inc ≥ maks − 0,3° atau mulai turun)
+            j0 = int(np.searchsorted(mdv, kop))
+            j = j0
+            while j + 1 < len(inc) and inc[j + 1] >= inc[j] - 0.05:
+                j += 1
+            sch["callouts"]["build_to"] = {"inc": round(float(inc[j]), 1), "md": round(float(mdv[j]))}
+        i_shoe = float(np.interp(shoe, mdv, inc))
+        if i_shoe < 1 and len(inc) > 1:     # vertikal (< 1°) sejak MD terakhir dengan inc ≥ 1° di atas shoe
+            up = np.flatnonzero((mdv <= shoe) & (inc >= 1))
+            if len(up):
+                sch["callouts"]["shoe"]["vertical_from"] = round(float(mdv[up[-1] + 1])) if up[-1] + 1 < len(mdv) else None
+        dep = [z for z in sch_zones if z["kind"] == "depleted"]
+        if dep and tracks.get("pp"):
+            z = dep[0]
+            ppv = np.array([np.nan if v is None else v for v in tracks["pp"]], float)
+            ii = (d >= z["a"]) & (d <= z["b"])
+            sch["callouts"]["top_depleted"] = {**at(float(z["a"])), "pp_min": _f(np.nanmin(ppv[ii]), 1) if np.isfinite(ppv[ii]).any() else None}
+    sch["zones"] = sch_zones
+    sch["markers"] = [{"md": round(float(m["md"]), 1), "name": m.get("name", ""), "kind": m.get("kind"),
+                       "tvd": round(float(tvd_at(m["md"]))), "vs": round(float(np.interp(m["md"], traj["md"], traj["vs"]))) if len(traj) > 1 else 0}
+                      for m in (markers or []) if m.get("kind") in ("formation", "casing") and 0 < float(m["md"]) <= td + 50]
     stats["n_warning"] = sum(a["level"] == "WARNING" for a in alerts)
     stats["n_advisory"] = sum(a["level"] == "ADVISORY" for a in alerts)
     return {"opt": o, "shoe": shoe, "td": td, "bit": bit, "mw": mw, "tracks": tracks, "zones": alerts,

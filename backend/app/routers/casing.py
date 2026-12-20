@@ -522,6 +522,24 @@ def analyze(wid: int, body: AnalyzeIn, db: Session = Depends(get_db), _: User = 
     return out
 
 
+def _clean_notes(n: dict) -> dict:
+    """Teks catatan (maks 1.500 karakter) + `sch`: catatan / highlight di well schematic (klien 20 Des),
+    maks 30 × {md, text ≤ 120, color hex}."""
+    out = {k: str(v)[:1500] for k, v in (n or {}).items() if k != "sch"}
+    sch = []
+    for x in (n or {}).get("sch") or []:
+        try:
+            md = float(x.get("md"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        col = str(x.get("color") or "")
+        sch.append({"md": round(md, 1), "text": str(x.get("text") or "")[:120],
+                    "color": col if len(col) == 7 and col.startswith("#") and all(c in "0123456789abcdefABCDEF" for c in col[1:]) else "#F2C94C"})
+    if sch:
+        out["sch"] = sch[:30]
+    return out
+
+
 class MapIn(BaseModel):
     title: str = ""
     inputs: dict
@@ -549,7 +567,7 @@ def _clean_zones(z: list[dict]) -> list[dict]:
 def save_map(wid: int, body: MapIn, db: Session = Depends(get_db), u: User = Depends(require("report"))):
     w = _well(db, wid)
     x = CasingMap(well_id=wid, title=body.title[:200], inputs=body.inputs, zones=_clean_zones(body.zones),
-                  notes={k: str(v)[:1500] for k, v in body.notes.items()}, created_by=u.username)
+                  notes=_clean_notes(body.notes), created_by=u.username)
     db.add(x)
     audit(db, u.username, "casing_map_save", f"{w.name}: {x.title}")
     db.commit()
@@ -562,7 +580,7 @@ def update_map(wid: int, mid: int, body: MapIn, db: Session = Depends(get_db), u
     if not x or x.well_id != wid:
         raise HTTPException(404, "Peta tidak ditemukan")
     x.title, x.inputs, x.zones = body.title[:200], body.inputs, _clean_zones(body.zones)
-    x.notes = {k: str(v)[:1500] for k, v in body.notes.items()}
+    x.notes = _clean_notes(body.notes)
     audit(db, u.username, "casing_map_update", x.title)
     db.commit()
     return _map_out(x)

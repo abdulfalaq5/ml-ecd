@@ -414,3 +414,14 @@ RM.OHMM :mud res
     (_, d), = cm.parse_oh_logs(las, "x.las")
     assert d["res_curve"] in ("P40H_ARC", "A40H_ARC")
     assert set(d["res_all"]) == {"A40H_ARC", "P40H_ARC", "P16H_ARC"}
+
+
+def test_schematic_notes_cleaned():
+    """Klien 20 Des: catatan / highlight skema sumur disimpan sebagai list (md, teks ≤ 120, warna hex), maks 30."""
+    from app.routers.casing import _clean_notes
+    n = _clean_notes({"tight_spot": "x" * 2000, "sch": [{"md": "4361", "text": "Tight spot " * 30, "color": "#F4A3A3"},
+                                                         {"md": "abc", "text": "buang"}, {"md": 5100, "text": "Loss", "color": "red;}"}]})
+    assert len(n["tight_spot"]) == 1500
+    assert [x["md"] for x in n["sch"]] == [4361.0, 5100.0]
+    assert len(n["sch"][0]["text"]) == 120 and n["sch"][1]["color"] == "#F2C94C"
+    assert "sch" not in _clean_notes({"mud": "a"})
