@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, toLocalInput, wib } from "../lib/fmt";
-import { EChart, Err, grad, Kpi, WellSelect } from "../components/ui";
+import { EChart, Err, grad, Kpi, WellSelect, type PngTable } from "../components/ui";
 import { t } from "../lib/i18n";
 import { TallyEditor } from "../components/Tally";
 
@@ -231,10 +231,18 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots }: { well
     return r.length ? <table className="small" style={{ marginTop: 6 }}><thead><tr><th>MD (ft)</th><th>{t("Waktu")}</th><th>{t("Median")}</th><th>{d === "TOH" ? "Max" : "Min"}</th><th>{d === "TOH" ? t("Overpull") : t("Set-down")}</th></tr></thead>
       <tbody>{r.map((x: any, i: number) => <tr key={i}><td>{ft(x.md)}</td><td>{wib(x.t, true)}</td><td>{n(x.base, 1)}</td><td>{n(x.ext, 1)}</td><td><b>{n(x.xs, 1)}</b>{x.pumping ? " ⓟ" : ""}</td></tr>)}</tbody></table> : null;
   };
+  // klien 20 Des: PNG Hookload vs depth membawa tabel per stand (urut kedalaman) dengan jam WIB; kelebihan ≥ 10 klb merah
+  const pngTbl = (d: "TOH" | "TIH"): PngTable => ({
+    title: d === "TOH" ? t("Trip out (TOH): per stand, urut kedalaman") : t("Trip in (TIH): per stand, urut kedalaman"),
+    head: ["MD (ft)", t("Jam (WIB)"), t("Median (klb)"), d === "TOH" ? "Max (klb)" : "Min (klb)", d === "TOH" ? t("Overpull (klb)") : t("Set-down (klb)")],
+    rows: st.filter((x: any) => x.dir === d).sort((a: any, b: any) => a.md - b.md || a.t.localeCompare(b.t))
+      .map((x: any) => [ft(x.md), wib(x.t, true).replace(/ WIB$/, "").replace(/\s\d{4},?/, ""), n(x.hk_base, 1), n(x.hk_ext, 1), n(x.hk_xs, 1) + (x.pumping ? " ⓟ" : "")]),
+    hot: (r) => parseFloat(String(r[4]).replace(",", ".")) >= 10,
+  });
   const cell = (d: "TOH" | "TIH", title: string) => (
     <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, minWidth: 0 }}>
       <div style={{ textAlign: "center", fontWeight: 600 }}>{title}</div>
-      {has(d) ? <><Chart option={opt(d)} height={520} bg={P.bg} />{tbl(d)}</> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{t("Tidak ada trip {p0} di rentang / pilihan ini.", { p0: d })}</div>}
+      {has(d) ? <><Chart option={opt(d)} height={520} bg={P.bg} pngTable={pngTbl(d)} />{tbl(d)}</> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{t("Tidak ada trip {p0} di rentang / pilihan ini.", { p0: d })}</div>}
     </div>);
   return (
     <div style={{ marginTop: 14 }}>

@@ -113,13 +113,44 @@ function pageLabel(path: string) {
 }
 
 /** Simpan grafik sebagai PNG (latar putih, resolusi 2×) dengan caption: app · sumur · halaman · waktu unduh (WIB). */
-function downloadPng(c: echarts.ECharts, well: string | undefined, page: string, bg = "#FFFFFF") {
+export type PngTable = { title?: string; head: string[]; rows: (string | number | null)[][]; hot?: (row: (string | number | null)[]) => boolean };
+
+/** Tabel di bawah grafik PNG (klien 20 Des: jam per stand ikut di PNG). Baris banyak → dibagi beberapa kolom blok. */
+function tableHeight(tb: PngTable | undefined, width: number) {
+  if (!tb || !tb.rows.length) return 0;
+  const blocks = Math.max(1, Math.min(4, Math.floor(width / (tb.head.length * 150)), Math.ceil(tb.rows.length / 30)));
+  const per = Math.ceil(tb.rows.length / blocks);
+  return 24 + (tb.title ? 34 : 0) + (per + 1) * 30 + 16;
+}
+function drawTable(g: CanvasRenderingContext2D, tb: PngTable, x0: number, y0: number, width: number) {
+  const blocks = Math.max(1, Math.min(4, Math.floor(width / (tb.head.length * 150)), Math.ceil(tb.rows.length / 30)));
+  const per = Math.ceil(tb.rows.length / blocks), bw = width / blocks, cw = Math.min(230, (bw - 24) / tb.head.length), rh = 30, tw = cw * tb.head.length;
+  let y = y0 + 24;
+  g.textBaseline = "middle";
+  if (tb.title) { g.fillStyle = "#1B2430"; g.font = "bold 20px system-ui, sans-serif"; g.fillText(tb.title, x0, y + 8); y += 34; }
+  for (let b = 0; b < blocks; b++) {
+    const bx = x0 + b * bw, rows = tb.rows.slice(b * per, (b + 1) * per);
+    if (!rows.length) continue;
+    g.fillStyle = "#1B2430"; g.font = "bold 17px system-ui, sans-serif";
+    tb.head.forEach((h, i) => g.fillText(h, bx + i * cw, y + rh / 2));
+    g.strokeStyle = "#C9D1DA"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(bx, y + rh); g.lineTo(bx + tw, y + rh); g.stroke();
+    rows.forEach((r, k) => {
+      const ry = y + rh * (k + 1);
+      if (k % 2) { g.fillStyle = "#F3F5F8"; g.fillRect(bx, ry, tw, rh); }
+      const hot = tb.hot?.(r);
+      g.fillStyle = hot ? "#C62828" : "#1B2430"; g.font = `${hot ? "bold " : ""}17px system-ui, sans-serif`;
+      r.forEach((v, i) => g.fillText(v == null ? "—" : String(v), bx + i * cw, ry + rh / 2));
+    });
+  }
+}
+
+function downloadPng(c: echarts.ECharts, well: string | undefined, page: string, bg = "#FFFFFF", tb?: PngTable) {
   const src = c.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: bg, excludeComponents: ["toolbox", "dataZoom"] });
   const img = new Image();
   img.onload = () => {
     const pad = 16, capH = 44;
     const cv = document.createElement("canvas");
-    cv.width = img.width + pad * 2; cv.height = img.height + capH + pad;
+    cv.width = img.width + pad * 2; cv.height = img.height + capH + pad + tableHeight(tb, img.width);
     const g = cv.getContext("2d")!;
     g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, cv.width, cv.height);
     const now = new Date();
@@ -135,6 +166,7 @@ function downloadPng(c: echarts.ECharts, well: string | undefined, page: string,
     g.fillStyle = "#5B6775"; g.font = "18px system-ui, sans-serif";
     g.fillText(`${when} WIB`, cv.width - pad - tw, capH / 2 + 4);
     g.drawImage(img, pad, capH);
+    if (tb && tb.rows.length) drawTable(g, tb, pad, capH + img.height, img.width);
     const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(now).replace(/[-:]/g, "").replace(" ", "-");   // 20261130-1405
     const slug = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const a = document.createElement("a");
@@ -145,7 +177,7 @@ function downloadPng(c: echarts.ECharts, well: string | undefined, page: string,
   img.src = src;
 }
 
-export function EChart({ option, height = 300, onReady, notMerge = true, png, bg }: { option: any; height?: number | string; onReady?: (c: echarts.ECharts) => void; notMerge?: boolean; png?: boolean; bg?: string }) {
+export function EChart({ option, height = 300, onReady, notMerge = true, png, bg, pngTable }: { option: any; height?: number | string; onReady?: (c: echarts.ECharts) => void; notMerge?: boolean; png?: boolean; bg?: string; pngTable?: PngTable }) {
   const ref = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
   const { well } = useApp();
@@ -164,7 +196,7 @@ export function EChart({ option, height = 300, onReady, notMerge = true, png, bg
   return (
     <div className="echart-wrap" style={{ position: "relative", width: "100%" }}>
       {showPng && <button type="button" className="chart-dl" title={t("Unduh grafik sebagai PNG")}
-        onClick={() => inst.current && downloadPng(inst.current, well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : undefined, pageLabel(pathname), bg)}>
+        onClick={() => inst.current && downloadPng(inst.current, well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : undefined, pageLabel(pathname), bg, pngTable)}>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
         PNG</button>}
       <div ref={ref} style={{ width: "100%", height }} />
