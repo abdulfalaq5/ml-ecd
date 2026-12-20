@@ -160,6 +160,7 @@ const depthYof = (P: Pal) => (lo: number, hi: number) => ({ type: "value", inver
 /** Klien 20 Des: hookload vs depth per trip (data time-based → per stand). Hanya sampel saat pipa bergerak searah trip.
  *  TOH: median pick-up (median bergulir 5 stand) + max per stand → overpull = max − median.
  *  TIH: median slack-off + min per stand → set-down (drag lokal) = median − min. */
+const BEND_KLB = 5;   // klien 20 Des: garis slack-off / pick-up belok bila set-down / overpull ≥ 5 klb (±2× noise per stand)
 function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }: { wellId: number; stands: any[]; trips: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean; block?: number | null }) {
   const P = useContext(PalCtx), AX = axOf(P), TIP = tipOf(P), depthY = depthYof(P);
   const tr = trips.filter((x: any) => x.trip != null);
@@ -176,7 +177,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
     const c = (P as any)[d] as string, ex = d === "TOH" ? P.target : (P.dark ? "#B48CFF" : "#7B4FD6");
     const s = st.filter((x: any) => x.dir === d);
     // klien 20 Des: skala hookload minimal 20 klb (skala otomatis 37–43 klb membuat noise 2 klb tampak seperti set-down)
-    const vals = s.flatMap((x: any) => [x.hk_base, x.hk_ext, ...(dots ? [x.hk_mv] : [])]).filter((v: any) => v != null) as number[];
+    const vals = s.flatMap((x: any) => [x.hk_base, x.hk_xs != null && x.hk_xs >= BEND_KLB ? x.hk_ext : null, ...(dots ? [x.hk_mv] : [])]).filter((v: any) => v != null) as number[];
     // block masuk skala hanya bila skala tidak perlu melebar > 1,5× (string dangkal: block dekat slack-off)
     const vmin = vals.length ? Math.min(...vals) : 0, vmax = vals.length ? Math.max(...vals) : 20;
     const span = Math.max(20, (vmax - vmin) * 1.15), mid = (vmin + vmax) / 2;
@@ -187,21 +188,15 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
     let last = -1e9;
     const lab = [...s].sort((a: any, b: any) => a.md - b.md).filter((x: any) => (x.md - last >= gap ? ((last = x.md), true) : false));
     const ids = [...new Set(s.map((x: any) => x.trip))];
-    const nmBase = d === "TOH" ? t("median pick-up") : t("median slack-off"), nmExt = d === "TOH" ? t("max per stand") : t("min per stand");
+    const nmBase = d === "TOH" ? t("pick-up") : t("slack-off"), nmExt = d === "TOH" ? t("overpull ≥ {p0} klb", { p0: BEND_KLB }) : t("drag ≥ {p0} klb", { p0: BEND_KLB });
+    // klien 20 Des: satu garis slack-off / pick-up; di stand dengan set-down / overpull ≥ BEND_KLB garis belok ke min / max
+    // stand itu (42 → 34 → 42), selain itu median (garis tidak bergerigi oleh noise 1–2,5 klb)
+    const lineVal = (x: any) => (x.hk_xs != null && x.hk_xs >= BEND_KLB && x.hk_ext != null ? x.hk_ext : x.hk_base);
     const series: any[] = ids.map((id, i) => ({ name: nmBase, type: "line", showSymbol: false, connectNulls: false, lineStyle: { color: c, width: 2 }, itemStyle: { color: c },
-      data: s.filter((x: any) => x.trip === id).sort((a: any, b: any) => a.md - b.md).map((x: any) => [x.hk_base, x.md, x]), ...(i === 0 ? { markLine: shoeMark } : {}) }));
-    // klien 20 Des: min (TIH) / max (TOH) per stand disambung jadi garis kedua; area di antara garis median dan garis
-    // min/max diarsir = drag / overpull (slack-off 42 → duduk 34 = drag 8 klb terbaca sebagai tekukan garis)
-    const shade = d === "TOH" ? "rgba(214,58,64,0.28)" : (P.dark ? "rgba(180,140,255,0.30)" : "rgba(123,79,214,0.22)");
-    ids.forEach((id) => {
-      const rows = s.filter((x: any) => x.trip === id && x.hk_ext != null).sort((a: any, b: any) => a.md - b.md);
-      series.push({ name: nmExt, type: "line", symbol: "circle", symbolSize: 6, connectNulls: false, lineStyle: { color: ex, width: 1.5 }, itemStyle: { color: ex },
-        data: rows.map((x: any) => [x.hk_ext, x.md, x]) });
-      const poly = rows.filter((x: any) => x.hk_base != null);
-      if (poly.length >= 2) series.push({ name: t("arsiran drag / overpull"), type: "custom", silent: true, z: 1, tooltip: { show: false }, data: [0],
-        renderItem: (_p: any, api: any) => ({ type: "polygon", silent: true, style: { fill: shade, stroke: "none" },
-          shape: { points: [...poly.map((x: any) => api.coord([x.hk_base, x.md])), ...[...poly].reverse().map((x: any) => api.coord([x.hk_ext, x.md]))] } }) });
-    });
+      data: s.filter((x: any) => x.trip === id).sort((a: any, b: any) => a.md - b.md).map((x: any) => [lineVal(x), x.md, x]), ...(i === 0 ? { markLine: shoeMark } : {}) }));
+    const bent = s.filter((x: any) => x.hk_xs != null && x.hk_xs >= BEND_KLB && x.hk_ext != null);
+    if (bent.length) series.push({ name: nmExt, type: "scatter", symbolSize: 7, itemStyle: { color: ex }, z: 5, data: bent.map((x: any) => [x.hk_ext, x.md, x]),
+      label: { show: true, position: d === "TOH" ? "right" : "left", color: ex, fontSize: 10, fontWeight: 600, formatter: (p: any) => `${d === "TOH" ? "+" : "−"}${n(p.value[2].hk_xs, 1)}` } });
     // garis acuan berat block (hookload di slips), hanya bila masuk skala
     if (block != null && block >= xlo && block <= xhi) series.push({ type: "line", data: [], silent: true,
       markLine: { symbol: "none", silent: true, data: [{ xAxis: block, lineStyle: { color: P.muted, type: "dotted", width: 1.5 }, label: { formatter: t("block {p0}", { p0: n(block, 1) }), position: "insideEndTop", color: P.muted, fontSize: 10 } }] } });
@@ -211,7 +206,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
       label: { show: true, position: "right", distance: 4, color: P.muted, fontSize: 10, formatter: (p: any) => hm(lab[p.dataIndex].t) } });
     return {
       animation: false, grid: { left: 58, right: 50, top: 56, bottom: 16 },
-      legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, nmExt, ...(dots ? [t("median per stand")] : [])] },
+      legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, ...(bent.length ? [nmExt] : []), ...(dots ? [t("median per stand")] : [])] },
       tooltip: { ...TIP, trigger: "item", formatter: (p: any) => { const x = p.value?.[2]; if (!x) return ""; return t("{p0} ft · trip {p1} · {p2}<br/>median sekitar {p3} klb · {p4} {p5} klb · stand ini median {p6} klb<br/>{p7} {p8} klb", {
         p0: ft(x.md), p1: x.trip, p2: wib(x.t, true), p3: n(x.hk_base, 1), p4: d === "TOH" ? "max" : "min", p5: n(x.hk_ext, 1), p6: n(x.hk_mv, 1),
         p7: d === "TOH" ? t("overpull") : t("set-down"), p8: n(x.hk_xs, 1) }) + (x.pumping ? `<br/>${t("sambil memompa")}` : ""); } },
@@ -237,8 +232,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
         { name: t("bit depth"), type: "line", yAxisIndex: 1, showSymbol: false, lineStyle: { color: P.muted, width: 1, type: "dashed" }, itemStyle: { color: P.muted }, data: (D?.t || []).map((x: string, i: number) => [x, D.bit_depth[i]]) },
         { name: d === "TOH" ? t("median pick-up") : t("median slack-off"), type: "line", symbolSize: 5, lineStyle: { color: P.text, width: 1.5 }, itemStyle: { color: P.text },
           data: [...s].sort((a: any, b: any) => a.t.localeCompare(b.t)).map((x: any) => [mid(x), x.hk_base]) },
-        { name: d === "TOH" ? t("max per stand") : t("min per stand"), type: "line", symbolSize: 7, lineStyle: { color: ex, width: 1.5 }, itemStyle: { color: ex },
-          data: s.filter((x: any) => x.hk_ext != null).sort((a: any, b: any) => a.t.localeCompare(b.t)).map((x: any) => [mid(x), x.hk_ext]),
+        { name: d === "TOH" ? t("max per stand") : t("min per stand"), type: "scatter", symbolSize: 7, itemStyle: { color: ex },
+          data: s.filter((x: any) => x.hk_ext != null).map((x: any) => [mid(x), x.hk_ext]),
           markLine: block != null ? { symbol: "none", silent: true, data: [{ yAxis: block, lineStyle: { color: P.muted, type: "dotted" }, label: { formatter: t("block {p0}", { p0: n(block, 1) }), position: "insideEndTop", color: P.muted, fontSize: 10 } }] } : undefined },
       ],
     };
@@ -249,13 +244,13 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
     return r.length ? <table className="small" style={{ marginTop: 6 }}><thead><tr><th>MD (ft)</th><th>{t("Waktu")}</th><th>{t("Median")}</th><th>{d === "TOH" ? "Max" : "Min"}</th><th>{d === "TOH" ? t("Overpull") : t("Set-down")}</th></tr></thead>
       <tbody>{r.map((x: any, i: number) => <tr key={i}><td>{ft(x.md)}</td><td>{wib(x.t, true)}</td><td>{n(x.base, 1)}</td><td>{n(x.ext, 1)}</td><td><b>{n(x.xs, 1)}</b>{x.pumping ? " ⓟ" : ""}</td></tr>)}</tbody></table> : null;
   };
-  // klien 20 Des: PNG Hookload vs depth membawa tabel per stand (urut kedalaman) dengan jam WIB; kelebihan ≥ 10 klb merah
+  // klien 20 Des: PNG Hookload vs depth membawa tabel per stand (urut kedalaman) dengan jam WIB; kelebihan ≥ BEND_KLB merah
   const pngTbl = (d: "TOH" | "TIH"): PngTable => ({
     title: d === "TOH" ? t("Trip out (TOH): per stand, urut kedalaman") : t("Trip in (TIH): per stand, urut kedalaman"),
     head: ["MD (ft)", t("Jam (WIB)"), t("Median (klb)"), d === "TOH" ? "Max (klb)" : "Min (klb)", d === "TOH" ? t("Overpull (klb)") : t("Set-down (klb)")],
     rows: st.filter((x: any) => x.dir === d).sort((a: any, b: any) => a.md - b.md || a.t.localeCompare(b.t))
       .map((x: any) => [ft(x.md), wib(x.t, true).replace(/ WIB$/, "").replace(/\s\d{4},?/, ""), n(x.hk_base, 1), n(x.hk_ext, 1), n(x.hk_xs, 1) + (x.pumping ? " ⓟ" : "")]),
-    hot: (r) => parseFloat(String(r[4]).replace(",", ".")) >= 10,
+    hot: (r) => parseFloat(String(r[4]).replace(",", ".")) >= BEND_KLB,
   });
   const cell = (d: "TOH" | "TIH", title: string) => (
     <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, minWidth: 0 }}>
@@ -274,15 +269,15 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
         </select>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 8, marginTop: 8 }}>
-        {(has("TOH") || !has("TIH")) && cell("TOH", t("Trip out (TOH): median pick-up & max → overpull"))}
-        {(has("TIH") || !has("TOH")) && cell("TIH", t("Trip in (TIH): median slack-off & min → set-down"))}
+        {(has("TOH") || !has("TIH")) && cell("TOH", t("Trip out (TOH): pick-up, belok saat overpull"))}
+        {(has("TIH") || !has("TOH")) && cell("TIH", t("Trip in (TIH): slack-off, belok saat drag"))}
       </div>
       {T ? <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, marginTop: 8 }}>
         <div style={{ textAlign: "center", fontWeight: 600 }}>{t("Hookload vs waktu")} · {T.dir} · {wib(T.start, true)} → {wib(T.end, true)}</div>
         <Err e={ts.err} />
         {ts.data?.t?.length ? <Chart option={timeOpt()} height={280} bg={P.bg} /> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{ts.loading ? "…" : t("Tidak ada data hookload di jam trip ini.")}</div>}
       </div> : <div className="muted small" style={{ marginTop: 6 }}>{t("Pilih satu trip di menu kanan atas untuk melihat grafik hookload vs waktu.")}</div>}
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Median = median bergulir 5 stand (urut kedalaman) di trip yang sama. Overpull = max − median (TOH); set-down / drag lokal = median − min (TIH). Drag terhadap berat rotating off-bottom (PU − ROT, ROT − SO) tidak bisa dihitung saat trip tanpa putaran. ⓟ = sambil memompa.")}</div>
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Garis = slack-off (TIH) / pick-up (TOH): median bergulir 5 stand di trip yang sama; di stand dengan drag / overpull ≥ {p0} klb garis belok ke hookload min / max stand itu (angka di samping titik). Drag / set-down = slack-off − min; overpull = max − pick-up; nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). Drag terhadap berat rotating off-bottom (PU − ROT, ROT − SO) tidak bisa dihitung saat trip tanpa putaran. ⓟ = sambil memompa.", { p0: BEND_KLB })}</div>
     </div>
   );
 }
