@@ -248,6 +248,32 @@ def validation(wid: int, step_h: float = 1.0, horizon_h: float = 4.0, tol: float
             "tol": tol, "target": target, "tols": list(fv.TOLS), "pwd_offset_ft": _pwd_offset(w)}
 
 
+@router.get("/{wid}/forecast/snapshots/{sid}")
+def snapshot_detail(wid: int, sid: int, tol: float = fv.TOL, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Klien 20 Des: grafik satu snapshot forecast vs PWD aktual (untuk laporan; seluruh panjang ramalan)."""
+    w = _well(db, wid)
+    x = db.get(ForecastSnapshot, sid)
+    if x is None or x.well_id != w.id:
+        raise HTTPException(404, "Snapshot tidak ditemukan")
+    tol = min(max(tol, 0.01), 1.0)
+    c = pd.Timestamp(x.t_cut)
+    ts = pd.to_datetime((x.series or {}).get("t") or [], utc=True)
+    _lo, hi = time_range(db, w.id)
+    end = max(ts.max(), c) if len(ts) else c + pd.Timedelta(hours=x.horizon_h or 4)
+    if hi is not None:
+        end = min(end, pd.Timestamp(hi))
+    raw = load_time(db, w.id, (c - pd.Timedelta(hours=1)).to_pydatetime(), max(end, c).to_pydatetime(), bucket_s=30, channels=["ecd", "flow_in"])
+    y = fv.valid_pwd(raw.assign(ecd_stale=fc.stale_ecd_mask(raw))) if len(raw) else pd.Series(dtype=float)
+    last = x.ecd_last
+    if last is None:
+        yb = y[y.index <= c].dropna()
+        last = float(yb.iloc[-1]) if len(yb) else None
+    return {"id": x.id, "well": w.name, "t_cut": c.isoformat(), "horizon_h": x.horizon_h, "retro": x.retro, "model": x.model,
+            "plan": x.plan, "created_by": x.created_by, "created_at": x.created_at.isoformat() if x.created_at else None,
+            "data_end": pd.Timestamp(hi).isoformat() if hi is not None else None, "tol": tol,
+            **fv.snapshot_compare(x.series, c, y, last, tol)}
+
+
 def _pwd_offset(w: Well) -> dict:
     secs = [s for s in (w.sections or []) if s.get("pwd_offset_ft") is not None]
     return {"default": float(get_settings().pwd_offset_ft), "sections": [{"hole_size": s.get("hole_size"), "ft": s["pwd_offset_ft"]} for s in secs]}

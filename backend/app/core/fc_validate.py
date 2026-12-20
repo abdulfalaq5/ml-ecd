@@ -53,6 +53,34 @@ def errors(t_cut: pd.Timestamp, pred: pd.Series, y: pd.Series, last: float, hori
                          "persist": last})
 
 
+def snapshot_compare(series: dict, t_cut: pd.Timestamp, y: pd.Series, last: float | None, tol: float = TOL) -> dict:
+    """Klien 20 Des (laporan kantor tiap 2 jam): satu snapshot forecast lawan PWD aktual sepanjang seluruh ramalan
+    (tidak dibatasi horizon validasi). Kurva ramalan, PWD valid (1 jam sebelum jam mulai sampai data terakhir), ringkasan,
+    dan tabel per jam sesudah jam mulai (rata-rata terukur / ramalan, selisih, MAE, % dalam ±tol, MAE ECD tetap)."""
+    pred = pd.Series((series or {}).get("ecd") or [], index=pd.to_datetime((series or {}).get("t") or [], utc=True), dtype=float)
+    act = y[y.index >= t_cut - pd.Timedelta(hours=1)].dropna()
+    out = {"forecast": {"t": [x.isoformat() for x in pred.index], "ecd": [None if pd.isna(v) else round(float(v), 3) for v in pred]},
+           "actual": {"t": [x.isoformat() for x in act.index], "ecd": [round(float(v), 3) for v in act]},
+           "last": None if last is None else round(float(last), 3), "summary": None, "hourly": [],
+           "pred_end": pred.index.max().isoformat() if len(pred) else None}
+    if last is None or pred.dropna().empty:
+        return out
+    h = (pred.index.max() - t_cut).total_seconds() / 3600 + 0.01
+    e = errors(t_cut, pred.dropna(), y, last, h)
+    if e.empty:
+        return out
+    d, dp = e["p"] - e["y"], e["persist"] - e["y"]
+    out["summary"] = {"n": int(len(e)), "covered_min": round(float(e["lead"].max())), "mae": round(float(d.abs().mean()), 3),
+                      "bias": round(float(d.mean()), 3), "max_abs": round(float(d.abs().max()), 3),
+                      "within": round(float((d.abs() <= tol + 1e-9).mean()), 3), "mae_persist": round(float(dp.abs().mean()), 3)}
+    for k, g in e.groupby(np.ceil(e["lead"] / 60).clip(lower=1).astype(int)):
+        dd, dq = g["p"] - g["y"], g["persist"] - g["y"]
+        out["hourly"].append({"h": int(k), "n": int(len(g)), "y": round(float(g["y"].mean()), 2), "p": round(float(g["p"].mean()), 2),
+                              "diff": round(float(dd.mean()), 2), "mae": round(float(dd.abs().mean()), 3),
+                              "within": round(float((dd.abs() <= tol + 1e-9).mean()), 3), "mae_persist": round(float(dq.abs().mean()), 3)})
+    return out
+
+
 def metrics(e: pd.DataFrame, tol: float = TOL) -> list[dict]:
     """MAE, RMSE, bias, R², % dalam ±tol (dan ±0,05 / ±0,1 / ±0,2) per bin horizon, dan pembanding ECD tetap."""
     out = []

@@ -59,3 +59,21 @@ def test_tolerance_and_target_parameters():
     assert r2["rows"][0]["within_t"]["0.2"] == r2["rows"][0]["within"]
     assert r2["reliable_min"] == 240 and r05["reliable_min"] == 0
     assert fv.summarize(e, 0.1, 0.99)["reliable_min"] <= fv.summarize(e, 0.1, 0.5)["reliable_min"]
+
+
+def test_snapshot_compare_hourly():
+    """Klien 20 Des: snapshot forecast vs PWD aktual per jam, seluruh panjang ramalan (tidak dibatasi horizon 4 jam)."""
+    import pandas as pd
+    from app.core import fc_validate as fv
+    c = pd.Timestamp("2026-12-20 07:00", tz="UTC")
+    t = pd.date_range(c, periods=6 * 120 + 1, freq="30s")            # ramalan 6 jam
+    series = {"t": [x.isoformat() for x in t], "ecd": [9.6] * len(t)}
+    yi = pd.date_range(c - pd.Timedelta(hours=1), c + pd.Timedelta(hours=5), freq="30s")   # PWD sampai jam ke-5
+    y = pd.Series(9.5, index=yi)
+    y[y.index > c + pd.Timedelta(hours=3)] = 9.8
+    r = fv.snapshot_compare(series, c, y, 9.5, tol=0.15)
+    assert [h["h"] for h in r["hourly"]] == [1, 2, 3, 4, 5]
+    assert r["hourly"][0]["diff"] == 0.1 and r["hourly"][0]["within"] == 1.0
+    assert r["hourly"][4]["diff"] == -0.2 and r["hourly"][4]["mae_persist"] == 0.3
+    assert r["summary"]["covered_min"] == 300 and len(r["actual"]["t"]) == len(yi)
+    assert fv.snapshot_compare(series, c, y, None)["summary"] is None

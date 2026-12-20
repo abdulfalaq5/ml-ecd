@@ -86,7 +86,8 @@ export function ForecastValidation({ wellId }: { wellId: number | null }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const timer = useRef<any>(null);
-  useEffect(() => { setOne(null); }, [wellId]);
+  const [snap, setSnap] = useState<number | null>(null);
+  useEffect(() => { setOne(null); setSnap(null); }, [wellId]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const runOne = async () => {
@@ -150,9 +151,12 @@ export function ForecastValidation({ wellId }: { wellId: number | null }) {
             <div style={{ overflowX: "auto", maxHeight: 220, marginTop: 6 }}>
               <table className="small"><thead><tr><th>{t("Jam mulai")}</th><th>{t("Jenis")}</th><th>{t("Jam")}</th><th>{t("Oleh")}</th><th>MAE</th><th>{t("MAE ECD tetap")}</th><th>{t("Terisi")}</th></tr></thead>
                 <tbody>{S.list.map((x: any) => (
-                  <tr key={x.id}><td>{wib(x.t_cut, true)}</td><td>{x.retro ? t("uji coba") : t("real-time")}</td><td>{n(x.horizon_h, 1)}</td><td>{x.created_by}</td>
+                  <tr key={x.id} className="click" title={t("Klik: grafik forecast ini vs PWD aktual")} onClick={() => setSnap(x.id)}
+                    style={snap === x.id ? { background: "var(--hover)", fontWeight: 600 } : undefined}><td>{wib(x.t_cut, true)}</td><td>{x.retro ? t("uji coba") : t("real-time")}</td><td>{n(x.horizon_h, 1)}</td><td>{x.created_by}</td>
                     <td>{n(x.mae, 3)}</td><td>{n(x.mae_persist, 3)}</td><td>{x.covered_min != null ? `${x.covered_min} ${t("mnt")}${x.complete ? "" : " …"}` : t("menunggu PWD")}</td></tr>))}</tbody></table>
             </div>)}
+          {S?.list?.length > 0 && !snap && <div className="small muted" style={{ marginTop: 4 }}>{t("Klik satu baris snapshot untuk melihat grafik forecast vs PWD aktual (bisa diunduh PNG untuk laporan).")}</div>}
+          {snap && wellId && <SnapshotChart wellId={wellId} id={snap} tol={tol} />}
         </div>
       )}
 
@@ -179,6 +183,62 @@ export function ForecastValidation({ wellId }: { wellId: number | null }) {
         </div>
       )}
       {all?.state === "error" && <Err e={all.error} />}
+    </div>
+  );
+}
+
+/** Klien 20 Des: laporan tiap 2 jam — forecast yang dijalankan sebelumnya vs PWD aktual sesudahnya, plus tabel per jam (ikut PNG). */
+function SnapshotChart({ wellId, id, tol }: { wellId: number; id: number; tol: number }) {
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true; setD(null); setErr(null);
+    api.get(`/wells/${wellId}/forecast/snapshots/${id}?tol=${tol}`).then((r) => live && setD(r)).catch((e) => live && setErr(e.message));
+    return () => { live = false; };
+  }, [wellId, id, tol]);
+  if (err) return <Err e={err} />;
+  if (!d) return <div className="small muted" style={{ marginTop: 8 }}>{t("Memuat snapshot…")}</div>;
+  const S = d.summary, pairs = (o: any) => o.t.map((x: string, i: number) => [x, o.ecd[i]]);
+  const title = t("Forecast {p0} vs PWD aktual · {p1}", { p0: wib(d.t_cut, true), p1: d.well });
+  const sub = S ? t("Terisi {p0} mnt · MAE {p1} ppg · bias {p2} ppg · {p3} dalam ±{p4} ppg · MAE ECD tetap {p5} ppg", {
+    p0: S.covered_min, p1: n(S.mae, 3), p2: (S.bias > 0 ? "+" : "") + n(S.bias, 3), p3: pct(S.within), p4: d.tol, p5: n(S.mae_persist, 3) })
+    : t("Belum ada PWD aktual sesudah jam mulai (data terakhir {p0}).", { p0: wib(d.data_end, true) });
+  const all = [...d.forecast.ecd, ...d.actual.ecd].filter((v: any) => v != null) as number[];
+  const lo = all.length ? Math.floor((Math.min(...all) - 0.2) * 10) / 10 : undefined, hi = all.length ? Math.ceil((Math.max(...all) + 0.2) * 10) / 10 : undefined;
+  const series: any[] = [
+    { name: t("PWD aktual"), type: "line", data: pairs(d.actual), showSymbol: false, connectNulls: false, lineStyle: { width: 1.4, color: "#1B2430" }, itemStyle: { color: "#1B2430" }, z: 3 },
+    { name: t("Forecast {p0}", { p0: wib(d.t_cut) }), type: "line", data: pairs(d.forecast), showSymbol: false, connectNulls: false, lineStyle: { width: 2.4, color: "#E8710A" }, itemStyle: { color: "#E8710A" }, z: 4,
+      markLine: { symbol: "none", silent: true, data: [{ xAxis: d.t_cut, lineStyle: { color: "#1B2430", type: "solid" }, label: { formatter: t("jam mulai"), position: "insideEndTop", fontSize: 10 } },
+        ...(d.data_end ? [{ xAxis: d.data_end, lineStyle: { color: "#9AA5B1", type: "dashed" }, label: { formatter: t("data terakhir"), position: "insideEndTop", fontSize: 10 } }] : [])] } },
+    // pita toleransi di sekitar ramalan
+    { name: t("±{p0} ppg", { p0: d.tol }), type: "line", data: d.forecast.t.map((x: string, i: number) => [x, d.forecast.ecd[i] == null ? null : d.forecast.ecd[i] - d.tol]),
+      showSymbol: false, lineStyle: { opacity: 0 }, stack: "tol", silent: true, itemStyle: { color: "#E8710A" } },
+    { name: t("±{p0} ppg", { p0: d.tol }), type: "line", data: d.forecast.t.map((x: string, i: number) => [x, d.forecast.ecd[i] == null ? null : 2 * d.tol]),
+      showSymbol: false, lineStyle: { opacity: 0 }, stack: "tol", silent: true, areaStyle: { color: "#E8710A", opacity: 0.15 }, itemStyle: { color: "#E8710A" } },
+  ];
+  if (d.last != null) series.push({ name: t("ECD tetap (PWD terakhir)"), type: "line", data: [[d.t_cut, d.last], [d.forecast.t[d.forecast.t.length - 1] || d.t_cut, d.last]],
+    showSymbol: false, lineStyle: { width: 1.2, type: "dashed", color: "#5B7A99" }, itemStyle: { color: "#5B7A99" } });
+  const head = [t("Jam ke"), t("Jam (WIB)"), t("Titik"), t("PWD aktual"), t("Forecast"), t("Selisih"), "MAE", t("Dalam ±{p0}", { p0: d.tol }), t("MAE ECD tetap")];
+  const t0 = new Date(d.t_cut).getTime();
+  const rows = d.hourly.map((h: any) => [h.h, `${wib(new Date(t0 + (h.h - 1) * 3600e3).toISOString())}–${wib(new Date(t0 + h.h * 3600e3).toISOString())}`, h.n,
+    n(h.y, 2), n(h.p, 2), (h.diff > 0 ? "+" : "") + n(h.diff, 2), n(h.mae, 3), pct(h.within), n(h.mae_persist, 3)]);
+  return (
+    <div style={{ marginTop: 10 }}>
+      <EChart height={340} png pngTable={rows.length ? { title: t("Per jam sesudah jam mulai (rata-rata, ppg)"), head, rows, hot: (r) => Math.abs(parseFloat(String(r[5]).replace(",", "."))) > d.tol } : undefined}
+        option={{
+          title: { text: title, subtext: sub, left: 10, top: 4, textStyle: { fontSize: 13, color: "#1B2430" }, subtextStyle: { fontSize: 11, color: "#5B6775" } },
+          tooltip: { ...TIP, valueFormatter: (v: any) => (v == null ? "—" : `${n(v, 2)} ppg`) },
+          legend: { bottom: 0, textStyle: { fontSize: 11 }, data: [t("PWD aktual"), t("Forecast {p0}", { p0: wib(d.t_cut) }), t("±{p0} ppg", { p0: d.tol }), t("ECD tetap (PWD terakhir)")] },
+          grid: { left: 56, right: 20, top: 62, bottom: 56 },
+          xAxis: { type: "time", ...AX, axisLabel: { ...AX.axisLabel, formatter: (v: number) => wib(new Date(v).toISOString()) } },
+          yAxis: { type: "value", min: lo, max: hi, name: "ECD (ppg)", nameLocation: "middle", nameGap: 40, ...AX },
+          series }} />
+      {rows.length > 0 && (
+        <div style={{ overflowX: "auto", marginTop: 6 }}>
+          <table className="small"><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+            <tbody>{rows.map((r: any[]) => <tr key={r[0]}>{r.map((v, i) => <td key={i} style={i === 5 && Math.abs(parseFloat(String(v).replace(",", "."))) > d.tol ? { color: "#D63A40", fontWeight: 600 } : undefined}>{v}</td>)}</tr>)}</tbody></table>
+        </div>)}
+      {d.plan?.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>{t("Rencana snapshot ini:")}{" "}{d.plan.map((p: any) => `${p.op}${p.hours != null ? ` ${n(p.hours, 1)} ${t("jam")}` : ""}${p.flow != null ? ` · ${n(p.flow, 0)} gpm` : ""}${p.rop != null ? ` · ROP ${n(p.rop, 0)}` : ""}${p.mw != null ? ` · MW ${n(p.mw, 1)}` : ""}${p.to_md != null ? ` → ${n(p.to_md, 0)} ft` : ""}`).join(" | ")}{" · "}{d.model}{" · "}{t("oleh")} {d.created_by}</div>}
     </div>
   );
 }
