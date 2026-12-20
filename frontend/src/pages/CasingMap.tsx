@@ -717,7 +717,7 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
   // klien 19 Des: ekspor PDF / PowerPoint digambar ulang dengan proporsi lebar (size) supaya plot mengisi kotaknya
   const unit = size ? Math.max(40, (size.h - top0 - bottom - gap * (rows.length - 1)) / rows.reduce((a, x) => a + x.h, 0)) : 78;
   let y = top0;
-  const grids = rows.map((x) => { const g = { left: 60, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
+  const grids = rows.map((x) => { const g = { left: 76, right: 46, top: y, height: x.h * unit }; y += x.h * unit + gap; return g; });
   return {
     _h: Math.max(TRK_H, Math.round(y - gap + bottom)),
     animation: false, legend: { top: 0, data: names, textStyle: { fontSize: 10 }, itemWidth: 14, itemGap: 8,
@@ -741,10 +741,21 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
       : row.key === "pw" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: pwMax(pw), splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
       : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, scale: !["rop", "dls", "ob"].includes(row.key), min: ["rop", "dls", "ob"].includes(row.key) ? 0 : undefined,
-          max: row.key === "rop" ? 600 : row.key === "pwe" ? ppMax(T) : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
+          max: row.key === "rop" ? 600 : row.key === "pwe" ? ppMax(T) : undefined, ...AX, splitNumber: 3 }).map((a: any, gi: number) => fitName(a, grids[gi].height)).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
           min: 0, ...AX, axisLabel: { ...AX.axisLabel, color: e.color, fontSize: 9 }, nameTextStyle: { color: e.color, fontSize: 10 }, splitLine: { show: false }, splitNumber: 2 }) as any)),
     series,
   };
+}
+
+/** klien 20 Des: nama sumbu track (mis. "Overbalance (psi)", "Washdown ECD (ppg)") lebih panjang dari tinggi track → saling
+ *  bertabrakan. Satuan dipindah ke baris kedua dan ukuran huruf dikecilkan sampai baris terpanjang muat di tinggi track. */
+function fitName(a: any, h: number) {
+  const nm = String(a.name || ""), i = nm.lastIndexOf(" (") > 0 ? nm.lastIndexOf(" (") : nm.lastIndexOf(" ");   // "DLS °/100ft" → 2 baris
+  const lines = i > 0 ? [nm.slice(0, i), nm.slice(i + 1)] : [nm];
+  const longest = Math.max(...lines.map((l) => l.length));
+  const fs = Math.max(7, Math.min(11, Math.floor((h - 6) / (longest * 0.6))));
+  return { ...a, name: lines.join("\n"), nameGap: lines.length > 1 ? 46 : 42,
+    nameTextStyle: { ...(a.nameTextStyle || {}), fontSize: fs, lineHeight: fs + 2 } };
 }
 
 /** klien 19 Des: ECD washdown 600 gpm (±17 ppg) jangan menekan skala ppg → maks = FG / ECD bor tertinggi + 2 ppg (garis di atasnya terpotong) */
