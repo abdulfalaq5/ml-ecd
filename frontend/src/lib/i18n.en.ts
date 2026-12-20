@@ -1552,6 +1552,8 @@ export const EN: Record<string, string> = {
   "Batas SPP rig saat washdown (psi)": "Rig SPP limit while washing down (psi)", "Jendela pompa: ECD ≤ FG min − (ppg)": "Pump window: ECD ≤ FG min − (ppg)",
   "Jendela pompa sempit: flow aman < (gpm)": "Narrow pump window: safe flow < (gpm)", "Flow aman (gpm)": "Safe flow (gpm)",
   "Flow aman maks": "Max safe flow",
+  "arsiran drag / overpull": "drag / overpull shading",
+  "block {p0}": "block {p0}",
   "Trip out (TOH): per stand, urut kedalaman": "Trip out (TOH): per stand, by depth",
   "Trip in (TIH): per stand, urut kedalaman": "Trip in (TIH): per stand, by depth",
   "Jam (WIB)": "Time (WIB)",
