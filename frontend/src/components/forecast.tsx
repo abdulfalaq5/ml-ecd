@@ -27,7 +27,7 @@ export const tipRows = (ps: any[], head: string) =>
     .map((p) => `<br/>${p.marker}${p.seriesName}: <b>${Number(p.value[1]).toFixed(2)}</b>`).join("");
 
 /** Mud weight window per kedalaman: area aman di antara max(PP, SFG) dan FG, MW dan ECD (P10–P90) di dalamnya. */
-export function WindowChart({ profile: p, timeline: tl, window: w, history: h, actual: ac, offset = 0, height = 520 }: { profile: any; timeline: any; window: any; history?: any; actual?: any; offset?: number; height?: number }) {
+export function WindowChart({ profile: p, timeline: tl, window: w, history: h, actual: ac, offset = 0, height = 520, pwd, tCut }: { profile: any; timeline: any; window: any; history?: any; actual?: any; offset?: number; height?: number; pwd?: any; tCut?: string }) {
   const opt = useMemo(() => {
     const N = p.md.length;
     const low = p.md.map((_: number, i: number) => { const v = [p.pp[i], p.sfg[i]].filter((x) => x != null); return v.length ? Math.max(...v) : null; });
@@ -44,12 +44,17 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
     // digambar di kedalaman sensor PWD (bit − offset), bukan di bit: ECD terukur adalah bacaan di sensor (klien 17 Des)
     const pts = (x: any) => (cased || !x?.ecd_ok ? [] : x.ecd_ok.flatMap((v: any, i: number) => (v != null && v > lo && x.bit_depth[i] - offset >= y0 && x.hole_depth[i] - x.bit_depth[i] < 30 && (x.flow_in?.[i] ?? 0) > 50 ? [[v, x.bit_depth[i] - offset]] : [])));
     const act: number[][] = pts(h), aft: number[][] = pts(ac);
+    // klien 20 Des: PWD sepanjang section sebagai garis median per 10 ft + pita P10–P90 (titik per 30 dtk menumpuk "ngruwel")
+    const pw = !cased && pwd?.md?.length ? pwd : null;
+    const PN = pw ? pw.md.length : 0;
+    const pwLine = pw ? pw.md.flatMap((m: number, i: number) => (i > 0 && m - pw.md[i - 1] > pw.bin_ft * 3 ? [[null, null], [pw.med[i], m]] : [[pw.med[i], m]])) : [];
+    const PWN = t("ECD aktual (PWD)");
     const ln = (name: string, data: any[], color: string, width = 2, type = "solid", o: any = {}) => ({ name, type: "line", data, showSymbol: false, lineStyle: { color, width, type }, itemStyle: { color }, ...o });
     const tag = (x: number, y: number, text: string, color: string, position: string) => ({ value: [x, y], symbolSize: 11, itemStyle: { color, borderColor: "#fff", borderWidth: 2 },
       label: { show: true, formatter: text, position, color: "#fff", backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } });
     return {
       animation: false, grid: { left: 58, right: 20, top: 78, bottom: 44 },
-      legend: { top: 0, left: 0, right: 70, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(act.length ? [t("ECD aktual (PWD)")] : []), ...(aft.length ? [t("ECD aktual sesudah jam mulai")] : []), ...(cased ? [] : [t("ECD ⓥ ramalan"), "ECD P10–P90"])] },
+      legend: { top: 0, left: 0, right: 70, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(pw ? [PWN] : act.length ? [t("ECD aktual (PWD)")] : []), ...(aft.length ? [t("ECD aktual sesudah jam mulai")] : []), ...(cased ? [] : [t("ECD ⓥ ramalan"), "ECD P10–P90"])] },
       tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line", axis: "y" }, formatter: (ps: any[]) => {
         const i = Math.max(0, Math.min(N - 1, Math.round(((ps[0]?.axisValue ?? y0) - y0) / (y1 - y0) * (N - 1))));
         const r = (l: string, v: any, c: string) => (v == null ? "" : `<br/><span style="color:${c}">●</span> ${l}: <b>${n(v)}</b>`);
@@ -70,15 +75,25 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
           : [[[[b.ecd_p10, b.md - (y1 - y0) * 0.008], [b.ecd_p90, b.md - (y1 - y0) * 0.008]], [[b.ecd_p10, b.md + (y1 - y0) * 0.008], [b.ecd_p90, b.md + (y1 - y0) * 0.008]]]], C.ecd, 0.3, { z: 3 })]),
         ln("MW", cased ? [[b.mw, y0], [b.mw, y1]] : [[a.mw, y0], ...(a.md >= y0 ? [[a.mw, a.md]] : []), ...T.map((i: number) => [tl.mw[i], tl.bit_depth[i]])], C.mw, 2.6, "solid", { z: 4 }),
         ...(cased ? [] : [ln(t("ECD ⓥ ramalan"), T.map((i: number) => [tl.ecd_circ_all[i], tl.bit_depth[i]]), C.ecd, 3.2, "solid", { z: 5 })]),
-        ...(act.length ? [{ name: t("ECD aktual (PWD)"), type: "scatter", data: act, symbolSize: 5, itemStyle: { color: "#1B2430" }, z: 5, silent: true }] : []),
+        ...(pw ? [
+          area(PWN, runs(PN, (i) => (i > 0 && pw.md[i] - pw.md[i - 1] > pw.bin_ft * 3 ? null : [[pw.p10[i], pw.md[i]], [pw.p90[i], pw.md[i]]])), "#1B2430", 0.14, { z: 4 }),
+          ...(act.length ? [{ name: "_raw", type: "scatter", data: act, symbolSize: 3, itemStyle: { color: "#1B2430", opacity: 0.22 }, z: 4, silent: true }] : []),
+          ln(PWN, pwLine, "#1B2430", 2.8, "solid", { z: 6, connectNulls: false }),
+          { name: "_pwdlast", type: "scatter", z: 7, silent: true, data: [{ ...tag(pw.last.ecd, pw.last.md, t("PWD terakhir {p0} · sensor {p1} ft (bit {p2}) · {p3}", { p0: n(pw.last.ecd), p1: ft(pw.last.md), p2: ft(pw.last.bit), p3: wib(pw.last.t) }), "#1B2430", "right") }] },
+        ] : act.length ? [{ name: t("ECD aktual (PWD)"), type: "scatter", data: act, symbolSize: 5, itemStyle: { color: "#1B2430" }, z: 5, silent: true }] : []),
         ...(aft.length ? [{ name: t("ECD aktual sesudah jam mulai"), type: "scatter", data: aft, symbolSize: 5, itemStyle: { color: "#C2185B" }, z: 6, silent: true }] : []),
         { name: "_tag", type: "scatter", z: 6, data: cased ? [tag(b.mw, (y0 + y1) / 2, `${t("MW statis")} ${n(b.mw)}`, C.mw, "left")] : [tag(b.ecd, b.md, `ECD ⓥ ${n(b.ecd)}`, C.ecd, "right"), tag(b.mw, b.md, `MW ${n(b.mw)}`, C.mw, "left")] },
       ],
     };
-  }, [p, tl, w, h, ac, offset]);
+  }, [p, tl, w, h, ac, offset, pwd]);
+  // celah antara PWD terakhir (kedalaman sensor) dan bit di jam mulai: offset sensor + PWD yang belum ter-upload
+  const gap = !w.in_casing && pwd?.last && w.start?.md != null ? w.start.md - pwd.last.md : null;
+  const late = pwd?.last && tCut ? (new Date(tCut).getTime() - new Date(pwd.last.t).getTime()) / 60000 : 0;
   return (<>
     {w.in_casing && <p className="note" style={{ marginTop: 0 }}>{t("Bit masih di dalam casing (shoe {p0} ft): yang berlaku di open hole adalah MW statis, jadi ECD di bit tidak digambar di window.", { p0: ft(w.shoe_md) })}</p>}
-    {offset > 0 && <p className="note" style={{ marginTop: 0 }}>{t("ECD aktual digambar di kedalaman sensor PWD: bit − {p0} ft.", { p0: n(offset, 0) })}</p>}
+    {offset > 0 && <p className="note" style={{ marginTop: 0 }}>{t("ECD aktual digambar di kedalaman sensor PWD: bit − {p0} ft.", { p0: n(offset, 0) })}
+      {pwd?.md?.length ? <> {t("Garis = median per {p0} ft sepanjang section, pita = P10–P90.", { p0: pwd.bin_ft })}</> : null}
+      {gap != null && gap > 20 && <> {t("Celah {p0} ft antara PWD terakhir ({p1} ft, {p2}) dan bit di jam mulai ({p3} ft): sensor {p4} ft di atas bit", { p0: ft(gap), p1: ft(pwd.last.md), p2: wib(pwd.last.t), p3: ft(w.start.md), p4: n(offset, 0) })}{late > 15 ? t("; PWD sesudah {p0} belum ter-upload", { p0: wib(pwd.last.t) }) : ""}.</>}</p>}
     {w.shoe_md == null && <p className="note" style={{ marginTop: 0 }}>{t("Shoe belum diisi atau lebih dalam dari lubang saat ini: batas open hole di atas bit belum diperhitungkan.")}</p>}
     <EChart option={opt} height={height} /></>);
 }

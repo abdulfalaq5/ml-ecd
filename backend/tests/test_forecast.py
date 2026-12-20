@@ -240,3 +240,20 @@ def test_static_margin_names_governing_open_hole_depth():
     w = fc.window_table(res["timeline"], ppfg, start - 400)["end"]
     assert w["lower_oh"] == pytest.approx(9.58, abs=0.01) and w["lower_oh_md"] == pytest.approx(start - 200, abs=1)
     assert w["m_static"] == pytest.approx(w["mw"] - 9.58, abs=0.01)
+
+
+def test_pwd_by_depth_bins_on_bottom_only():
+    """Klien 20 Des: ECD terukur per kedalaman sensor (bit − offset), median per 10 ft, hanya bit di dasar & pompa hidup."""
+    import numpy as np
+    import pandas as pd
+    from app.core.forecast import pwd_by_depth
+    t = pd.date_range("2026-12-20 03:00", periods=200, freq="30s", tz="UTC")
+    bit = np.linspace(600, 799, 200)
+    h = pd.DataFrame({"ecd": 9.5 + (np.arange(200) % 2) * 0.2, "bit_depth": bit, "hole_depth": bit, "flow_in": 600.0, "ecd_stale": False}, index=t)
+    h.loc[t[-20:], "flow_in"] = 0                  # pompa mati: tidak dipakai
+    h.loc[t[:10], "hole_depth"] = 900              # bit jauh dari dasar (tripping): tidak dipakai
+    r = pwd_by_depth(h, offset=82, top=504)
+    assert r["md"][0] >= 504 + 0 and all(m <= 799 - 82 for m in r["md"])
+    assert abs(r["med"][3] - 9.6) < 0.11 and r["p90"][3] >= r["p10"][3]
+    assert r["last"]["md"] == round(bit[-21] - 82) and r["offset"] == 82
+    assert pwd_by_depth(h, offset=82, top=5000) is None

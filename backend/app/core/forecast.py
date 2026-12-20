@@ -454,6 +454,32 @@ def window_profile(ppfg: pd.DataFrame | None, shoe_md: float | None, tl: pd.Data
     return {"md": [float(a) for a in x], "shoe_md": shoe_md, "ppfg_max_md": float(ppfg["md"].max()), **{k: r(v) for k, v in cols.items()}}
 
 
+def pwd_by_depth(h: pd.DataFrame, offset: float, top: float | None, bin_ft: float = 10.0, hole_col: str = "hole_depth") -> dict | None:
+    """Klien 20 Des (BEKA 0259): ECD terukur per kedalaman sensor (bit − offset) untuk grafik mud weight window, sepanjang
+    section (sejak `top`) — bukan titik per 30 dtk yang menumpuk. Hanya saat pompa hidup, bit di dasar (< 30 ft), PWD tidak beku.
+    Hasil: median + P10 / P90 per `bin_ft`, dan bacaan valid terakhir (ECD, kedalaman sensor, jam)."""
+    need = {"ecd", "bit_depth", "flow_in"}
+    if h is None or h.empty or not need <= set(h.columns):
+        return None
+    hole = h[hole_col] if hole_col in h else h["bit_depth"]
+    stale = h["ecd_stale"].fillna(False).astype(bool) if "ecd_stale" in h else stale_ecd_mask(h).fillna(False).astype(bool)
+    ok = h["ecd"].between(7, 20) & ~stale & (h["flow_in"] > get_settings().flow_min_gpm) & ((hole - h["bit_depth"]) < 30)
+    d = pd.DataFrame({"ecd": h["ecd"][ok], "md": h["bit_depth"][ok] - offset}).dropna()
+    if top is not None:
+        d = d[d["md"] >= top]
+    if d.empty:
+        return None
+    g = d.groupby((d["md"] // bin_ft) * bin_ft + bin_ft / 2)["ecd"]
+    q = g.agg(med="median", p10=lambda x: x.quantile(0.1), p90=lambda x: x.quantile(0.9), n="size")
+    r = lambda v: [round(float(x), 3) for x in v]  # noqa: E731
+    last = d.index.max()
+    return {"md": r(q.index), "med": r(q["med"]), "p10": r(q["p10"]), "p90": r(q["p90"]), "n": [int(x) for x in q["n"]],
+            # sama dengan "ECD aktual terakhir" di ringkasan: median 10 menit terakhir
+            "last": {"ecd": round(float(d["ecd"][d.index >= last - pd.Timedelta(minutes=10)].median()), 2), "md": round(float(d.loc[last, "md"]), 0),
+                     "bit": round(float(d.loc[last, "md"] + offset), 0), "t": last.isoformat()},
+            "offset": round(float(offset), 1), "bin_ft": bin_ft}
+
+
 LEVELS = ("NORMAL", "ADVISORY", "WARNING", "CRITICAL")
 
 

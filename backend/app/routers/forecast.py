@@ -448,7 +448,9 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
            "has_actual": bool((df.index > c).sum() >= 60), "actual": None, "metrics": None,
            "regression": None, "hourly": fc.hourly_table(tl),
            "window": fc.window_table(tl, ppfg, real_shoe), "profile": fc.window_profile(ppfg, real_shoe, tl), "spp_last": _spp_last(hist), "ecd_last": _ecd_last(h),
-           "pwd_offset": {"ft": round(off, 1), "source": off_src}}
+           "pwd_offset": {"ft": round(off, 1), "source": off_src},
+           # klien 20 Des: ECD terukur sepanjang section (median per 10 ft di kedalaman sensor) untuk mud weight window
+           "pwd_depth": fc.pwd_by_depth(hist, off, (sect or {}).get("from_md") if (sect or {}).get("from_md") is not None else real_shoe, hole_col=hcol)}
     if body.reveal and out["has_actual"]:
         a = df[(df.index > c) & (df.index <= tl.index[-1])]
         ok = a["ecd"].between(7, 20) & ~a["ecd_stale"] & (a["flow_in"] > 50)
