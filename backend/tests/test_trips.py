@@ -239,3 +239,11 @@ def test_hookload_vs_depth_overpull_toh():
     top = [x for x in r["hook_top"] if x["dir"] == "TOH"]
     assert top[0]["xs"] == pytest.approx(25, abs=1) and top[0]["base"] == pytest.approx(STRING, abs=1)
     assert (st["hk_xs"].fillna(0) < 1).sum() == len(st) - 1
+
+
+def test_drag_overpull_limits_in_targets():
+    """Klien 20 Des: batas drag dan overpull diatur masing-masing (bawaan 5 klb), kosong = bawaan."""
+    t = tp.merge_targets(None)
+    assert t["drag_klb"] == 5.0 and t["overpull_klb"] == 5.0
+    t = tp.merge_targets({"drag_klb": 8.0, "overpull_klb": None})
+    assert t["drag_klb"] == 8.0 and t["overpull_klb"] == 5.0

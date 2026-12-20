@@ -552,7 +552,13 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
   if (lg && lg.gr.some((v: any) => v != null)) rows.push({ key: "gr", name: "GR (API)", h: 1 });
   if (lg && lg.cal.some((v: any) => v != null)) rows.push({ key: "cal", name: t("Caliper (in)"), h: 1 });
   if (lg && lg.res?.some((v: any) => v != null)) rows.push({ key: "res", name: "Res (ohm.m)", h: lg.res_all && Object.keys(lg.res_all).length > 1 ? 1.3 : 1 });
-  if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 1.3 });
+  // klien 20 Des: track ppg terlalu kecil → lebih tinggi, garis lebih tebal; profil washdown pindah ke track sendiri;
+  // overbalance ΔP = 0,052 × (MW − PP) × TVD digambar (contoh HTML klien), arsir oranye di atas batas
+  if (hasPP || hasEcd) rows.push({ key: "pp", name: "ppg", h: 2.2 });
+  const hasOb = T.dp && T.dp.some((v: any) => v != null);
+  if (hasOb) rows.push({ key: "ob", name: t("Overbalance (psi)"), h: 1 });
+  const hasPwe = !!T.pump?.prof?.length;
+  if (hasPwe) rows.push({ key: "pwe", name: t("ECD washdown (ppg)"), h: 1.2 });
   const sg = T.surge && T.surge.md?.length && (T.surge.rih || T.surge.pooh) ? T.surge : null;
   const po = T.pooh && T.pooh.stands?.length ? T.pooh : null;
   const rj = T.rih && T.rih.joints?.length ? T.rih : null;
@@ -609,16 +615,30 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
     }
     if (row.key === "pp") {
       if (hasPP) {
-        line(gi, "PP", zip(T.md, T.pp), "#7C4DD8");
-        line(gi, "FG", zip(T.md, T.fg), "#D63A40");
-        if (T.sfg?.some((v: any) => v != null)) line(gi, "SFG", zip(T.md, T.sfg), "#8A6D3B", { lineStyle: { width: 1.2, type: "dashed", color: "#8A6D3B" } });
+        line(gi, "PP", zip(T.md, T.pp), "#7C4DD8", { lineStyle: { width: 2.2, color: "#7C4DD8" } });
+        line(gi, "FG", zip(T.md, T.fg), "#D63A40", { lineStyle: { width: 2.2, color: "#D63A40" } });
+        if (T.sfg?.some((v: any) => v != null)) line(gi, "SFG", zip(T.md, T.sfg), "#8A6D3B", { lineStyle: { width: 2, type: "dashed", color: "#8A6D3B" } });
       }
-      if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.4, color: "#E8710A" } });
-      if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2, color: "#1F3B5B" } });
+      if (hasEcd) line(gi, t("ECD saat bor"), zip(dr.md, dr.ecd), "#E8710A", { lineStyle: { width: 1.8, color: "#E8710A" } });
+      if (r.mw) line(gi, "MW", [[x0, r.mw], [x1, r.mw]], "#1F3B5B", { lineStyle: { width: 2.6, color: "#1F3B5B" } });
+    }
+    if (row.key === "ob") {
+      const lim = r.opt.dp_limit;
+      line(gi, t("Overbalance ΔP"), zip(T.md, T.dp), "#3E4A57", { lineStyle: { width: 1.4, color: "#3E4A57" }, areaStyle: { color: "#9AA5B1", opacity: 0.3, origin: "start" },
+        markLine: { symbol: "none", silent: true, data: [{ yAxis: lim, lineStyle: { color: "#E8710A", type: "solid", width: 1.4 }, label: { formatter: `${ft(lim)} psi`, fontSize: 10, color: "#E8710A" } }] } });
+      line(gi, t("ΔP > {p0} psi", { p0: ft(lim) }), zip(T.md, T.dp.map((v: any) => (v != null && v > lim ? v : null))), "#F2A93B",
+        { lineStyle: { width: 0, color: "#F2A93B" }, areaStyle: { color: "#F2A93B", opacity: 0.85, origin: "start" }, connectNulls: false });
+    }
+    if (row.key === "pwe") {
       // klien 19 Des: ECD saat washdown casing pada flow 300 / 400 / 600 gpm (model annulus) dibanding PP / SFG / FG min
+      if (hasPP) {
+        line(gi, "FG", zip(T.md, T.fg), "#D63A40", { lineStyle: { width: 1.6, color: "#D63A40" } });
+        if (T.sfg?.some((v: any) => v != null)) line(gi, "SFG", zip(T.md, T.sfg), "#8A6D3B", { lineStyle: { width: 1.4, type: "dashed", color: "#8A6D3B" } });
+        line(gi, "PP", zip(T.md, T.pp), "#7C4DD8", { lineStyle: { width: 1.4, color: "#7C4DD8" } });
+      }
       const PC = ["#00897B", "#3949AB", "#6D4C41"];
       (T.pump?.prof || []).forEach((pf: any, i: number) => line(gi, t("ECD washdown {p0} gpm", { p0: pf.q }), zip(T.pump.x, pf.ecd), PC[i % 3],
-        { lineStyle: { width: 1.3, type: [6, 3], color: PC[i % 3] } }));
+        { lineStyle: { width: 2, type: [6, 3], color: PC[i % 3] } }));
     }
     if (row.key === "sg") {   // klien 19 Des: surge / swab; tanpa batas (≥ cap) digambar di cap
       const cap = sg?.cap ?? 300, v = (x: any) => (x == null ? cap : Math.min(x, cap));
@@ -720,8 +740,8 @@ function tracks(r: any, zones: Zone[], showFlt = false, leg?: Record<string, boo
       : row.key === "sg" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: sg?.cap ?? 300, splitNumber: 3 }
       : row.key === "pw" ? { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, ...AX, min: 0, max: pwMax(pw), splitNumber: 3 }
       // klien 16 Des: ROP 0–600 ft/jam tetap (nilai di atasnya terpotong, lihat tooltip)
-      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, scale: !["rop", "dls"].includes(row.key), min: ["rop", "dls"].includes(row.key) ? 0 : undefined,
-          max: row.key === "rop" ? 600 : row.key === "pp" ? ppMax(T) : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
+      : { type: "value", gridIndex: gi, name: row.name, nameLocation: "middle", nameGap: 40, scale: !["rop", "dls", "ob"].includes(row.key), min: ["rop", "dls", "ob"].includes(row.key) ? 0 : undefined,
+          max: row.key === "rop" ? 600 : row.key === "pwe" ? ppMax(T) : undefined, ...AX, splitNumber: 3 }).concat(extraY.map((e) => ({ type: "value", gridIndex: e.gi, position: "right", name: e.name, nameLocation: "middle", nameGap: 30,
           min: 0, ...AX, axisLabel: { ...AX.axisLabel, color: e.color, fontSize: 9 }, nameTextStyle: { color: e.color, fontSize: 10 }, splitLine: { show: false }, splitNumber: 2 }) as any)),
     series,
   };

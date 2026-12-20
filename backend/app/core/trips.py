@@ -66,6 +66,8 @@ SHIFT_AM = (6, 18)              # jam WIB crew AM (klien)
 # target manual (Setting 'trip_targets'): per mode × lokasi; None = pakai P75/P25 data periode itu
 DEFAULT_TARGETS = {
     "gross_ft_h": 525.0,        # 75% × 700 ft/jam (target PHR, klien 28 Nov 2026)
+    "drag_klb": 5.0,            # klien 20 Des: garis slack-off belok / merah bila set-down (drag) ≥ x klb (klien: 5–8)
+    "overpull_klb": 5.0,        # idem untuk overpull saat TOH
     "stand": {"cased": {"jph": None, "in_min": None, "move_min": None}, "open": {"jph": None, "in_min": None, "move_min": None}},
     "joint": {"cased": {"jph": None, "in_min": None, "move_min": None}, "open": {"jph": None, "in_min": None, "move_min": None}},
 }
@@ -73,11 +75,14 @@ LOC_LABEL = {"all": "Semua", "cased": "Cased hole", "open": "Open hole"}
 
 
 def merge_targets(saved: dict | None) -> dict:
-    t = {"gross_ft_h": DEFAULT_TARGETS["gross_ft_h"],
+    t = {"gross_ft_h": DEFAULT_TARGETS["gross_ft_h"], "drag_klb": DEFAULT_TARGETS["drag_klb"], "overpull_klb": DEFAULT_TARGETS["overpull_klb"],
          **{u: {l: dict(v) for l, v in DEFAULT_TARGETS[u].items()} for u in UNITS}}
     for k, v in (saved or {}).items():
         if k == "gross_ft_h":
             t[k] = v
+        elif k in ("drag_klb", "overpull_klb"):
+            if v is not None:
+                t[k] = v
         elif k in UNITS and isinstance(v, dict):
             for l, d in v.items():
                 if l in t[k] and isinstance(d, dict):

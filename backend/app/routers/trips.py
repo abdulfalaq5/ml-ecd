@@ -67,6 +67,8 @@ def put_targets(body: TargetsIn, db: Session = Depends(get_db), u: User = Depend
     """Target trip diisi manual dan boleh diubah kapan saja (tanpa alur persetujuan); tercatat di audit log."""
     v = body.value
     clean = {"gross_ft_h": _num(v.get("gross_ft_h"), 0, 5000, "Gross speed")}
+    clean["drag_klb"] = _num(v.get("drag_klb"), 0, 100, "Batas drag")
+    clean["overpull_klb"] = _num(v.get("overpull_klb"), 0, 100, "Batas overpull")
     lim = {"jph": (0, 60), "in_min": (0, 60), "move_min": (0, 60)}
     for unit in tp.UNITS:
         clean[unit] = {}

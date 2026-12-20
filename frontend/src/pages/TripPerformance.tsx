@@ -145,6 +145,10 @@ function TargetEditor({ onSaved }: { onSaved: () => void }) {
       <div className="row" style={{ gap: 12, marginTop: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
         <label className="f">{t("Target gross trip speed (ft/jam)")}
           <input type="number" step="1" disabled={!edit} value={v.gross_ft_h ?? ""} onChange={(e) => setV({ ...v, gross_ft_h: e.target.value === "" ? null : e.target.value })} /></label>
+        <label className="f" title={t("Hookload vs depth: garis slack-off belok dan angka merah bila drag (slack-off − min) ≥ nilai ini")}>{t("Batas drag / set-down (klb)")}
+          <input type="number" step="0.5" style={{ width: 90 }} disabled={!edit} value={v.drag_klb ?? ""} onChange={(e) => setV({ ...v, drag_klb: e.target.value === "" ? null : e.target.value })} /></label>
+        <label className="f" title={t("Hookload vs depth: garis pick-up belok dan angka merah bila overpull (max − pick-up) ≥ nilai ini")}>{t("Batas overpull (klb)")}
+          <input type="number" step="0.5" style={{ width: 90 }} disabled={!edit} value={v.overpull_klb ?? ""} onChange={(e) => setV({ ...v, overpull_klb: e.target.value === "" ? null : e.target.value })} /></label>
         {edit && <button className="pri" onClick={save}>{t("Simpan target")}</button>}
         <span className="muted small">{t("Kosong = dibandingkan dengan P75 / P25 data periode yang dipilih. Filter Semua: target cased dan open digabung berbobot jumlah stand.")}{" "}{data?.updated_by ? t("Terakhir diubah {p0}, {p1}.", { p0: data.updated_by, p1: wib(data.updated_at, true) }) : ""}</span>
       </div>
@@ -160,8 +164,9 @@ const depthYof = (P: Pal) => (lo: number, hi: number) => ({ type: "value", inver
 /** Klien 20 Des: hookload vs depth per trip (data time-based → per stand). Hanya sampel saat pipa bergerak searah trip.
  *  TOH: median pick-up (median bergulir 5 stand) + max per stand → overpull = max − median.
  *  TIH: median slack-off + min per stand → set-down (drag lokal) = median − min. */
-const BEND_KLB = 5;   // klien 20 Des: garis slack-off / pick-up belok bila set-down / overpull ≥ 5 klb (±2× noise per stand)
-function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }: { wellId: number; stands: any[]; trips: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean; block?: number | null }) {
+// klien 20 Des: garis slack-off / pick-up belok bila set-down / overpull ≥ batas (bawaan 5 klb ±2× noise per stand;
+// diatur di Atur target, masing-masing drag dan overpull)
+function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, lim }: { wellId: number; stands: any[]; trips: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean; block?: number | null; lim: { TIH: number; TOH: number } }) {
   const P = useContext(PalCtx), AX = axOf(P), TIP = tipOf(P), depthY = depthYof(P);
   const tr = trips.filter((x: any) => x.trip != null);
   const [sel, setSel] = useState<string>(() => (tr.length === 1 ? String(tr[0].trip) : "all"));
@@ -176,6 +181,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
   const opt = (d: "TOH" | "TIH") => {
     const c = (P as any)[d] as string, ex = d === "TOH" ? P.target : (P.dark ? "#B48CFF" : "#7B4FD6");
     const s = st.filter((x: any) => x.dir === d);
+    const BEND_KLB = lim[d];
     // klien 20 Des: skala hookload minimal 20 klb (skala otomatis 37–43 klb membuat noise 2 klb tampak seperti set-down)
     const vals = s.flatMap((x: any) => [x.hk_base, x.hk_xs != null && x.hk_xs >= BEND_KLB ? x.hk_ext : null, ...(dots ? [x.hk_mv] : [])]).filter((v: any) => v != null) as number[];
     // block masuk skala hanya bila skala tidak perlu melebar > 1,5× (string dangkal: block dekat slack-off)
@@ -250,7 +256,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
     head: ["MD (ft)", t("Jam (WIB)"), t("Median (klb)"), d === "TOH" ? "Max (klb)" : "Min (klb)", d === "TOH" ? t("Overpull (klb)") : t("Set-down (klb)")],
     rows: st.filter((x: any) => x.dir === d).sort((a: any, b: any) => a.md - b.md || a.t.localeCompare(b.t))
       .map((x: any) => [ft(x.md), wib(x.t, true).replace(/ WIB$/, "").replace(/\s\d{4},?/, ""), n(x.hk_base, 1), n(x.hk_ext, 1), n(x.hk_xs, 1) + (x.pumping ? " ⓟ" : "")]),
-    hot: (r) => parseFloat(String(r[4]).replace(",", ".")) >= BEND_KLB,
+    hot: (r) => parseFloat(String(r[4]).replace(",", ".")) >= lim[d],
   });
   const cell = (d: "TOH" | "TIH", title: string) => (
     <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, minWidth: 0 }}>
@@ -277,7 +283,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block }:
         <Err e={ts.err} />
         {ts.data?.t?.length ? <Chart option={timeOpt()} height={280} bg={P.bg} /> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{ts.loading ? "…" : t("Tidak ada data hookload di jam trip ini.")}</div>}
       </div> : <div className="muted small" style={{ marginTop: 6 }}>{t("Pilih satu trip di menu kanan atas untuk melihat grafik hookload vs waktu.")}</div>}
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Garis = slack-off (TIH) / pick-up (TOH): median bergulir 5 stand di trip yang sama; di stand dengan drag / overpull ≥ {p0} klb garis belok ke hookload min / max stand itu (angka di samping titik). Drag / set-down = slack-off − min; overpull = max − pick-up; nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). Drag terhadap berat rotating off-bottom (PU − ROT, ROT − SO) tidak bisa dihitung saat trip tanpa putaran. ⓟ = sambil memompa.", { p0: BEND_KLB })}</div>
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Garis = slack-off (TIH) / pick-up (TOH): median bergulir 5 stand di trip yang sama; di stand dengan drag / overpull ≥ {p0} klb garis belok ke hookload min / max stand itu (angka di samping titik). Drag / set-down = slack-off − min; overpull = max − pick-up; nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). Drag terhadap berat rotating off-bottom (PU − ROT, ROT − SO) tidak bisa dihitung saat trip tanpa putaran. ⓟ = sambil memompa.", { p0: `${t("drag")} ${lim.TIH} / overpull ${lim.TOH}` })}</div>
     </div>
   );
 }
@@ -587,7 +593,7 @@ export default function TripPerformance() {
           </div>
         </>)}
       </>)}
-      {wellId && data && !data.empty && (data.stands || []).some((x: any) => x.hk_mv != null) && <HookDepth key={`${wellId}-${data.t0}-${data.t1}`} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} trips={data.trips || []} top={data.hook_top || []} block={data.block_klb} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} dots={dots} />}
+      {wellId && data && !data.empty && (data.stands || []).some((x: any) => x.hk_mv != null) && <HookDepth key={`${wellId}-${data.t0}-${data.t1}`} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} trips={data.trips || []} top={data.hook_top || []} block={data.block_klb} lim={{ TIH: data.targets?.drag_klb ?? 5, TOH: data.targets?.overpull_klb ?? 5 }} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} dots={dots} />}
       {wellId && data && !data.empty && <div className="row" style={{ marginTop: 14 }}><button onClick={() => setShowLog((x) => !x)}>{showLog ? t("Sembunyikan Log vs depth") : t("Tampilkan Log vs depth")}</button></div>}
       {wellId && data && !data.empty && showLog && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} dots={dots} />}
       </div></PalCtx.Provider>}
