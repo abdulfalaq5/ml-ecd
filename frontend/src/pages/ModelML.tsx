@@ -54,7 +54,7 @@ export default function ModelML() {
               <option value="all">{t("Semua (A–D, pilih terbaik di LOWO)")}</option><option value="mw_only">{t("A · Baseline MW-only")}</option><option value="rf">{t("B · Random Forest")}</option><option value="xgb">{t("C · XGBoost")}</option><option value="lgbm">{t("D · LightGBM")}</option>
             </select>
             <label className="row small"><input type="checkbox" checked={lowo} onChange={(e) => setLowo(e.target.checked)} />{t("Leave-one-well-out")}</label>
-            <button className="pri" disabled={!can("model_train") || !train.length || ready.busy} title={ready.busy ? t("menunggu cek kesiapan selesai") : undefined} onClick={() => act(() => api.post("/models/train", { algo, lowo, train_wells: train }))}>{t("Mulai training")}</button>
+            <button className="pri" disabled={!can("model_train") || !train.length || ready.busyTrain} title={ready.busyTrain ? t("menunggu cek kesiapan selesai") : undefined} onClick={() => act(() => api.post("/models/train", { algo, lowo, train_wells: train }))}>{t("Mulai training")}</button>
           </div>
           <p className="note">{t("E (LSTM) dan F (hybrid fisika) menyusul setelah data training cukup. Baseline hidraulik menunggu data BHA/rheologi (A14).")}</p>
         </div>

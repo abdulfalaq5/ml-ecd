@@ -1552,6 +1552,8 @@ export const EN: Record<string, string> = {
   "Batas SPP rig saat washdown (psi)": "Rig SPP limit while washing down (psi)", "Jendela pompa: ECD ≤ FG min − (ppg)": "Pump window: ECD ≤ FG min − (ppg)",
   "Jendela pompa sempit: flow aman < (gpm)": "Narrow pump window: safe flow < (gpm)", "Flow aman (gpm)": "Safe flow (gpm)",
   "Flow aman maks": "Max safe flow",
+  "Sumur shadow dan case (di bawah garis) hanya dicek kualitas data ECD-nya; tidak ikut training dan tidak dihitung di ringkasan di atas.": "Shadow and case wells (below the line) only get an ECD data quality check; they are not used for training and not counted in the summary above.",
+  "cek kualitas saja, tidak ikut training": "quality check only, not used for training",
   "drag": "drag",
   "Batas drag / set-down (klb)": "Drag / set-down limit (klb)",
   "Batas overpull (klb)": "Overpull limit (klb)",

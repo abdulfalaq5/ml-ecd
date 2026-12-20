@@ -30,7 +30,10 @@ function why(c: any): string {
 }
 
 export function useReadiness(wells: any[]) {
-  const ids = wells.filter((w) => w.role === "train" || w.role === "blind").map((w) => w.id).join(",");
+  // klien 20 Des: sumur shadow / case (sedang di-forecast) ikut dicek kualitasnya, sesudah train / blind; tidak ikut training
+  const isTrain = (r: string) => r === "train" || r === "blind";
+  const nTrain = wells.filter((w) => isTrain(w.role)).length;
+  const ids = [...wells.filter((w) => isTrain(w.role)), ...wells.filter((w) => w.role === "shadow" || w.role === "case")].map((w) => w.id).join(",");
   const [rows, setRows] = useState<Record<number, Ready>>({});
   const [busy, setBusy] = useState(false);
   const run = useRef(0);
@@ -49,11 +52,14 @@ export function useReadiness(wells: any[]) {
   useEffect(() => { if (ids) load(); return () => { run.current++; }; }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
   const total = ids ? ids.split(",").length : 0;
   const list = ids.split(",").filter(Boolean).map((i) => rows[Number(i)]).filter(Boolean);
-  return { list, busy, total, reload: () => load(true) };
+  // tombol training cukup menunggu sumur train / blind (dicek lebih dulu)
+  const busyTrain = busy && list.filter((x) => isTrain(x.role)).length < nTrain;
+  return { list, busy, busyTrain, total, reload: () => load(true) };
 }
 
 export function ReadinessCard({ r }: { r: ReturnType<typeof useReadiness> }) {
-  const cnt = (s: string) => r.list.filter((x) => x.status === s).length;
+  const tr = (x: Ready) => x.role === "train" || x.role === "blind";
+  const cnt = (s: string) => r.list.filter((x) => tr(x) && x.status === s).length;
   const order = { blocked: 0, partial: 1, ready: 2 } as any;
   return (
     <div className="card" style={{ marginTop: 12 }}>
@@ -62,16 +68,18 @@ export function ReadinessCard({ r }: { r: ReturnType<typeof useReadiness> }) {
         <span className="sp" />{r.busy ? <span className="muted small">{t("memeriksa {p0}/{p1} sumur…", { p0: r.list.length, p1: r.total })}</span> : <button onClick={r.reload}>{t("Cek ulang")}</button>}</div>
       <div style={{ overflowX: "auto", marginTop: 8 }}>
         <table><thead><tr><th>{t("Sumur")}</th><th>{t("Peran")}</th><th>{t("Kesiapan")}</th><th>{t("Titik siap dilatih")}</th><th>{t("ECD − MW (ppg)")}</th><th>{t("Kualitas")}</th><th>{t("Yang perlu dilengkapi")}</th><th /></tr></thead>
-          <tbody>{[...r.list].sort((a, b) => order[a.status] - order[b.status]).map((x) => {
+          <tbody>{[...r.list].sort((a, b) => Number(!tr(a)) - Number(!tr(b)) || order[a.status] - order[b.status]).map((x, k, arr) => {
             const bad = x.checks.filter((c) => c.status !== "ok"), info = x.checks.filter((c) => c.status === "ok" && ["below_mw", "mw_part", "depth_jump"].includes(c.code));
             return (
-              <tr key={x.id}><td>{x.name}</td><td>{x.role}</td><td style={{ color: ST[x.status][1], fontWeight: 600, whiteSpace: "nowrap" }}>{ST[x.status][0]}</td><td className="mono">{ft(x.n_label)}</td>
+              <tr key={x.id} style={!tr(x) && (k === 0 || tr(arr[k - 1])) ? { borderTop: "2px solid #9AA5B1" } : undefined}><td>{x.name}</td>
+                <td>{x.role}{!tr(x) && <div className="muted small">{t("cek kualitas saja, tidak ikut training")}</div>}</td><td style={{ color: ST[x.status][1], fontWeight: 600, whiteSpace: "nowrap" }}>{ST[x.status][0]}</td><td className="mono">{ft(x.n_label)}</td>
                 <td className="mono" style={{ whiteSpace: "nowrap" }} title={t("median (P5 sampai P95)")}>{x.quality ? `${num(x.quality.med)} (${num(x.quality.p5)}…${num(x.quality.p95)})` : "—"}</td>
                 <td className="small">{x.quality ? <><b style={{ color: x.quality.status === "check" ? LEVEL_COLOR.WARNING : LEVEL_COLOR.NORMAL }}>{x.quality.status === "check" ? t("Perlu dicek") : t("Wajar")}</b>{x.quality.notes.map((c, i) => <div key={i} className={c.status === "ok" ? "muted" : undefined}>{why(c)}</div>)}</> : "—"}</td>
                 <td className="small">{x.error}{bad.map((c) => <div key={c.key}>{c.status === "fail" ? "✕" : "⚠"} {why(c)}</div>)}{info.map((c) => <div key={c.key} className="muted">{why(c)}</div>)}</td>
                 <td className="small">{bad.length > 0 && <Link to="/data" state={{ openWell: x.id }}>{t("Lengkapi →")}</Link>}</td></tr>); })}</tbody></table>
       </div>
       <p className="note">{t("Wajib: Rec 01, ECD terukur Rec 02, dan MW. Perlu: survey dan ukuran lubang per section. Tidak dipakai training: PV/YP, wellbore geometry, dan PPFG (hanya untuk ECD Forecast, casing, dan margin). Data yang kosong diisi nilai tengah sumur lain, jadi lengkapi dulu bila bisa.")}</p>
+      <p className="note">{t("Sumur shadow dan case (di bawah garis) hanya dicek kualitas data ECD-nya; tidak ikut training dan tidak dihitung di ringkasan di atas.")}</p>
       <p className="note">{t("Kualitas menilai ECD terukur terhadap MW: umumnya 0,3–1,2 ppg di atas MW. Perlu dicek = lonjakan lebih dari 1% titik, atau selisih di atas 1,5 ppg pada suatu selang kedalaman. Selisih tinggi bisa nyata; tanda ini tidak mengubah sumur yang ikut training.")}</p>
     </div>
   );
