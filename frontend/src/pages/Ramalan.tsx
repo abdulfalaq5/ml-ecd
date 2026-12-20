@@ -7,6 +7,7 @@ import { AX, EChart, Err, Kpi, Level, TIP, WellSelect } from "../components/ui";
 import { area, ForecastNumbers, ForecastText, runs, tipRows, WindowChart } from "../components/forecast";
 import { ForecastLive } from "../components/forecastLive";
 import { ForecastValidation } from "../components/forecastValidation";
+import { reportPng, RAX, RF, type Tone } from "../components/reportPng";
 import { lang, t } from "../lib/i18n";
 
 type Row = { op: string; hours: string; to_md: string; flow: string; rpm: string; wob: string; rop: string; mw: string };
@@ -213,6 +214,9 @@ export default function Ramalan() {
         <>
           {res.ppfg && res.ppfg.status !== "approved" && <div className="err" style={{ background: "#FFF8E6", borderColor: "#F1D48A", color: "#7A5A00" }}>{t("Margin & alert memakai PPFG v")}{res.ppfg.version}{" "}{t("berstatus")}{" "}<b>{res.ppfg.status}</b>{" "}{t("(belum di-approve Geomechanics): hanya untuk uji coba, bukan acuan keputusan.")}</div>}
           {res.warnings.length > 0 && <div className="err" style={{ background: "#FFF8E6", borderColor: "#F1D48A", color: "#7A5A00" }}>{res.warnings.map((w: string, i: number) => <div key={i}>⚠ {w}</div>)}</div>}
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button className="pri" title={t("Gambar 16:9 untuk laporan (WhatsApp / slide)")}
+              onClick={() => reportPng({ ...fcReport(res, well), file: `${well?.name || ""}_prediksi-ecd_${String(res.t_cut).slice(0, 13)}` })}>{t("PNG laporan")}</button></div>
           <ForecastLive r={res} title={t("ECD Forecast")}>
           <div className="kpis">
             <Kpi l={t("ECD sirkulasi tertinggi")} v={s.ecd_circ_max ? n(s.ecd_circ_max.ecd) : "—"} color={C.ecd}
@@ -381,4 +385,54 @@ export function forecastChart(r: any) {
       ...(a ? [line(t("Bit depth asli"), pts(a, "bit_depth"), "#1B2430", { xAxisIndex: 2, yAxisIndex: 2, lineStyle: { width: 1, color: "#1B2430" } })] : []),
     ],
   };
+}
+
+/** Klien 20 Des: PNG laporan "prediksi terbaru" — header, KPI berwarna (ECD maks, margin, akhir rencana, angka di akhir), ECD vs waktu + kedalaman. */
+function fcReport(res: any, well: any) {
+  const s = res.summary, tl = res.timeline, h = res.history || { t: [] }, we = res.window?.end || {};
+  const z = (ts: string[], v: any[] | undefined) => (v ? ts.map((x, i) => [x, v[i]]) : []);
+  const fg = tl.t.map((_: string, i: number) => { const a = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null); return a.length ? Math.min(...a) : null; });
+  const low = tl.t.map((_: string, i: number) => tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null);
+  const t0 = new Date(res.t_cut).getTime(), tEnd = new Date(tl.t[tl.t.length - 1]).getTime(), tStart = h.t.length ? new Date(h.t[0]).getTime() : t0 - 3600e3;
+  const vals = [...(tl.ecd_circ_all || []), ...(tl.ecd_p90 || []), ...(tl.mw || []), ...(h.ecd_ok || []), ...fg, ...low].filter((v: any) => v != null) as number[];
+  const lo = Math.floor(Math.min(...vals) * 2 - 0.4) / 2, hi = Math.ceil(Math.max(...vals) * 2 + 0.4) / 2;
+  const xa = (gi: number, show: boolean) => ({ type: "time", gridIndex: gi, min: tStart, max: tEnd, ...RAX,
+    axisLabel: { ...RAX.axisLabel, show, formatter: (v: number) => wib(new Date(v).toISOString()) }, splitLine: { show: true, lineStyle: { color: "#EEF1F5" } } });
+  const FC = t("Prediksi ECD"), BAND = t("Rentang P10–P90");
+  const option = {
+    legend: { top: 0, right: 10, itemWidth: 34, itemHeight: 14, textStyle: { fontSize: RF.legend, color: "#1B2430" } },
+    grid: [{ left: 96, right: 40, top: 56, bottom: "31%" }, { left: 96, right: 40, top: "74%", bottom: 44 }],
+    xAxis: [xa(0, false), xa(1, true)],
+    yAxis: [{ type: "value", gridIndex: 0, min: lo, max: hi, name: "ppg", nameLocation: "middle", nameGap: 64, ...RAX },
+      { type: "value", gridIndex: 1, inverse: true, scale: true, name: t("Bit (ft)"), nameLocation: "middle", nameGap: 80, ...RAX, splitNumber: 2 }],
+    series: [
+      ...(tl.ecd_p10 && tl.ecd_p90 ? [
+        { name: BAND, type: "line", data: z(tl.t, tl.ecd_p10), showSymbol: false, lineStyle: { opacity: 0 }, stack: "b", silent: true, itemStyle: { color: "#F6B26B" } },
+        { name: BAND, type: "line", data: tl.t.map((x: string, i: number) => [x, tl.ecd_p90[i] == null || tl.ecd_p10[i] == null ? null : tl.ecd_p90[i] - tl.ecd_p10[i]]), showSymbol: false,
+          lineStyle: { opacity: 0 }, stack: "b", silent: true, areaStyle: { color: "#F6B26B", opacity: 0.3 }, itemStyle: { color: "#F6B26B" } }] : []),
+      ...(fg.some((v: any) => v != null) ? [{ name: "FG", type: "line", data: z(tl.t, fg), showSymbol: false, lineStyle: { width: 3.5, color: "#D63A40" }, itemStyle: { color: "#D63A40" } }] : []),
+      ...(low.some((v: any) => v != null) ? [{ name: t("PP / batas bawah"), type: "line", data: z(tl.t, low), showSymbol: false, lineStyle: { width: 3, type: [10, 6], color: "#7C4DD8" }, itemStyle: { color: "#7C4DD8" } }] : []),
+      { name: "MW", type: "line", data: [...z(h.t, h.mw), ...z(tl.t, tl.mw)], showSymbol: false, lineStyle: { width: 3, color: "#14304F" }, itemStyle: { color: "#14304F" } },
+      { name: t("PWD aktual"), type: "line", data: z(h.t, h.ecd_ok), showSymbol: false, connectNulls: false, lineStyle: { width: 3, color: "#3E4A57" }, itemStyle: { color: "#3E4A57" } },
+      { name: FC, type: "line", data: z(tl.t, tl.ecd_circ_all), showSymbol: false, connectNulls: false, lineStyle: { width: 5, color: "#E8710A" }, itemStyle: { color: "#E8710A" }, z: 5,
+        markLine: { symbol: "none", silent: true, data: [{ xAxis: res.t_cut, lineStyle: { color: "#14304F", width: 2 },
+          label: { formatter: t("mulai prediksi {p0}", { p0: wib(res.t_cut) }), position: "insideEndTop", fontSize: RF.label, fontWeight: 600, color: "#14304F" } }] },
+        markPoint: s.ecd_circ_max ? { symbol: "pin", symbolSize: 64, itemStyle: { color: "#C62828" }, label: { fontSize: 16, fontWeight: 700, color: "#fff", formatter: n(s.ecd_circ_max.ecd, 2) },
+          data: [{ coord: [s.ecd_circ_max.time, s.ecd_circ_max.ecd] }] } : undefined },
+      { name: t("Bit"), type: "line", xAxisIndex: 1, yAxisIndex: 1, data: [...z(h.t, h.bit_depth), ...z(tl.t, tl.bit_depth)], showSymbol: false,
+        lineStyle: { width: 3, color: "#2E75B6" }, itemStyle: { color: "#2E75B6" }, areaStyle: { color: "#2E75B6", opacity: 0.1 } },
+    ],
+  };
+  const mm = s.margin_min?.margin;
+  const mt: Tone = mm == null ? "neutral" : mm <= 0.25 ? "bad" : mm <= 0.5 ? "warn" : "good";
+  const kpis = [
+    { label: t("ECD sirkulasi tertinggi"), value: s.ecd_circ_max ? `${n(s.ecd_circ_max.ecd, 2)} ppg` : "—", sub: s.ecd_circ_max ? t("{p0} · {p1} ft", { p0: wib(s.ecd_circ_max.time, true), p1: ft(s.ecd_circ_max.md) }) : "", tone: mt },
+    { label: t("Margin terkecil"), value: mm != null ? `${n(mm, 2)} ppg` : "—", sub: s.margin_min ? t("{p0} · {p1} ft", { p0: t(s.margin_min.kind), p1: ft(s.margin_min.md) }) : t("belum ada PPFG approved"), tone: mt },
+    { label: t("Di akhir rencana"), value: we.ecd != null ? `${n(we.ecd, 2)} ppg` : "—", sub: [we.mw != null ? `MW ${n(we.mw, 1)}` : "", we.fg != null ? `FG ${n(we.fg, 2)}` : "", we.m_fg != null ? t("ke FG {p0}", { p0: n(we.m_fg, 2) }) : ""].filter(Boolean).join(" · "), tone: "neutral" as Tone },
+    { label: t("Akhir rencana"), value: `${ft(s.md_end)} ft`, sub: t("{p0} · {p1} sambung pipa", { p0: wib(s.end, true), p1: s.connections }), tone: "neutral" as Tone },
+  ];
+  const wn = well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : "";
+  const sec = res.cfg?.hole_size ? ` · ${res.cfg.hole_size}"` : "";
+  return { title: t("Prediksi ECD"), sub: t("{p0}{p1} · mulai {p2} → {p3} ({p4} ft → {p5} ft)", { p0: wn, p1: sec, p2: wib(res.t_cut, true), p3: wib(s.end, true), p4: ft(s.md_start), p5: ft(s.md_end) }), kpis, option,
+    foot: t("Model {p0} · PPFG {p1} · rentang P10–P90 = ketidakpastian model", { p0: res.model?.name || "—", p1: res.ppfg ? `v${res.ppfg.version} (${res.ppfg.status})` : "—" }) };
 }

@@ -4,6 +4,8 @@ import { api } from "../lib/api";
 import { n, wib } from "../lib/fmt";
 import { t } from "../lib/i18n";
 import { AX, EChart, Err, TIP } from "./ui";
+import { useApp } from "../lib/ctx";
+import { reportPng, RAX, RF, type Tone } from "./reportPng";
 
 const SC: Record<string, { label: string; color: string }> = {
   model: { label: "Model murni (parameter aktual)", color: "#1565C0" },
@@ -196,6 +198,7 @@ function SnapshotChart({ wellId, id, tol }: { wellId: number; id: number; tol: n
     api.get(`/wells/${wellId}/forecast/snapshots/${id}?tol=${tol}`).then((r) => live && setD(r)).catch((e) => live && setErr(e.message));
     return () => { live = false; };
   }, [wellId, id, tol]);
+  const { well } = useApp();
   if (err) return <Err e={err} />;
   if (!d) return <div className="small muted" style={{ marginTop: 8 }}>{t("Memuat snapshot…")}</div>;
   const S = d.summary, pairs = (o: any) => o.t.map((x: string, i: number) => [x, o.ecd[i]]);
@@ -222,8 +225,11 @@ function SnapshotChart({ wellId, id, tol }: { wellId: number; id: number; tol: n
   const t0 = new Date(d.t_cut).getTime();
   const rows = d.hourly.map((h: any) => [h.h, `${wib(new Date(t0 + (h.h - 1) * 3600e3).toISOString())}–${wib(new Date(t0 + h.h * 3600e3).toISOString())}`, h.n,
     n(h.y, 2), n(h.p, 2), (h.diff > 0 ? "+" : "") + n(h.diff, 2), n(h.mae, 3), pct(h.within), n(h.mae_persist, 3)]);
+  const report = () => reportPng({ ...snapReport(d, well), file: `${d.well}_prediksi-vs-aktual_${d.t_cut.slice(0, 13)}` });
   return (
     <div style={{ marginTop: 10 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
+        <button className="pri" disabled={!S} title={t("Gambar 16:9 untuk laporan (WhatsApp / slide)")} onClick={report}>{t("PNG laporan")}</button></div>
       <EChart height={340} png pngTable={rows.length ? { title: t("Per jam sesudah jam mulai (rata-rata, ppg)"), head, rows, hot: (r) => Math.abs(parseFloat(String(r[5]).replace(",", "."))) > d.tol } : undefined}
         option={{
           title: { text: title, subtext: sub, left: 10, top: 4, textStyle: { fontSize: 13, color: "#1B2430" }, subtextStyle: { fontSize: 11, color: "#5B6775" } },
@@ -241,4 +247,66 @@ function SnapshotChart({ wellId, id, tol }: { wellId: number; id: number; tol: n
       {d.plan?.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>{t("Rencana snapshot ini:")}{" "}{d.plan.map((p: any) => `${p.op}${p.hours != null ? ` ${n(p.hours, 1)} ${t("jam")}` : ""}${p.flow != null ? ` · ${n(p.flow, 0)} gpm` : ""}${p.rop != null ? ` · ROP ${n(p.rop, 0)}` : ""}${p.mw != null ? ` · MW ${n(p.mw, 1)}` : ""}${p.to_md != null ? ` → ${n(p.to_md, 0)} ft` : ""}`).join(" | ")}{" · "}{d.model}{" · "}{t("oleh")} {d.created_by}</div>}
     </div>
   );
+}
+
+/** Klien 20 Des: PNG laporan "prediksi sebelumnya vs PWD aktual" — header, KPI berwarna, jam meleset diarsir, batang selisih per jam. */
+function snapReport(d: any, well: any) {
+  const S = d.summary, tol = d.tol, t0 = new Date(d.t_cut).getTime();
+  const fcName = t("Prediksi {p0}", { p0: wib(d.t_cut) });
+  const pairs = (o: any) => o.t.map((x: string, i: number) => [x, o.ecd[i]]);
+  const hr = (h: number, k: number) => new Date(t0 + (h - 1 + k) * 3600e3).toISOString();
+  const miss = d.hourly.filter((h: any) => Math.abs(h.diff) > tol);
+  const all = [...d.forecast.ecd, ...d.actual.ecd].filter((v: any) => v != null) as number[];
+  const lo = Math.floor((Math.min(...all) - tol - 0.1) * 10) / 10, hi = Math.ceil((Math.max(...all) + tol + 0.1) * 10) / 10;
+  const xmax = Math.max(new Date(d.forecast.t[d.forecast.t.length - 1] || d.t_cut).getTime(), new Date(d.data_end || d.t_cut).getTime());
+  const xa = (gi: number, show: boolean) => ({ type: "time", gridIndex: gi, min: t0 - 3600e3, max: xmax, ...RAX,
+    axisLabel: { ...RAX.axisLabel, show, formatter: (v: number) => wib(new Date(v).toISOString()) }, splitLine: { show: true, lineStyle: { color: "#EEF1F5" } } });
+  const option = {
+    legend: { top: 0, right: 10, itemWidth: 34, itemHeight: 14, textStyle: { fontSize: RF.legend, color: "#1B2430" }, data: [t("PWD aktual"), fcName, t("±{p0} ppg", { p0: tol }), t("ECD tetap (PWD terakhir)"), t("Meleset > ±{p0}", { p0: tol })] },
+    grid: [{ left: 96, right: 40, top: 56, bottom: "34%" }, { left: 96, right: 40, top: "71%", bottom: 44 }],
+    xAxis: [xa(0, false), xa(1, true)],
+    yAxis: [{ type: "value", gridIndex: 0, min: lo, max: hi, name: "ECD (ppg)", nameLocation: "middle", nameGap: 70, ...RAX },
+      { type: "value", gridIndex: 1, name: t("Selisih"), nameLocation: "middle", nameGap: 70, ...RAX, splitNumber: 2,
+        min: Math.floor(Math.min(-tol, ...d.hourly.map((h: any) => h.diff)) * 13.5) / 10, max: Math.ceil(Math.max(tol, ...d.hourly.map((h: any) => h.diff)) * 13.5) / 10,
+        axisLabel: { ...RAX.axisLabel, formatter: (v: number) => (v > 0 ? "+" : "") + n(v, 1) } }],
+    series: [
+      { name: t("Meleset > ±{p0}", { p0: tol }), type: "line", data: [], itemStyle: { color: "#F8C9C9" },
+        markArea: { silent: true, itemStyle: { color: "#FDE3E3" }, data: miss.map((h: any) => [{ xAxis: hr(h.h, 0) }, { xAxis: hr(h.h, 1) }]) } },
+      { name: t("±{p0} ppg", { p0: tol }), type: "line", data: d.forecast.t.map((x: string, i: number) => [x, d.forecast.ecd[i] == null ? null : d.forecast.ecd[i] - tol]),
+        showSymbol: false, lineStyle: { opacity: 0 }, stack: "tol", silent: true, itemStyle: { color: "#F6B26B" } },
+      { name: t("±{p0} ppg", { p0: tol }), type: "line", data: d.forecast.t.map((x: string, i: number) => [x, d.forecast.ecd[i] == null ? null : 2 * tol]),
+        showSymbol: false, lineStyle: { opacity: 0 }, stack: "tol", silent: true, areaStyle: { color: "#F6B26B", opacity: 0.28 }, itemStyle: { color: "#F6B26B" } },
+      ...(d.last != null ? [{ name: t("ECD tetap (PWD terakhir)"), type: "line", data: [[d.t_cut, d.last], [new Date(xmax).toISOString(), d.last]], showSymbol: false,
+        lineStyle: { width: 2.5, type: [10, 6], color: "#5B7A99" }, itemStyle: { color: "#5B7A99" } }] : []),
+      { name: t("PWD aktual"), type: "line", data: pairs(d.actual), showSymbol: false, connectNulls: false, lineStyle: { width: 3.5, color: "#14304F" }, itemStyle: { color: "#14304F" }, z: 4 },
+      { name: fcName, type: "line", data: pairs(d.forecast), showSymbol: false, connectNulls: false, lineStyle: { width: 5, color: "#E8710A" }, itemStyle: { color: "#E8710A" }, z: 5,
+        markLine: { symbol: "none", silent: true, data: [{ xAxis: d.t_cut, lineStyle: { color: "#14304F", type: "solid", width: 2 },
+          label: { formatter: t("mulai prediksi {p0}", { p0: wib(d.t_cut) }), position: "insideEndTop", fontSize: RF.label, fontWeight: 600, color: "#14304F" } }] } },
+      // batang per jam digambar sebagai kotak 'custom' (bar di sumbu waktu melebarkan sumbu, jadi tidak sejajar dengan grafik atas)
+      { name: "diff", type: "custom", xAxisIndex: 1, yAxisIndex: 1, silent: true,
+        data: d.hourly.map((h: any) => [t0 + (h.h - 1) * 3600e3, t0 + h.h * 3600e3, h.diff]),
+        renderItem: (_p: any, api: any) => {
+          const a = api.coord([api.value(0), 0]), b = api.coord([api.value(1), api.value(2)]), w = b[0] - a[0], v = api.value(2);
+          const bad = Math.abs(v) > tol, x = a[0] + w * 0.12, bw = w * 0.76, y = Math.min(a[1], b[1]), hh = Math.max(2, Math.abs(b[1] - a[1]));
+          return { type: "group", children: [
+            { type: "rect", shape: { x, y, width: bw, height: hh, r: 4 }, style: { fill: bad ? "#D63A40" : "#2E9E5B" } },
+            { type: "text", style: { text: (v > 0 ? "+" : "") + n(v, 2), x: x + bw / 2, y: v >= 0 ? y - 6 : y + hh + 6, align: "center",
+              verticalAlign: v >= 0 ? "bottom" : "top", fontSize: RF.label, fontWeight: 700, fill: "#1B2430" } }] };
+        },
+        markLine: { symbol: "none", silent: true, data: [{ yAxis: 0, lineStyle: { color: "#5B6775", type: "solid" }, label: { show: false } },
+          { yAxis: tol, lineStyle: { color: "#D63A40", type: "dashed" }, label: { show: false } }, { yAxis: -tol, lineStyle: { color: "#D63A40", type: "dashed" }, label: { show: false } }] } },
+    ],
+  };
+  const tone = (v: number, a: number, b: number, hiGood = false): Tone => (hiGood ? (v >= a ? "good" : v >= b ? "warn" : "bad") : (v <= a ? "good" : v <= b ? "warn" : "bad"));
+  const better = S.mae <= S.mae_persist;
+  const kpis = [
+    { label: t("Selisih rata-rata"), value: `${n(S.mae, 2)} ppg`, sub: t("{p0} mnt PWD aktual · maks {p1}", { p0: S.covered_min, p1: n(S.max_abs, 2) }), tone: tone(S.mae, tol / 2, tol) },
+    { label: t("Arah prediksi"), value: Math.abs(S.bias) < 0.02 ? t("pas") : S.bias > 0 ? t("lebih tinggi {p0}", { p0: n(S.bias, 2) }) : t("lebih rendah {p0}", { p0: n(-S.bias, 2) }),
+      sub: t("rata-rata prediksi − aktual (ppg)"), tone: tone(Math.abs(S.bias), tol / 2, tol) },
+    { label: t("Dalam ±{p0} ppg", { p0: tol }), value: `${Math.round(S.within * 100)}%`, sub: t("{p0} dari {p1} jam tepat", { p0: d.hourly.length - miss.length, p1: d.hourly.length }), tone: tone(S.within, 0.8, 0.5, true) },
+    { label: t("Dibanding ECD tetap"), value: better ? t("lebih baik") : t("lebih buruk"), sub: t("ECD tetap meleset {p0} ppg", { p0: n(S.mae_persist, 2) }), tone: (better ? "good" : "warn") as Tone },
+  ];
+  const wn = well && well.name === d.well && well.rig ? `${well.rig} / ${d.well}` : d.well;
+  return { title: t("Prediksi ECD vs PWD aktual"), sub: t("{p0} · prediksi {p1} · PWD sampai {p2}", { p0: wn, p1: wib(d.t_cut, true), p2: wib(d.data_end, true) }), kpis, option,
+    foot: t("Model {p0} · rencana: {p1} · oleh {p2}", { p0: d.model || "—", p1: (d.plan || []).map((p: any) => `${p.op}${p.hours != null ? ` ${n(p.hours, 1)} ${t("jam")}` : ""}${p.flow != null ? ` ${n(p.flow, 0)} gpm` : ""}${p.to_md != null ? ` → ${n(p.to_md, 0)} ft` : ""}`).join(", "), p2: d.created_by }) };
 }
