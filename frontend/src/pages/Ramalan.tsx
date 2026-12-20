@@ -411,7 +411,7 @@ function fcReport(res: any, well: any) {
         { name: BAND, type: "line", data: tl.t.map((x: string, i: number) => [x, tl.ecd_p90[i] == null || tl.ecd_p10[i] == null ? null : tl.ecd_p90[i] - tl.ecd_p10[i]]), showSymbol: false,
           lineStyle: { opacity: 0 }, stack: "b", silent: true, areaStyle: { color: "#F6B26B", opacity: 0.3 }, itemStyle: { color: "#F6B26B" } }] : []),
       ...(fg.some((v: any) => v != null) ? [{ name: "FG", type: "line", data: z(tl.t, fg), showSymbol: false, lineStyle: { width: 3.5, color: "#D63A40" }, itemStyle: { color: "#D63A40" } }] : []),
-      ...(low.some((v: any) => v != null) ? [{ name: t("PP / batas bawah"), type: "line", data: z(tl.t, low), showSymbol: false, lineStyle: { width: 3, type: [10, 6], color: "#7C4DD8" }, itemStyle: { color: "#7C4DD8" } }] : []),
+      ...(low.some((v: any) => v != null) ? [{ name: t("Batas bawah (PP/SFG)"), type: "line", data: z(tl.t, low), showSymbol: false, lineStyle: { width: 3, type: [10, 6], color: "#7C4DD8" }, itemStyle: { color: "#7C4DD8" } }] : []),
       { name: "MW", type: "line", data: [...z(h.t, h.mw), ...z(tl.t, tl.mw)], showSymbol: false, lineStyle: { width: 3, color: "#14304F" }, itemStyle: { color: "#14304F" } },
       { name: t("PWD aktual"), type: "line", data: z(h.t, h.ecd_ok), showSymbol: false, connectNulls: false, lineStyle: { width: 3, color: "#3E4A57" }, itemStyle: { color: "#3E4A57" } },
       { name: FC, type: "line", data: z(tl.t, tl.ecd_circ_all), showSymbol: false, connectNulls: false, lineStyle: { width: 5, color: "#E8710A" }, itemStyle: { color: "#E8710A" }, z: 5,

@@ -1574,7 +1574,7 @@ export const EN: Record<string, string> = {
   "Model {p0} · rencana: {p1} · oleh {p2}": "Model {p0} · plan: {p1} · by {p2}",
   "Prediksi ECD": "ECD forecast",
   "Rentang P10–P90": "P10–P90 range",
-  "PP / batas bawah": "PP / lower bound",
+  "Batas bawah (PP/SFG)": "Lower bound (PP/SFG)",
   "Bit (ft)": "Bit (ft)",
   "Bit": "Bit",
   "Di akhir rencana": "At end of plan",
