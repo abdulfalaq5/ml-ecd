@@ -470,11 +470,17 @@ export default function TripPerformance() {
     }
     return target != null ? [{ yAxis: target, lineStyle: { color: P.target, width: 2, type: "solid" }, label: { color: P.target, fontWeight: 600, textBorderColor: P.panel, textBorderWidth: 3, position: "insideEndTop", formatter: `Target ${n(target, nd)}` } }] : [];
   };
+  // klien 21 Des: markLine tidak memperlebar sumbu → target 12,6 stand/jam di luar skala data (maks ±6) tidak tampak
+  const tgtMax = (metric: "jph" | "in_min" | "move_min", target: number | null) => {
+    const by = k?.target_by_loc;
+    const v = [target, by?.cased?.[metric], by?.open?.[metric]].filter((x: any) => x != null) as number[];
+    return v.length ? Math.max(...v) * 1.1 : 0;
+  };
   const depthOpt = (key: string, target: number | null, cap: number) => ({
     animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 11 } },
     tooltip: { ...TIP, trigger: "item", formatter: (p: any) => t("{p0}<br/>{p1} ft · {p2}{p3}", { p0: p.seriesName, p1: ft(p.value[0]), p2: n(p.value[1]), p3: p.value[2] ? `<br/>${wib(p.value[2], true)}` : "" }) },
     xAxis: { type: "value", ...AX, name: t("Measured depth (ft)"), nameLocation: "middle", nameGap: 22, scale: true },
-    yAxis: { type: "value", ...AX, max: (v: any) => Math.min(Math.ceil(v.max), cap) },
+    yAxis: { type: "value", ...AX, max: (v: any) => Math.min(Math.ceil(Math.max(v.max, tgtMax(key === "in_min" ? "in_min" : "move_min", target))), cap) },
     series: [
       ...["AM", "PM"].map((c) => ({ name: t("{p0} crew", { p0: c }), type: "bar", barWidth: 2, itemStyle: { color: (P as any)[c] },
         data: st.filter((s: any) => s.crew === c && s[key] != null).map((s: any) => [s.md, Math.min(s[key], cap), s.t]) })),
@@ -489,7 +495,7 @@ export default function TripPerformance() {
       animation: false, grid: { left: 44, right: 16, top: 26, bottom: 34 }, legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, textStyle: { color: P.text, fontSize: 11 } },
       tooltip: { ...TIP, formatter: (ps: any[]) => { const v = ps.filter((p) => p.value?.[1] != null); return v.length ? `${ft(v[0].value[0])} ft<br/>` + v.map((p) => `${p.marker}${p.seriesName}: ${n(p.value[1], 1)} ${t("{p0}/jam", { p0: word })}`).join("<br/>") : ""; } },
       xAxis: { type: "value", ...AX, name: t("Measured depth (ft)"), nameLocation: "middle", nameGap: 22, scale: true },
-      yAxis: { type: "value", ...AX, min: 0, max: (v: any) => Math.min(Math.ceil(v.max), 40) },
+      yAxis: { type: "value", ...AX, min: 0, max: (v: any) => Math.min(Math.ceil(Math.max(v.max, tgtMax("jph", tgt))), 40) },
       series: [
         ...(dots ? [{ name: t("Per {p0}", { p0: word }), type: "scatter", symbolSize: 4, itemStyle: { color: dirC, opacity: 0.4 }, data: st.filter((s: any) => s.jph != null).map((s: any) => [s.md, s.jph]) }] : []),
         { name: t("Estimasi (rata-rata 5 {p0})", { p0: word }), type: "line", showSymbol: false, connectNulls: false, itemStyle: { color: dirC }, lineStyle: { color: dirC, width: 2.5 }, areaStyle: { color: fade(dirC, "55") },

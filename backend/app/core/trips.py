@@ -35,7 +35,10 @@ import pandas as pd
 from ..config import get_settings
 
 DEFAULTS = {
-    "move_ft_s": 0.3,           # hookload vs depth: sampel dihitung bila bit bergerak > 0,3 ft/dtk searah trip
+    # hookload vs depth: sampel dihitung bila bit bergerak > x ft/dtk searah trip. Klien 21 Des (BEKA 0259 TOH 17,5"):
+    # cabut pelan median 0,19 ft/dtk → dengan 0,3 hanya 9/18 stand punya pick-up (garis lurus pendek); 0,1 → 18/18,
+    # cocok dengan Excel klien (1.355 ft 95,0 vs 95; 828 ft 83,3 vs 83). Bit diam tercatat konstan, jadi 0,1 aman.
+    "move_ft_s": 0.1,
     "move_min_n": 3,            # minimal sampel bergerak per stand
     "hk_base_n": 5,             # median pick-up / slack-off = median bergulir 5 stand (urut kedalaman) di trip yang sama
     "off_bottom_ft": 100.0,     # bit minimal sejauh ini di atas dasar lubang

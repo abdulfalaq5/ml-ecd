@@ -247,3 +247,12 @@ def test_drag_overpull_limits_in_targets():
     assert t["drag_klb"] == 5.0 and t["overpull_klb"] == 5.0
     t = tp.merge_targets({"drag_klb": 8.0, "overpull_klb": None})
     assert t["drag_klb"] == 8.0 and t["overpull_klb"] == 5.0
+
+
+def test_slow_pooh_has_pickup_every_stand():
+    """Klien 21 Des (BEKA 0259 TOH 17,5"): cabut pelan ±0,19 ft/dtk (60 ft dalam 320 dtk) → tiap stand tetap punya pick-up."""
+    df = synth_trip("TOH", n_stands=10, start_md=1650.0, hole=1666.0, stand_ft=60.0, out_s=320)
+    st, _ = _stands_df(df)
+    s = st[st["trip"] >= 0]
+    assert len(s) == 10 and s["hk_mv"].notna().all()
+    assert s["hk_mv"].median() == pytest.approx(STRING, abs=1)
