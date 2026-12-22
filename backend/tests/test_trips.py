@@ -256,3 +256,15 @@ def test_slow_pooh_has_pickup_every_stand():
     s = st[st["trip"] >= 0]
     assert len(s) == 10 and s["hk_mv"].notna().all()
     assert s["hk_mv"].median() == pytest.approx(STRING, abs=1)
+
+
+def test_breakover_peak_not_overpull():
+    """Klien 22 Des: puncak hookload di 3–4 ft pertama angkat dari slips (break-over) bukan overpull."""
+    df = synth_trip("TOH", n_stands=12, start_md=5000.0)
+    up = (df["bit_depth"].diff() < 0).to_numpy()
+    starts = [i for i in range(1, len(df)) if up[i] and not up[i - 1]]
+    for i in starts:   # 2 sampel pertama gerak (±4 ft) +25 klb
+        df.iloc[i:i + 2, df.columns.get_loc("hookload")] = STRING + 25
+    st, r = _stands_df(df)
+    s = st[st["trip"] >= 0]
+    assert s["hk_xs"].max() < 2 and s["hk_mv"].median() == pytest.approx(STRING, abs=1)

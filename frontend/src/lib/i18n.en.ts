@@ -1758,4 +1758,18 @@ export const EN: Record<string, string> = {
   "Nilai kedalaman tersimpan dalam meter: kalikan 3,28084": "Stored depths are in metres: multiply by 3.28084",
   "Nilai sudah dikali 3,28 padahal aslinya ft: bagi 3,28084": "Values were multiplied by 3.28 although they were ft: divide by 3.28084",
   "batal ×3,28": "undo ×3.28",
+  // klien 22 Des: catatan & peringatan Trip Performance dari backend
+  "Moving time di atas target → indikasi drag, restriction, atau batasan surge/swab.": "Moving time above target → indicates drag, restriction, or surge/swab limits.",
+  "In-slip time di atas target → indikasi crew, handling, atau make-up/break-out.": "In-slip time above target → indicates crew, handling, or make-up/break-out.",
+  "Gross speed turun dan moving time naik → indikasi kondisi lubang (cek hookload vs depth).": "Gross speed down and moving time up → indicates hole condition (check hookload vs depth).",
+  "Gross speed di bawah target sementara moving time normal → bottleneck di proses connection / berhenti.": "Gross speed below target while moving time is normal → bottleneck in connections / stops.",
+  "Gross speed di bawah target. Isi target moving time untuk membedakan masalah connection vs kondisi lubang.": "Gross speed below target. Set a moving-time target to tell connection problems from hole condition.",
+  "Tidak ada data di rentang waktu ini: cek 'Data sumur' di atas (data terakhir yang masuk) lalu upload Rec 01 terbaru, atau pilih rentang yang berisi data.": "No data in this time range: check 'Well data' above (latest data received), then upload the latest Rec 01, or pick a range that has data.",
+  "Hookload kosong: trip performance tidak bisa dihitung.": "Hookload is empty: trip performance cannot be computed.",
+  "Tidak ada periode bit jauh di atas dasar (trip) di rentang ini.": "No period with the bit well off bottom (trip) in this range.",
+  "Tidak ada stand terdeteksi (tidak ada trip di rentang ini).": "No stands detected (no trip in this range).",
+  "Resolusi data ±{p0} detik/sampel: terlalu kasar untuk waktu slips (satu sambungan ±1–3 menit). Perlu data ≤ {p1} detik.": "Data resolution ±{p0} s/sample: too coarse for slips time (one connection takes ±1–3 min). Needs data ≤ {p1} s.",
+  "Resolusi data ±{p0} detik/sampel: waktu slips berketelitian ±{p1} detik.": "Data resolution ±{p0} s/sample: slips time accurate to ±{p1} s.",
+  "Terdeteksi {p0} tarikan ±20–44 ft (single joint, mis. lay down / pick up DP) yang tidak dihitung sebagai stand. Pilih String: Joint (single) untuk menghitung trip tersebut.": "Detected {p0} pulls of ±20–44 ft (single joints, e.g. laying down / picking up DP) that are not counted as stands. Choose String: Joint (single) to compute those trips.",
+  "Trip single joint juga terdeteksi (tidak masuk hitungan stand): {p0}. Klik 'Lihat trip single' atau persempit rentang waktu ke trip tersebut.": "Single-joint trips were also detected (not counted as stands): {p0}. Click 'Show single-joint trips' or narrow the time range to those trips.",
 };

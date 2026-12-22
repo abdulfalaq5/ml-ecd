@@ -40,6 +40,10 @@ DEFAULTS = {
     # cocok dengan Excel klien (1.355 ft 95,0 vs 95; 828 ft 83,3 vs 83). Bit diam tercatat konstan, jadi 0,1 aman.
     "move_ft_s": 0.1,
     "move_min_n": 3,            # minimal sampel bergerak per stand
+    # klien 22 Des (BEKA 0259 TOH 1.059 ft): puncak saat string baru diangkat dari slips (break-over, block 5,5 → 9,5 ft:
+    # 66 → 110,9 klb) bukan overpull; pick-up stabil 88–89 klb mulai block ±11 ft. Gerak x ft pertama tiap segmen
+    # out-of-slip tidak dihitung untuk pick-up / slack-off dan max / min (cara baca di lapangan)
+    "breakover_ft": 6.0,
     "hk_base_n": 5,             # median pick-up / slack-off = median bergulir 5 stand (urut kedalaman) di trip yang sama
     "off_bottom_ft": 100.0,     # bit minimal sejauh ini di atas dasar lubang
     "slip_margin_klb": 15.0,    # ambang in-slip = berat block + x (maks; string ringan memakai ½ berat string)
@@ -138,7 +142,9 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     vb = d["bit_depth"].diff() / dt
     vf = (d["bit_depth"].shift(-1) - d["bit_depth"]) / dt.shift(-1)
     m = p["move_ft_s"]
-    hk_up, hk_dn = hk.where((vb < -m) & (vf < -m)), hk.where((vb > m) & (vf > m))
+    trav = (d["bit_depth"] - d["bit_depth"].groupby(g).transform("first")).abs()
+    past = trav >= p.get("breakover_ft", 0.0)
+    hk_up, hk_dn = hk.where((vb < -m) & (vf < -m) & past), hk.where((vb > m) & (vf > m) & past)
     grp = d.assign(ins=ins, off=off, hk=hk, t=t, hk_up=hk_up, hk_dn=hk_dn).groupby(g)
     seg = pd.DataFrame({
         "a": grp["t"].first(), "b": grp["t"].last(), "ins": grp["ins"].first(),

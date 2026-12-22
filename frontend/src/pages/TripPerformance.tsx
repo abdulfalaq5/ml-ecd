@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, toLocalInput, wib } from "../lib/fmt";
 import { EChart, Err, grad, Kpi, WellSelect, type PngTable } from "../components/ui";
-import { t } from "../lib/i18n";
+import { lang, t } from "../lib/i18n";
 import { TallyEditor } from "../components/Tally";
 
 /** Palet panel (klien 13 Des: Trip Performance dibuat eye catching seperti Live Monitor / ECD Forecast). */
@@ -155,6 +155,25 @@ function TargetEditor({ onSaved }: { onSaved: () => void }) {
       {msg && <div className="muted small" style={{ marginTop: 6 }}>{msg}</div>}
     </div>
   );
+}
+
+// klien 22 Des: catatan interpretasi & peringatan dibuat backend dalam bahasa Indonesia → ikut diterjemahkan saat EN
+// (teks tetap = kunci kamus; teks berangka dicocokkan pola lalu diisi ulang lewat placeholder)
+const SRV_RX: [RegExp, string][] = [
+  [/^Resolusi data ±(\d+) detik\/sampel: terlalu kasar untuk waktu slips \(satu sambungan ±1–3 menit\)\. Perlu data ≤ (\d+) detik\.$/,
+    "Resolusi data ±{p0} detik/sampel: terlalu kasar untuk waktu slips (satu sambungan ±1–3 menit). Perlu data ≤ {p1} detik."],
+  [/^Resolusi data ±(\d+) detik\/sampel: waktu slips berketelitian ±(\d+) detik\.$/, "Resolusi data ±{p0} detik/sampel: waktu slips berketelitian ±{p1} detik."],
+  [/^Terdeteksi (\d+) tarikan ±20–44 ft \(single joint, mis\. lay down \/ pick up DP\) yang tidak dihitung sebagai stand\. Pilih String: Joint \(single\) untuk menghitung trip tersebut\.$/,
+    "Terdeteksi {p0} tarikan ±20–44 ft (single joint, mis. lay down / pick up DP) yang tidak dihitung sebagai stand. Pilih String: Joint (single) untuk menghitung trip tersebut."],
+  [/^Trip single joint juga terdeteksi \(tidak masuk hitungan stand\): (.*)\. Klik 'Lihat trip single' atau persempit rentang waktu ke trip tersebut\.$/,
+    "Trip single joint juga terdeteksi (tidak masuk hitungan stand): {p0}. Klik 'Lihat trip single' atau persempit rentang waktu ke trip tersebut."],
+];
+function srvText(s: string): string {
+  for (const [re, key] of SRV_RX) {
+    const m = s.match(re);
+    if (m) return t(key, Object.fromEntries(m.slice(1).map((v, i) => [`p${i}`, lang === "en" ? v.replace(/ dan (\d+) lainnya$/, " and $1 more") : v])));
+  }
+  return t(s);
 }
 
 const TRACK_H = 620;
@@ -553,7 +572,7 @@ export default function TripPerformance() {
         {data?.auto_from && <div className="note" style={{ marginTop: 10 }}>
           {t("Tidak ada stand double di rentang ini, tetapi tarikan ±20–44 ft terdeteksi: dihitung otomatis sebagai single joint.")}{" "}
           <button onClick={() => { setUnit("stand"); setApplied({ t0, t1, unit: "stand", target: tmode, basis }); }}>{t("Hitung sebagai stand")}</button></div>}
-        {(data?.warnings || []).map((w: string, i: number) => <div key={i} className="err">{w}</div>)}
+        {(data?.warnings || []).map((w: string, i: number) => <div key={i} className="err">{srvText(w)}</div>)}
         {data?.single_trips > 0 && <button style={{ marginTop: 8 }} onClick={() => { setUnit("joint"); setApplied({ t0, t1, unit: "joint", target: tmode, basis }); }}>{t("Lihat trip single")}</button>}
       </div>
       {showTargets && <div className="card" id="trip-targets"><h3>{t("Target trip performance")}</h3><TargetEditor onSaved={reload} /></div>}
@@ -581,7 +600,7 @@ export default function TripPerformance() {
             <Kpi l={t("Median moving time")} v={`${n(k.move_med)} ${t("mnt")}`} s={t("P25 {p0} · P75 {p1} mnt", { p0: n(k.move_p25_data), p1: n(k.move_p75) })} />
           </div>
           {k.notes.length > 0 && <div style={{ background: P.card, border: `1px solid ${P.line}`, borderLeft: `4px solid ${dark ? "#FFD166" : "#9A6700"}`, borderRadius: 8, padding: "10px 14px", marginBottom: 10 }}>
-            <h3 style={{ marginTop: 0 }}>{t("Interpretasi")}</h3>{k.notes.map((t: string, i: number) => <div key={i}>⚠ {t}</div>)}</div>}
+            <h3 style={{ marginTop: 0 }}>{t("Interpretasi")}</h3>{k.notes.map((x: string, i: number) => <div key={i}>⚠ {srvText(x)}</div>)}</div>}
           <KpiRow title={t("Estimasi {p0} per jam", { p0: word })} unit={t("{p0}/jam", { p0: word })}
             hist={<Chart option={histOpt(st.map((s: any) => s.jph).filter((x: any) => x != null), t("{p0}/jam", { p0: word }), 40)} height={230} bg={P.bg} />}
             chart={jphOpt && <Chart option={jphOpt} height={230} bg={P.bg} />}
