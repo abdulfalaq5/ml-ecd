@@ -77,3 +77,24 @@ def test_snapshot_compare_hourly():
     assert r["hourly"][4]["diff"] == -0.2 and r["hourly"][4]["mae_persist"] == 0.3
     assert r["summary"]["covered_min"] == 300 and len(r["actual"]["t"]) == len(yi)
     assert fv.snapshot_compare(series, c, y, None)["summary"] is None
+
+
+def test_snapshot_band_and_anomalies():
+    """Klien 24 Des: pita P10–P90 di sekitar ramalan snapshot; PWD keluar pita ≥ 3 titik berurutan = periode anomali."""
+    from app.core import forecast as fc
+    c = pd.Timestamp("2026-12-20 07:00", tz="UTC")
+    t = pd.date_range(c, periods=5 * 120 + 1, freq="30s")
+    series = {"t": [x.isoformat() for x in t], "ecd": [9.6] * len(t)}
+    y = pd.Series(9.6, index=pd.date_range(c - pd.Timedelta(hours=1), c + pd.Timedelta(hours=5), freq="30s"))
+    y[(y.index > c + pd.Timedelta(hours=1)) & (y.index <= c + pd.Timedelta(minutes=70))] = 9.3      # 20 titik di bawah P10
+    y[(y.index > c + pd.Timedelta(hours=4)) & (y.index <= c + pd.Timedelta(minutes=260))] = 10.2    # 40 titik di atas P90
+    y[c + pd.Timedelta(hours=2)] = 10.5                                                              # 1 titik: noise
+    r = fv.snapshot_compare(series, c, y, 9.6)
+    lo, hi = fc.band_offsets([1.0])
+    i = r["forecast"]["t"].index((c + pd.Timedelta(hours=1)).isoformat())
+    assert r["forecast"]["p10"][i] == round(9.6 + lo[0], 3) and r["forecast"]["p90"][i] == round(9.6 + hi[0], 3)
+    a = r["anomalies"]
+    assert [x["side"] for x in a] == ["below", "above"] and [x["n"] for x in a] == [20, 40]
+    assert a[1]["max_dev"] == round(10.2 - 9.6 - float(fc.band_offsets([4.0])[1][0]), 2) and a[1]["y_ext"] == 10.2
+    assert len(r["outside"]["t"]) == 61 and r["summary"]["in_band"] == round(1 - 61 / 600, 3)
+    assert r["band"]["wells"] == 28

@@ -63,8 +63,17 @@ def snapshot_compare(series: dict, t_cut: pd.Timestamp, y: pd.Series, last: floa
            "actual": {"t": [x.isoformat() for x in act.index], "ecd": [round(float(v), 3) for v in act]},
            "last": None if last is None else round(float(last), 3), "summary": None, "hourly": [],
            "pred_end": pred.index.max().isoformat() if len(pred) else None}
+    # klien 24 Des: pita keyakinan P10–P90 empiris (fc.BAND_*) di sekitar ramalan tersimpan, dan PWD di luar pita
+    lo, hi = fc.band_offsets((pred.index - t_cut).total_seconds().to_numpy(float) / 3600)
+    out["forecast"]["p10"] = [None if pd.isna(v) else round(float(v), 3) for v in pred + lo]
+    out["forecast"]["p90"] = [None if pd.isna(v) else round(float(v), 3) for v in pred + hi]
+    out["band"], out["outside"], out["anomalies"] = fc.BAND_INFO, {"t": [], "ecd": [], "side": []}, []
     if last is None or pred.dropna().empty:
         return out
+    ob = outside_band(t_cut, pred.dropna(), y)
+    out["outside"] = {"t": [x.isoformat() for x in ob.index[ob["side"] != ""]], "ecd": [round(float(v), 3) for v in ob.loc[ob["side"] != "", "y"]],
+                      "side": list(ob.loc[ob["side"] != "", "side"])}
+    out["anomalies"] = band_runs(ob)
     h = (pred.index.max() - t_cut).total_seconds() / 3600 + 0.01
     e = errors(t_cut, pred.dropna(), y, last, h)
     if e.empty:
@@ -72,13 +81,50 @@ def snapshot_compare(series: dict, t_cut: pd.Timestamp, y: pd.Series, last: floa
     d, dp = e["p"] - e["y"], e["persist"] - e["y"]
     out["summary"] = {"n": int(len(e)), "covered_min": round(float(e["lead"].max())), "mae": round(float(d.abs().mean()), 3),
                       "bias": round(float(d.mean()), 3), "max_abs": round(float(d.abs().max()), 3),
-                      "within": round(float((d.abs() <= tol + 1e-9).mean()), 3), "mae_persist": round(float(dp.abs().mean()), 3)}
+                      "within": round(float((d.abs() <= tol + 1e-9).mean()), 3), "mae_persist": round(float(dp.abs().mean()), 3),
+                      "in_band": round(float((ob["side"] == "").mean()), 3) if len(ob) else None}
     for k, g in e.groupby(np.ceil(e["lead"] / 60).clip(lower=1).astype(int)):
         dd, dq = g["p"] - g["y"], g["persist"] - g["y"]
         out["hourly"].append({"h": int(k), "n": int(len(g)), "y": round(float(g["y"].mean()), 2), "p": round(float(g["p"].mean()), 2),
                               "diff": round(float(dd.mean()), 2), "mae": round(float(dd.abs().mean()), 3),
                               "within": round(float((dd.abs() <= tol + 1e-9).mean()), 3), "mae_persist": round(float(dq.abs().mean()), 3)})
     return out
+
+
+def outside_band(t_cut: pd.Timestamp, pred: pd.Series, y: pd.Series, step_s: float = 30.0) -> pd.DataFrame:
+    """PWD valid sesudah T sampai akhir ramalan, dengan pita P10–P90 di jam bacaannya. side: "above" = di atas P90
+    (ECD naik lebih dari biasanya: cutting menumpuk / pack-off / MW naik), "below" = di bawah P10, "" = di dalam pita;
+    dev = jarak ke tepi pita (ppg, ≥ 0)."""
+    y = y[(y.index > t_cut) & (y.index <= pred.index.max() + pd.Timedelta(seconds=step_s))].dropna()
+    if y.empty or pred.empty:
+        return pd.DataFrame(columns=["y", "p", "p10", "p90", "side", "dev"])
+    p = pred.reindex(y.index, method="nearest", tolerance=pd.Timedelta(seconds=step_s))
+    ok = p.notna()
+    y, p = y[ok], p[ok]
+    lo, hi = fc.band_offsets((y.index - t_cut).total_seconds().to_numpy(float) / 3600)
+    p10, p90 = p.to_numpy() + lo, p.to_numpy() + hi
+    yv = y.to_numpy()
+    side = np.where(yv > p90 + 1e-9, "above", np.where(yv < p10 - 1e-9, "below", ""))
+    dev = np.where(side == "above", yv - p90, np.where(side == "below", p10 - yv, 0.0))
+    return pd.DataFrame({"y": yv, "p": p.to_numpy(), "p10": p10, "p90": p90, "side": side, "dev": dev}, index=y.index)
+
+
+def band_runs(ob: pd.DataFrame, gap_min: float = 5.0, min_n: int = 3, max_runs: int = 20) -> list[dict]:
+    """Periode PWD di luar pita: titik berurutan dengan sisi sama, jeda ≤ `gap_min` menit, minimal `min_n` titik
+    (satu-dua bacaan keluar pita = noise PWD)."""
+    x = ob[ob["side"] != ""] if len(ob) else ob
+    if x.empty:
+        return []
+    new = (x["side"] != x["side"].shift()) | (x.index.to_series().diff().dt.total_seconds() > gap_min * 60)
+    out = []
+    for _, g in x.groupby(new.cumsum()):
+        if len(g) < min_n:
+            continue
+        out.append({"t0": g.index[0].isoformat(), "t1": g.index[-1].isoformat(), "side": g["side"].iat[0], "n": int(len(g)),
+                    "minutes": round((g.index[-1] - g.index[0]).total_seconds() / 60, 1), "max_dev": round(float(g["dev"].max()), 2),
+                    "y_ext": round(float(g["y"].max() if g["side"].iat[0] == "above" else g["y"].min()), 2)})
+    out.sort(key=lambda r: -r["max_dev"])
+    return sorted(out[:max_runs], key=lambda r: r["t0"])
 
 
 def metrics(e: pd.DataFrame, tol: float = TOL) -> list[dict]:

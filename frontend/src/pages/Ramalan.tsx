@@ -434,5 +434,7 @@ function fcReport(res: any, well: any) {
   const wn = well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : "";
   const sec = res.cfg?.hole_size ? ` · ${res.cfg.hole_size}"` : "";
   return { title: t("Prediksi ECD"), sub: t("{p0}{p1} · mulai {p2} → {p3} ({p4} ft → {p5} ft)", { p0: wn, p1: sec, p2: wib(res.t_cut, true), p3: wib(s.end, true), p4: ft(s.md_start), p5: ft(s.md_end) }), kpis, option,
-    foot: t("Model {p0} · PPFG {p1} · rentang P10–P90 = ketidakpastian model", { p0: res.model?.name || "—", p1: res.ppfg ? `v${res.ppfg.version} (${res.ppfg.status})` : "—" }) };
+    // klien 24 Des: pita = sebaran galat empiris uji mundur (bukan ketidakpastian internal model)
+    foot: t("Model {p0} · PPFG {p1}", { p0: res.model?.name || "—", p1: res.ppfg ? `v${res.ppfg.version} (${res.ppfg.status})` : "—" })
+      + (res.window?.band ? " · " + t("rentang P10–P90 empiris: uji mundur {p0} ramalan di {p1} sumur, ±{p2}% PWD di dalamnya", { p0: res.window.band.cuts, p1: res.window.band.wells, p2: res.window.band.coverage }) : "") };
 }

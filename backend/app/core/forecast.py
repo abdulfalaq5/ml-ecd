@@ -396,22 +396,31 @@ def _summary(tl: pd.DataFrame, ref: Reference) -> dict:
     return s
 
 
-# P10/P90 selisih (ECD terukur − ramalan) per jam ke depan, ppg. Uji mundur 12 Des 2026: 157 jam mulai di 12 sumur yang TIDAK
-# melatih model v10, 12 jam ke depan, bobot sama per sumur. Cakupan saat satu sumur ditahan: rata-rata 78% (target 80%;
-# terendah KB 579 49%). Rencana di uji itu = rencana kasar dari data asli, jadi pita tidak mencakup perubahan rencana.
-BAND_H = (0.5, 2.0, 4.5, 9.0)
-BAND_P10 = (-0.13, -0.16, -0.17, -0.19)
-BAND_P90 = (0.25, 0.35, 0.39, 0.46)
-BAND_INFO = {"cuts": 157, "wells": 12, "coverage": 78, "max_h": 12}
+# P10/P90 selisih (ECD terukur − ramalan) per jam ke depan, ppg. Uji mundur 22 Des 2026 (klien 24 Des: pita keyakinan):
+# 1.160 jam mulai di 28 sumur yang TIDAK melatih model v10, tiap 2 jam, horizon 4 jam, skenario rencana per jam dari data
+# aktual, kalibrasi bias 60 mnt dibekukan; bobot sama per sumur. Cakupan saat satu sumur ditahan: rata-rata 79% (target
+# 80%; terendah BNKO 565 14%, MINAS 2203 57%, BEKA 0259 70%). Pita 12 Des (157 jam, 12 sumur) mencakup 85% data ini, jadi
+# selaras; titik 9 jam masih dari uji 12 Des (horizon 12 jam). Rencana di uji = rencana kasar dari data asli: pita tidak
+# mencakup perubahan rencana (MW naik, dll).
+BAND_H = (0.15, 0.5, 1.0, 1.5, 2.0, 3.0, 3.75, 9.0)
+BAND_P10 = (-0.16, -0.15, -0.16, -0.16, -0.18, -0.18, -0.18, -0.19)
+BAND_P90 = (0.16, 0.23, 0.29, 0.32, 0.33, 0.36, 0.36, 0.46)
+BAND_INFO = {"cuts": 1160, "wells": 28, "coverage": 79, "max_h": 12, "measured_h": 4}
 PSI = 0.052
+
+
+def band_offsets(h) -> tuple[np.ndarray, np.ndarray]:
+    """Geseran P10 / P90 (ppg) terhadap ramalan pada `h` jam sesudah jam mulai."""
+    h = np.asarray(h, dtype=float)
+    return np.interp(h, BAND_H, BAND_P10), np.interp(h, BAND_H, BAND_P90)
 
 
 def add_band(tl: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFrame:
     """Rentang empiris P10–P90 ECD sirkulasi. Batas bawah tidak di bawah MW (rugi gesek ≥ 0)."""
-    h = (tl.index - t0).total_seconds().to_numpy(float) / 3600
+    lo, hi = band_offsets((tl.index - t0).total_seconds().to_numpy(float) / 3600)
     e = tl["ecd_circ_all"]
-    tl["ecd_p10"] = np.maximum(e + np.interp(h, BAND_H, BAND_P10), np.minimum(tl["mw"], e))
-    tl["ecd_p90"] = e + np.interp(h, BAND_H, BAND_P90)
+    tl["ecd_p10"] = np.maximum(e + lo, np.minimum(tl["mw"], e))
+    tl["ecd_p90"] = e + hi
     return tl
 
 
