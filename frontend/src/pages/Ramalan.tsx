@@ -133,7 +133,7 @@ export default function Ramalan() {
 
       {init && (
         <div className="card" style={{ marginBottom: 12 }}>
-          <h3>{t("Rencana operasi")}{" "}<span className="muted small">{t("· total")}{" "}{n(totalH, 1)}{" "}{t("jam · acuan 1 jam sebelum jam mulai: flow")}{" "}{n(init.reference.flow, 0)}{" "}{t("gpm, RPM")}{" "}{n(init.reference.rpm, 0)}{t(", WOB")}{" "}{n(init.reference.wob, 1)}{" "}{t("klb, ROP")}{" "}{n(init.reference.rop, 0)}{" "}{t("ft/jam, MW")}{" "}{n(init.reference.mw)}{" "}{t("ppg, hole depth")}{" "}{ft(init.reference.hole_md)}{" "}{t("ft")}</span></h3>
+          <h3>{t("Rencana operasi")}{" "}<span className="muted small">{t("· total")}{" "}{n(totalH, 1)}{" "}{t("jam · acuan 1 jam sebelum jam mulai: flow")}{" "}{n(init.reference.flow, 0)}{" "}{t("gpm, RPM")}{" "}{n(init.reference.rpm, 0)}{t(", WOB")}{" "}{n(init.reference.wob, 1)}{" "}{t("klb, ROP")}{" "}{n(init.reference.rop, 0)}{" "}{t("ft/jam")}{init.reference.rop_cut != null ? <>{" "}{t("(rata-rata termasuk jeda bor {p0} ft/jam = muatan cutting acuan)", { p0: n(init.reference.rop_cut, 0) })}</> : null}{t(", MW")}{" "}{n(init.reference.mw)}{" "}{t("ppg, hole depth")}{" "}{ft(init.reference.hole_md)}{" "}{t("ft")}</span></h3>
           <div style={{ overflowX: "auto" }}>
             <table className="plan">
               <thead><tr><th>#</th><th>{t("Operasi")}</th><th>{t("Jam")}</th><th>{t("Target MD (ft)")}</th><th>{t("Flow (gpm)")}</th><th>{t("RPM")}</th><th>{t("WOB (klb)")}</th><th>{t("ROP (ft/jam)")}</th><th>{t("MW (ppg)")}</th><th /></tr></thead>

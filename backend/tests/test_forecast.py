@@ -257,3 +257,29 @@ def test_pwd_by_depth_bins_on_bottom_only():
     assert abs(r["med"][3] - 9.6) < 0.11 and r["p90"][3] >= r["p10"][3]
     assert r["last"]["md"] == round(bit[-21] - 82) and r["offset"] == 82
     assert pwd_by_depth(h, offset=82, top=5000) is None
+
+
+def test_cuttings_reference_is_time_average_and_ignores_rop_spike():
+    """Klien 24 Des (BEKA 0259 07:27): ROP acuan dari satu sampel 30 dtk saat pompa baru naik (ROP 432, flow 265 dari
+    703 gpm) membuat cutting acuan semu → rencana ROP 115 meramal ECD turun 0,44 ppg padahal PWD tetap."""
+    hist = rig_frame(rop=60.0)
+    ref = fc.reference(hist, fake_predict)
+    assert ref.rop == pytest.approx(60) and ref.rop_cut == pytest.approx(60)      # bor terus (sambungan = pompa mati)
+    half = hist.index >= hist.index[-1] - pd.Timedelta(minutes=30)               # 30 mnt terakhir sirkulasi saja
+    h2 = hist.copy()
+    h2.loc[half, "rop"] = 0.0
+    r2 = fc.reference(h2, fake_predict)
+    assert r2.rop == pytest.approx(60) and r2.rop_cut == pytest.approx(60 * 29 / 60, rel=0.15)
+    circ = hist.copy()
+    circ["rop"] = 0.0
+    i = circ.index[-20]
+    circ.loc[i, ["rop", "flow_in", "wob"]] = [432.0, 265.0, 64.0]               # satu sampel lonjakan
+    r3 = fc.reference(circ, fake_predict)
+    assert r3.rop == 0 and r3.rop_cut == 0
+    tl = fc.forecast(circ, [{"op": "drill", "hours": 1, "rop": 115}], fake_predict, SURVEY, connections=False, both=False, ref=r3)["timeline"]
+    assert tl["d_cut"].min() >= -1e-9 and tl["d_cut"].iloc[-1] > 0                # cutting bertambah, tidak berkurang
+    old = fc.reference(circ, fake_predict, {"ref_rop_mode": "orig"})
+    assert old.rop == pytest.approx(432) and np.isnan(old.rop_cut)
+    assert fc.hold_plan(r2, 4) == [{"op": "drill", "hours": 4, "rop": round(r2.rop_cut, 1)}]
+    assert fc.hold_plan(r3, 4) == [{"op": "circ", "hours": 4}] and fc.hold_plan(old, 4)[0]["op"] == "drill"
+    assert r3.public()["rop_cut"] == 0 and old.public()["rop_cut"] is None

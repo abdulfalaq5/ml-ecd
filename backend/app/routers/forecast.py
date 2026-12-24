@@ -84,7 +84,7 @@ def init(wid: int, t_cut: str | None = None, hours: float = 6, db: Session = Dep
         plan = fc.plan_from_actual(actual)
         src = "data aktual sesudah jam mulai (rencana kasar per jam)"
     else:
-        plan = [{"op": "drill" if ref.rop > 0 else "circ", "hours": hours}]
+        plan = fc.hold_plan(ref, hours)
         src = "parameter acuan 1 jam terakhir"
     cs = fc.connection_stats(hist)
     sect = sec.section_at(w.sections, ref.hole_md, c)

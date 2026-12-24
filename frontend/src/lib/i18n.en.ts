@@ -969,7 +969,6 @@ export const EN: Record<string, string> = {
   "ft di atas dasar.": "ft off bottom.",
   "ft) sejak": "ft) since",
   "ft/jam saat bergerak": "ft/h while moving",
-  "ft/jam, MW": "ft/h, MW",
   "ganti password": "change password",
   "hanya bila suatu file jelas ditulis dalam UTC (waktu yang membawa Z / +07:00 selalu dibaca sesuai offset). Folder inbox:": "only when a file is clearly written in UTC (times carrying Z / +07:00 are always read by their offset). Inbox folder:",
   "hanya inferensi.": "inference only.",
@@ -1815,4 +1814,7 @@ export const EN: Record<string, string> = {
   "{p0} PWD dalam pita P10–P90": "{p0} of PWD inside the P10–P90 band",
   "{p0} periode di luar pita": "{p0} periods outside the band",
   "lonjakan tidak wajar (≥ 1,5 ppg dari pita): kemungkinan bacaan PWD bermasalah": "implausible spike (≥ 1.5 ppg beyond the band): PWD reading likely faulty",
+  // klien 24 Des: muatan cutting acuan rata-rata waktu
+  ", MW": ", MW",
+  "(rata-rata termasuk jeda bor {p0} ft/jam = muatan cutting acuan)": "(average incl. drilling pauses {p0} ft/h = reference cuttings load)",
 };

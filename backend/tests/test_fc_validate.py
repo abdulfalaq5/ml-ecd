@@ -97,4 +97,4 @@ def test_snapshot_band_and_anomalies():
     assert [x["side"] for x in a] == ["below", "above"] and [x["n"] for x in a] == [20, 40]
     assert a[1]["max_dev"] == round(10.2 - 9.6 - float(fc.band_offsets([4.0])[1][0]), 2) and a[1]["y_ext"] == 10.2
     assert len(r["outside"]["t"]) == 61 and r["summary"]["in_band"] == round(1 - 61 / 600, 3)
-    assert r["band"]["wells"] == 28
+    assert r["band"]["wells"] == 30

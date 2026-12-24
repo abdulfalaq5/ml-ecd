@@ -200,7 +200,7 @@ def rolling(df: pd.DataFrame, predict, survey: pd.DataFrame | None, cfg_for, ste
         cs = fc.connection_stats(hist)
         if cs:
             cfg = {**cfg, "every_ft": cs["every_ft"], "off_min": cs["off_min"]}
-        plans = {"actual": fc.plan_from_actual(act), "hold": [{"op": "drill" if ref.rop > 0 else "circ", "hours": horizon_h}]}
+        plans = {"actual": fc.plan_from_actual(act), "hold": fc.hold_plan(ref, horizon_h)}
         row = {"t": t.isoformat(), "last": round(last, 2), "hole_md": round(ref.hole_md, 0) if np.isfinite(ref.hole_md) else None}
         if predict is not None and len(act):
             X = act[fc.FEATURES].fillna(pd.Series(ref.x))

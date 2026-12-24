@@ -47,6 +47,11 @@ DEFAULT_CFG = {
     # semua section: MAE median 12 jam 0,141 (respons sementara) vs 0,156 (hidraulika) → tanpa data klien tidak dipakai.
     "hydraulics": "auto", "pv": None, "yp": None, "casing_id": None, "preset": None,
     "base": "hyd",       # dasar rugi gesek vs kedalaman/MW: "hyd" = hidraulika × kalibrasi; "ml" = ECD ⓥ + koreksi
+    # muatan cutting acuan (klien 24 Des, BEKA 0259 07:27): "mean" = rata-rata ROP selama pompa hidup di jendela kalibrasi
+    # (menit tanpa bor = 0); ROP bor acuan hanya dari ≥ 10 sampel bor dengan flow ≥ 80% flow acuan. Uji mundur 25 Des,
+    # 30 sumur di luar data latih v10, step 2 jam, horizon 4 jam: rencana per jam MAE 0,157 → 0,133 (2–4 jam 0,171 →
+    # 0,143; 21 sumur lebih baik, 1 lebih buruk: BNKO 565), parameter ditahan 0,125 → 0,124. "orig" = cara lama.
+    "ref_rop_mode": "mean", "ref_rop_min_n": 10,
 }
 DEFAULT_TH = {"advisory_margin": 0.5, "warning_margin": 0.25, "critical_margin": 0.0}
 CTRL = ("flow", "rpm", "wob", "rop", "mw")
@@ -75,6 +80,7 @@ class Reference:
     apl: float                       # ECD − MW terukur (median), atau dari model bila tak ada ECD
     bias: float                      # ECD terukur − ECD ⓥ (median)
     n_calib: int                     # jumlah titik ECD terukur untuk koreksi
+    rop_cut: float = float("nan")    # ROP setara muatan cutting di annulus saat kalibrasi (nan = pakai rop)
     x: dict = field(default_factory=dict)     # nilai fitur acuan (median jendela)
     notes: list = field(default_factory=list)
 
@@ -82,7 +88,7 @@ class Reference:
         d = asdict(self)
         d.pop("x")
         d["t0"] = self.t0.isoformat()
-        return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in d.items()}
+        return {k: ((None if np.isnan(v) else round(v, 3)) if isinstance(v, float) else v) for k, v in d.items()}
 
 
 def _med(s: pd.Series, default: float = np.nan) -> float:
@@ -107,7 +113,16 @@ def reference(hist: pd.DataFrame, predict: Predictor | None, cfg: dict | None = 
         raise ValueError("tidak ada data pompa hidup dalam 12 jam sebelum jam mulai; acuan flow tidak bisa ditentukan")
     hcol = "hole_reached" if "hole_reached" in hist else "hole_depth" if "hole_depth" in hist else "bit_depth"
     hole = hist[hcol].dropna()                  # hole_reached: tahan glitch (mis. spike 9.909 ft GW339)
-    drill = win[(win.get("rop", 0) > 0) & (win["state"].isin(["DRILL_ROT", "SLIDE"]) if "state" in win else True)]
+    is_drill = (win.get("rop", 0) > 0) & (win["state"].isin(["DRILL_ROT", "SLIDE"]) if "state" in win else True)
+    drill = win[is_drill]
+    mean_mode = cfg.get("ref_rop_mode", "mean") == "mean"
+    full = win["flow_in"] >= 0.8 * _med(win["flow_in"])
+    if mean_mode:
+        # dulu satu sampel 30 dtk saat pompa baru naik (BEKA 0259 24 Des 07:13: flow 265 dari 703 gpm, ROP 432, WOB 64,
+        # sesudah hole depth melompat 1.828 → 1.896 ft) menjadi ROP acuan → cutting acuan semu, ramalan turun 0,44 ppg
+        drill = win[is_drill & full]
+        if len(drill) < cfg.get("ref_rop_min_n", 10):
+            drill = win.iloc[0:0]
     mw = _med(hist["mw"].tail(20))
     if np.isnan(mw):
         raise ValueError("MW (Rec 04) kosong; ramalan butuh MW")
@@ -118,6 +133,10 @@ def reference(hist: pd.DataFrame, predict: Predictor | None, cfg: dict | None = 
         mw=mw, flow=_med(win["flow_in"]), rpm=_med(win.get("rpm", pd.Series(dtype=float)), 0.0),
         wob=_med(drill.get("wob", pd.Series(dtype=float)), _med(win.get("wob", pd.Series(dtype=float)), 0.0)),
         rop=_med(drill.get("rop", pd.Series(dtype=float)), 0.0), apl=np.nan, bias=0.0, n_calib=0, x=x, notes=notes)
+    if mean_mode:
+        # cutting di annulus saat PWD dikalibrasi ≈ rata-rata pembentukannya: ROP selama pompa hidup penuh, menit tanpa bor = 0
+        r = win["rop"].where(is_drill & full, 0.0).fillna(0.0) if "rop" in win else pd.Series(0.0, index=win.index)
+        ref.rop_cut = float(r[full].mean()) if full.any() else 0.0
     # koreksi dari ECD terukur (bukan nilai beku)
     e = win["ecd"].where(win["ecd"].between(7, 20)) if "ecd" in win else pd.Series(np.nan, index=win.index)
     stale = win["ecd_stale"] if "ecd_stale" in win else stale_ecd_mask(hist).reindex(win.index)
@@ -316,7 +335,7 @@ def evaluate(tl: pd.DataFrame, ref: Reference, predict: Predictor | None, survey
     # lubang 12-1/4" asli lonjakan ECD dari perubahan ROP 2× terlalu besar (MAE 0,167 → 0,253 ppg)
     ch = cfg.get("cut_hole_size") or cfg["hole_size"]
     cut = _cuttings_ppg(out["rop"], q, ch, out["mw"], cfg["transport"]) \
-        - _cuttings_ppg(np.full(len(out), ref.rop), np.full(len(out), ref.flow), ch, out["mw"], cfg["transport"])
+        - _cuttings_ppg(np.full(len(out), ref.rop_cut if np.isfinite(ref.rop_cut) else ref.rop), np.full(len(out), ref.flow), ch, out["mw"], cfg["transport"])
     a = min(1.0, cfg["step_s"] / 60 / cfg["cut_tau_min"])
     lag = np.zeros(len(cut))
     for i in range(len(cut)):                 # cutting menumpuk / terangkat bertahap (≈ waktu bottoms-up)
@@ -396,16 +415,17 @@ def _summary(tl: pd.DataFrame, ref: Reference) -> dict:
     return s
 
 
-# P10/P90 selisih (ECD terukur − ramalan) per jam ke depan, ppg. Uji mundur 22 Des 2026 (klien 24 Des: pita keyakinan):
-# 1.160 jam mulai di 28 sumur yang TIDAK melatih model v10, tiap 2 jam, horizon 4 jam, skenario rencana per jam dari data
-# aktual, kalibrasi bias 60 mnt dibekukan; bobot sama per sumur. Cakupan saat satu sumur ditahan: rata-rata 79% (target
-# 80%; terendah BNKO 565 14%, MINAS 2203 57%, BEKA 0259 70%). Pita 12 Des (157 jam, 12 sumur) mencakup 85% data ini, jadi
-# selaras; titik 9 jam masih dari uji 12 Des (horizon 12 jam). Rencana di uji = rencana kasar dari data asli: pita tidak
-# mencakup perubahan rencana (MW naik, dll).
+# P10/P90 selisih (ECD terukur − ramalan) per jam ke depan, ppg. Uji mundur 25 Des 2026 sesudah muatan cutting acuan
+# rata-rata waktu (ref_rop_mode "mean"): 1.222 jam mulai di 30 sumur yang TIDAK melatih model v10, tiap 2 jam, horizon
+# 4 jam, skenario rencana per jam dari data aktual; bobot sama per sumur. Median selisih ±0,02 (dulu ramalan cenderung
+# terlalu rendah: pita 22 Des −0,18/+0,33 di 2 jam). Cakupan saat satu sumur ditahan: rata-rata 80% (target 80%;
+# terendah BNKO 565 38%, BLSO-717 52%). Titik 9 jam = titik 3,75 jam × rasio pelebaran 4,5 → 9 jam uji 12 Des
+# (P10 ×1,12, P90 ×1,18): belum diuji langsung. Rencana di uji = rencana kasar dari data asli: pita tidak mencakup
+# perubahan rencana (MW naik, dll).
 BAND_H = (0.15, 0.5, 1.0, 1.5, 2.0, 3.0, 3.75, 9.0)
-BAND_P10 = (-0.16, -0.15, -0.16, -0.16, -0.18, -0.18, -0.18, -0.19)
-BAND_P90 = (0.16, 0.23, 0.29, 0.32, 0.33, 0.36, 0.36, 0.46)
-BAND_INFO = {"cuts": 1160, "wells": 28, "coverage": 79, "max_h": 12, "measured_h": 4}
+BAND_P10 = (-0.17, -0.17, -0.18, -0.20, -0.21, -0.22, -0.22, -0.24)
+BAND_P90 = (0.14, 0.14, 0.17, 0.19, 0.20, 0.22, 0.23, 0.27)
+BAND_INFO = {"cuts": 1222, "wells": 30, "coverage": 80, "max_h": 12, "measured_h": 4}
 PSI = 0.052
 
 
@@ -573,6 +593,14 @@ def forecast(hist: pd.DataFrame, plan: list[dict], predict: Predictor | None = N
 
 
 # ------------------------------------------------------------------ uji mundur
+
+def hold_plan(ref: Reference, hours: float) -> list[dict]:
+    """Rencana 'lanjut seperti 1 jam terakhir'. Dengan muatan cutting acuan rata-rata waktu (rop_cut), ROP rencana =
+    rop_cut supaya pola bor-berhenti yang sama tidak terbaca sebagai cutting bertambah."""
+    if np.isfinite(ref.rop_cut):
+        return [{"op": "drill", "hours": hours, "rop": round(ref.rop_cut, 1)}] if ref.rop_cut > 0.5 else [{"op": "circ", "hours": hours}]
+    return [{"op": "drill" if ref.rop > 0 else "circ", "hours": hours}]
+
 
 def plan_from_actual(actual: pd.DataFrame, chunk_h: float = 1.0) -> list[dict]:
     """Rencana kasar dari data yang sebenarnya terjadi (per `chunk_h` jam): untuk uji mundur & isian awal form."""
