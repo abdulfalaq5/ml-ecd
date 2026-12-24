@@ -278,7 +278,7 @@ def _shoe_label(w, shoe: float | None) -> str:
 
 # ---- klien 24 Des: kurva acuan T&D (Excel SLB / Halliburton / WellPlan) di grafik hookload vs depth ----
 TND_OPS = ("TOH", "TIH", "ROB")
-TND_MAX_PER_WELL = 20
+TND_MAX_PER_WELL = 50
 
 
 def _tnd_out(r: TndRef) -> dict:
@@ -322,6 +322,58 @@ async def upload_tnd(wid: int, file: UploadFile = File(...), db: Session = Depen
     db.add(r)
     nm = sum(1 for c in p["curves"] if c["kind"] == "model")
     audit(db, u.username, "tnd_upload", f"{w.name}: {name} ({nm} kurva model, {len(p['curves']) - nm} data aktual)")
+    db.commit()
+    db.refresh(r)
+    return _tnd_out(r)
+
+
+class TripRefIn(BaseModel):
+    dir: str
+    start: str
+    end: str | None = None
+    name: str = ""
+    points: list[list[float]]
+
+
+def trip_ref_curve(body: TripRefIn) -> tuple[dict, dict]:
+    """Klien 25 Des: garis pick-up (TOH) / slack-off (TIH) satu trip hasil Paningal disimpan sebagai acuan (road map) trip
+    berikutnya. Titik = [MD ft, hookload klb] per stand (median bergulir), diurutkan MD; nilai di luar rentang wajar ditolak."""
+    d = body.dir.upper()
+    if d not in ("TOH", "TIH"):
+        raise HTTPException(400, "Arah trip harus TOH atau TIH")
+    if _t(body.start) is None:
+        raise HTTPException(400, "Jam mulai trip tidak valid")
+    pts = sorted({round(float(p[0]), 1): round(float(p[1]), 2) for p in body.points
+                  if len(p) == 2 and all(isinstance(v, (int, float)) and v == v for v in p)
+                  and 0 <= p[0] <= tnd_excel.MD_MAX and 0 <= p[1] <= tnd_excel.KLB_MAX}.items())
+    if len(pts) < 2:
+        raise HTTPException(400, "Garis trip minimal 2 stand dengan hookload")
+    if len(pts) > 5000:
+        raise HTTPException(400, "Garis trip maksimal 5.000 titik")
+    name = (body.name or f"{d} {body.start[:16]}").strip()[:200]
+    curve = {"kind": "ref", "op": d, "ff": None, "ff_csg": None, "label": name, "pts": [list(x) for x in pts]}
+    meta = {"kind": "trip", "dir": d, "start": _t(body.start).isoformat(), "end": _t(body.end).isoformat() if body.end and _t(body.end) else None,
+            "md_min": pts[0][0], "md_max": pts[-1][0], "n": len(pts)}
+    return curve, meta
+
+
+@router.post("/wells/{wid}/tnd/trip")
+def save_trip_ref(wid: int, body: TripRefIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    """Simpan garis trip Paningal sebagai acuan. Trip yang sama (arah + jam mulai) disimpan ulang = diganti."""
+    w = _well(db, wid)
+    curve, meta = trip_ref_curve(body)
+    old = [r for r in db.scalars(select(TndRef).where(TndRef.well_id == w.id, TndRef.fmt == "paningal")).all()
+           if (r.meta or {}).get("dir") == meta["dir"] and (r.meta or {}).get("start") == meta["start"]]
+    if old:
+        r = old[0]
+        r.name, r.curves, r.meta = curve["label"], [curve], meta
+    else:
+        n = len(db.scalars(select(TndRef.id).where(TndRef.well_id == w.id)).all())
+        if n >= TND_MAX_PER_WELL:
+            raise HTTPException(400, f"Maksimal {TND_MAX_PER_WELL} acuan per sumur; hapus yang lama dulu")
+        r = TndRef(well_id=w.id, name=curve["label"], fmt="paningal", hole_size=None, curves=[curve], meta=meta, offsets={}, created_by=u.username)
+        db.add(r)
+    audit(db, u.username, "tnd_trip_ref", f"{w.name}: {curve['label']} ({meta['n']} stand{', diganti' if old else ''})")
     db.commit()
     db.refresh(r)
     return _tnd_out(r)

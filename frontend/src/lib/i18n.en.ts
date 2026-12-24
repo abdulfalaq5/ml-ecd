@@ -1817,4 +1817,13 @@ export const EN: Record<string, string> = {
   // klien 24 Des: muatan cutting acuan rata-rata waktu
   ", MW": ", MW",
   "(rata-rata termasuk jeda bor {p0} ft/jam = muatan cutting acuan)": "(average incl. drilling pauses {p0} ft/h = reference cuttings load)",
+  // klien 25 Des: trip Paningal sebagai acuan trip berikutnya
+  "Trip tersimpan sebagai acuan ({p0} stand).": "Trip saved as reference ({p0} stands).",
+  "acuan trip {p0}": "reference trip {p0}",
+  "Acuan trip sebelumnya": "Previous trip reference",
+  "Otomatis (trip tersimpan terakhir, arah sama)": "Automatic (latest saved trip, same direction)",
+  "Pilih satu trip di menu kanan atas dulu": "Pick one trip in the top-right menu first",
+  "Simpan trip ini sebagai acuan": "Save this trip as reference",
+  "Hapus acuan trip": "Delete trip reference",
+  "Acuan trip sebelumnya: garis abu tebal = pick-up / slack-off trip yang disimpan dengan tombol Simpan trip ini sebagai acuan (road map untuk trip berikutnya). Beberapa trip sekaligus: trip terbaru tebal, trip lebih lama pudar.": "Previous trip reference: thick grey line = pick-up / slack-off of a trip saved with the Save this trip as reference button (road map for the next trip). Several trips at once: newest trip bold, older trips faded.",
 };

@@ -64,3 +64,17 @@ def test_not_tnd_file():
         tnd_excel.parse(_book({"Sheet": [("MD", "Inc"), (100, 1)]}), "survey.xlsx")
     with pytest.raises(ValueError, match="bukan file Excel"):
         tnd_excel.parse(b"not excel", "x.xlsx")
+
+
+def test_trip_ref_curve_cleans_points():
+    """Klien 25 Des: garis trip Paningal sebagai acuan trip berikutnya; titik diurutkan, duplikat MD & nilai aneh dibuang."""
+    from fastapi import HTTPException
+    from app.routers.trips import TripRefIn, trip_ref_curve
+    c, m = trip_ref_curve(TripRefIn(dir="toh", start="2026-12-21T05:41:00+07:00", name="TOH 21 Des",
+                                    points=[[1592, 95.4], [504, 67.0], [943, 87.1], [943, 87.2], [800, -5], [700, float("nan")]]))
+    assert c["kind"] == "ref" and c["op"] == "TOH" and c["pts"] == [[504.0, 67.0], [943.0, 87.2], [1592.0, 95.4]]
+    assert m["dir"] == "TOH" and m["md_min"] == 504 and m["md_max"] == 1592 and m["n"] == 3 and m["start"].startswith("2026-12-20T22:41")
+    with pytest.raises(HTTPException):
+        trip_ref_curve(TripRefIn(dir="UP", start="2026-12-21T05:41:00Z", points=[[1, 2], [3, 4]]))
+    with pytest.raises(HTTPException):
+        trip_ref_curve(TripRefIn(dir="TIH", start="2026-12-21T05:41:00Z", points=[[1, 2]]))
