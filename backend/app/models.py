@@ -319,3 +319,20 @@ class ForecastSnapshot(Base):
     score: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # diisi saat PWD sesudah jam mulai tersedia
     created_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TndRef(Base):
+    """Klien 24 Des: kurva acuan Torque & Drag dari Excel (SLB / Halliburton / WellPlan) untuk grafik hookload vs depth.
+    curves = [{kind: model|drill|trip, op: TOH|TIH|ROB|PU|SO|ROT, ff, ff_csg, label, pts: [[md, klb], ...]}];
+    offsets = geseran model ke sensor rig per operasi (klb), awalnya dari baris Calibrate WellPlan bila ada."""
+    __tablename__ = "tnd_refs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    fmt: Mapped[str] = mapped_column(String(16), default="")
+    hole_size: Mapped[float | None] = mapped_column(Float, nullable=True)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)       # well (nama di file), calibrate, md_min, md_max
+    curves: Mapped[list] = mapped_column(JSON, default=list)
+    offsets: Mapped[dict] = mapped_column(JSON, default=dict)    # {TOH, TIH, ROB}
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

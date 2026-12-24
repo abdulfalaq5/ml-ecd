@@ -44,6 +44,10 @@ DEFAULTS = {
     # 66 → 110,9 klb) bukan overpull; pick-up stabil 88–89 klb mulai block ±11 ft. Gerak x ft pertama tiap segmen
     # out-of-slip tidak dihitung untuk pick-up / slack-off dan max / min (cara baca di lapangan)
     "breakover_ft": 6.0,
+    # klien 24 Des: pick-up / slack-off dibaca seperti di lapangan, saat block berjalan 6–20 ft (sesudah break-over);
+    # median jendela ini = garis pick-up / slack-off. Max / min tetap dari seluruh gerak stand (tight spot bisa di mana saja).
+    # Kurang dari move_min_n sampel di jendela → median seluruh gerak stand.
+    "pu_win_ft": 20.0,
     "hk_base_n": 5,             # median pick-up / slack-off = median bergulir 5 stand (urut kedalaman) di trip yang sama
     "off_bottom_ft": 100.0,     # bit minimal sejauh ini di atas dasar lubang
     "slip_margin_klb": 15.0,    # ambang in-slip = berat block + x (maks; string ringan memakai ½ berat string)
@@ -145,7 +149,8 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     trav = (d["bit_depth"] - d["bit_depth"].groupby(g).transform("first")).abs()
     past = trav >= p.get("breakover_ft", 0.0)
     hk_up, hk_dn = hk.where((vb < -m) & (vf < -m) & past), hk.where((vb > m) & (vf > m) & past)
-    grp = d.assign(ins=ins, off=off, hk=hk, t=t, hk_up=hk_up, hk_dn=hk_dn).groupby(g)
+    win = trav <= p.get("pu_win_ft", np.inf)
+    grp = d.assign(ins=ins, off=off, hk=hk, t=t, hk_up=hk_up, hk_dn=hk_dn, w_up=hk_up.where(win), w_dn=hk_dn.where(win)).groupby(g)
     seg = pd.DataFrame({
         "a": grp["t"].first(), "b": grp["t"].last(), "ins": grp["ins"].first(),
         "bit0": grp["bit_depth"].first(), "bit1": grp["bit_depth"].last(),
@@ -153,6 +158,7 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
         "off": grp["off"].mean() > 0.9, "hk": grp["hk"].median(), "flow": grp["flow_in"].median(),
         "up_med": grp["hk_up"].median(), "up_max": grp["hk_up"].max(), "up_n": grp["hk_up"].count(),
         "dn_med": grp["hk_dn"].median(), "dn_min": grp["hk_dn"].min(), "dn_n": grp["hk_dn"].count(),
+        "wup_med": grp["w_up"].median(), "wup_n": grp["w_up"].count(), "wdn_med": grp["w_dn"].median(), "wdn_n": grp["w_dn"].count(),
     })
     # durasi: sampai sampel pertama segmen berikutnya (bila bersambung), jadi tidak bergantung resolusi
     nxt = seg["a"].shift(-1)
@@ -197,7 +203,9 @@ def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
         tih = r["dbit"] > 0
         mv_n = int(r["dn_n"] if tih else r["up_n"])
         mv_ok = mv_n >= p["move_min_n"]
-        rows.append({"hk_mv": round(float(r["dn_med"] if tih else r["up_med"]), 1) if mv_ok else None,
+        w_ok = (r["wdn_n"] if tih else r["wup_n"]) >= p["move_min_n"]
+        med = (r["wdn_med"] if tih else r["wup_med"]) if w_ok else (r["dn_med"] if tih else r["up_med"])
+        rows.append({"hk_mv": round(float(med), 1) if mv_ok else None,
                      "hk_ext": round(float(r["dn_min"] if tih else r["up_max"]), 1) if mv_ok else None, "hk_n": mv_n,
                      "t": r["a"], "t_in": prev["a"] if in_s is not None else None, "dir": "TIH" if tih else "TOH",
                      "md": float(r["bit1"]), "ft": round(abs(float(r["bit1"]) - md0), 1), "in_s": in_s, "out_s": float(r["dur"]),

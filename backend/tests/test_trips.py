@@ -204,8 +204,8 @@ def test_rolling_line_starts_at_first_stand():
     assert r["stands"][0]["jph_roll"] is not None
 
 
-def _stands_df(df):
-    r = tp.analyze(df)
+def _stands_df(df, params=None):
+    r = tp.analyze(df, params)
     return pd.DataFrame(r["stands"]), r
 
 
@@ -268,3 +268,21 @@ def test_breakover_peak_not_overpull():
     st, r = _stands_df(df)
     s = st[st["trip"] >= 0]
     assert s["hk_xs"].max() < 2 and s["hk_mv"].median() == pytest.approx(STRING, abs=1)
+
+
+def test_pickup_read_in_block_window():
+    """Klien 24 Des: pick-up dibaca saat block berjalan 6–20 ft; sisa gerak stand (lebih berat) hanya masuk max."""
+    df = synth_trip("TOH", n_stands=12, start_md=5000.0)
+    up = (df["bit_depth"].diff() < 0).to_numpy()
+    starts = [i for i in range(1, len(df)) if up[i] and not up[i - 1]]
+    for i in starts:   # gerak > ±21 ft: +4 klb
+        j = i + 11
+        while j < len(df) and up[j]:
+            df.iloc[j, df.columns.get_loc("hookload")] = STRING + 4
+            j += 1
+    st, _ = _stands_df(df)
+    s = st[st["trip"] >= 0]
+    assert s["hk_mv"].median() == pytest.approx(STRING, abs=0.5)
+    assert s["hk_ext"].median() == pytest.approx(STRING + 4, abs=0.5)
+    st2, _ = _stands_df(df, {"pu_win_ft": 1e9})                   # tanpa jendela: median seluruh gerak
+    assert st2[st2["trip"] >= 0]["hk_mv"].median() == pytest.approx(STRING + 4, abs=0.5)

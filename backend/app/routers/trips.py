@@ -18,7 +18,8 @@ from ..core import trip_bench as tb
 from ..core.data import load_survey, load_time, time_range
 from ..ingest.parser import min_curvature
 from ..db import get_db
-from ..models import Setting, TripLabel, User
+from ..ingest import tnd_excel
+from ..models import Setting, TndRef, TripLabel, User
 from ..security import audit, current_user, require
 from .monitor import _t, _well
 
@@ -273,3 +274,82 @@ def _shoe_label(w, shoe: float | None) -> str:
         return "shoe"
     near = [x for x in wbg.shoes(getattr(w, "geometry", None), getattr(w, "sections", None), w.shoe_md) if abs(x["md"] - shoe) <= wbg.SHOE_TOL_FT and x["od"]]
     return near[0]["label"] if near else "shoe"
+
+
+# ---- klien 24 Des: kurva acuan T&D (Excel SLB / Halliburton / WellPlan) di grafik hookload vs depth ----
+TND_OPS = ("TOH", "TIH", "ROB")
+TND_MAX_PER_WELL = 20
+
+
+def _tnd_out(r: TndRef) -> dict:
+    return {"id": r.id, "name": r.name, "fmt": r.fmt, "hole_size": r.hole_size, "meta": r.meta or {}, "curves": r.curves or [],
+            "offsets": {k: float((r.offsets or {}).get(k) or 0.0) for k in TND_OPS}, "created_by": r.created_by,
+            "created_at": r.created_at.isoformat() if r.created_at else None}
+
+
+def _tnd(db: Session, wid: int, rid: int) -> TndRef:
+    r = db.get(TndRef, rid)
+    if r is None or r.well_id != wid:
+        raise HTTPException(404, "Acuan T&D tidak ditemukan")
+    return r
+
+
+@router.get("/wells/{wid}/tnd")
+def list_tnd(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    w = _well(db, wid)
+    rows = db.scalars(select(TndRef).where(TndRef.well_id == w.id).order_by(TndRef.id.desc())).all()
+    return {"items": [_tnd_out(r) for r in rows]}
+
+
+@router.post("/wells/{wid}/tnd")
+async def upload_tnd(wid: int, file: UploadFile = File(...), db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    """Baca Excel T&D dan simpan sebagai acuan sumur ini. Offset awal = baris Calibrate WellPlan (bila ada), selain itu 0."""
+    w = _well(db, wid)
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, "File T&D maksimal 10 MB")
+    n = len(db.scalars(select(TndRef.id).where(TndRef.well_id == w.id)).all())
+    if n >= TND_MAX_PER_WELL:
+        raise HTTPException(400, f"Maksimal {TND_MAX_PER_WELL} acuan T&D per sumur; hapus yang lama dulu")
+    name = (file.filename or "tnd.xlsx").rsplit("/", 1)[-1][:200]
+    try:
+        p = tnd_excel.parse(content, name)
+    except ValueError as e:
+        raise HTTPException(400, f"T&D tidak terbaca: {e}") from None
+    r = TndRef(well_id=w.id, name=name, fmt=p["fmt"] or "", hole_size=p["hole_size"], curves=p["curves"],
+               meta={"well": p["well"], "calibrate": p["calibrate"], "md_min": p["md_min"], "md_max": p["md_max"]},
+               offsets={k: float(p["calibrate"].get(k, 0.0)) for k in TND_OPS}, created_by=u.username)
+    db.add(r)
+    nm = sum(1 for c in p["curves"] if c["kind"] == "model")
+    audit(db, u.username, "tnd_upload", f"{w.name}: {name} ({nm} kurva model, {len(p['curves']) - nm} data aktual)")
+    db.commit()
+    db.refresh(r)
+    return _tnd_out(r)
+
+
+class TndIn(BaseModel):
+    offsets: dict
+
+
+@router.put("/wells/{wid}/tnd/{rid}")
+def put_tnd(wid: int, rid: int, body: TndIn, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    w = _well(db, wid)
+    r = _tnd(db, w.id, rid)
+    off = {}
+    for k in TND_OPS:
+        v = body.offsets.get(k)
+        off[k] = 0.0 if v in (None, "") else _num(v, -100, 100, f"Offset {k}")
+    r.offsets = off
+    audit(db, u.username, "tnd_offset", f"{w.name}: {r.name} " + ", ".join(f"{k} {v:+g}" for k, v in off.items()))
+    db.commit()
+    return _tnd_out(r)
+
+
+@router.delete("/wells/{wid}/tnd/{rid}")
+def delete_tnd(wid: int, rid: int, db: Session = Depends(get_db), u: User = Depends(require("well_edit"))):
+    w = _well(db, wid)
+    r = _tnd(db, w.id, rid)
+    audit(db, u.username, "tnd_delete", f"{w.name}: {r.name}")
+    db.delete(r)
+    db.commit()
+    return {"ok": True}
