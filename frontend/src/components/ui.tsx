@@ -230,6 +230,15 @@ const UNIT_D: Record<string, number> = { ppg: 2, "kft·lb": 1, klb: 1, bbl: 1 };
 const fx = (v: number, u: string) => fmtN(v, UNIT_D[u] ?? 0);
 function fmtN(v: number, d: number) { return Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); }
 
+/** Satu baris bukti sebagai teks polos (PNG per kejadian); isinya sama dengan <Evidence>. */
+export function factText(f: any) {
+  const sign = (f.d ?? 0) >= 0 ? "+" : "−";
+  let x = `${FACT_K[f.k] ?? f.k} ${fx(f.v, f.unit)}`;
+  x += f.exp != null ? ` ${t("vs")} ${fx(f.exp, f.unit)} ${f.unit} (${FACT_REF[f.ref] ?? f.ref}) ${sign}${fx(Math.abs(f.d), f.unit)}${f.dp != null ? ` (${sign}${Math.abs(f.dp)}%)` : ""}` : ` ${f.unit}`;
+  if (f.pct != null) x += ` · ${t("lebih tinggi dari {p0}% data 6 jam terakhir", { p0: f.pct })}`;
+  return x;
+}
+
 export function Evidence({ d }: { d: any }) {
   const facts: any[] = d.facts || [];
   const rep = d.repeat || {};

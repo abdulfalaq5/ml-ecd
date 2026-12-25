@@ -4,6 +4,7 @@ import { useApp, useFetch } from "../lib/ctx";
 import { ft, n, toLocalInput, wib } from "../lib/fmt";
 import { EChart, Err, Evidence, Level, WellSelect, ZoneTag } from "../components/ui";
 import { buildTracks, CHANNELS, type Track } from "../components/tracks";
+import { EventPngButton } from "../components/eventPng";
 import { t } from "../lib/i18n";
 
 const TRACKS: Track[] = [
@@ -60,7 +61,7 @@ function IncidentSummary({ wellId, onOpen }: { wellId: number; onOpen: (t0: stri
 
 export default function AnalisisAnomali() {
   const [lvl, setLvl] = useState<"warn" | "all">("warn");
-  const { wellId } = useApp();
+  const { wellId, well } = useApp();
   const [t0, setT0] = useState(""); const [t1, setT1] = useState("");
   const [cut, setCut] = useState(100); // % dari jendela
   const [applied, setApplied] = useState<{ t0: string; t1: string; cutoff: string | null }>({ t0: "", t1: "", cutoff: null });
@@ -122,7 +123,7 @@ export default function AnalisisAnomali() {
               <div style={{ maxHeight: 480, overflow: "auto" }}>
                 {shown.map((d: any, i: number) => (
                   <div key={i} className="small" style={{ borderTop: "1px solid #E3E8EE", padding: "6px 0" }}>
-                    <div className="row"><Level v={d.level} /><ZoneTag z={d.zone} /><span className="mono">{wib(d.start)}</span><span className="muted">{d.state}</span></div>
+                    <div className="row"><Level v={d.level} /><ZoneTag z={d.zone} /><span className="mono">{wib(d.start)}</span><span className="muted">{d.state}</span><span className="sp" /><EventPngButton wellId={wellId} well={well?.name} d={d} /></div>
                     <div><b>{t(d.label)}</b>{d.md ? t(" @{p0} ft", { p0: ft(d.md) }) : ""}</div><Evidence d={d} />
                   </div>
                 ))}

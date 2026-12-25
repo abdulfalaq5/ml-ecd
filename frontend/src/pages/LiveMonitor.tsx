@@ -8,12 +8,13 @@ import { buildTracks, CHANNELS, PRESETS } from "../components/tracks";
 import { PHR, PhrLog } from "../components/PhrLog";
 import { DeltaEcd } from "./Overview";
 import { WindowLive } from "../components/windowLive";
+import { EventPngButton } from "../components/eventPng";
 import { t, reasonText } from "../lib/i18n";
 
 const WINDOWS = [["30 mnt", 30], ["1 jam", 60], ["3 jam", 180], ["6 jam", 360], ["12 jam", 720]] as const;
 
 export default function LiveMonitor() {
-  const { wellId } = useApp();
+  const { wellId, well } = useApp();
   const [mode, setMode] = useState<"rt" | "pick">("rt");
   const [win, setWin] = useState(60);
   const [t0, setT0] = useState(""); const [t1, setT1] = useState("");   // rentang yang dimuat
@@ -132,7 +133,7 @@ export default function LiveMonitor() {
                 const k = d.detector + d.start;
                 return (
                   <div key={i} style={{ borderTop: "1px solid #E3E8EE", padding: "8px 0", opacity: ack[k] ? 0.5 : 1 }}>
-                    <div className="row"><Level v={d.level} /><ZoneTag z={d.zone} /><span className="small mono">{wib(d.start)}</span><span className="sp" /><button style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setAck({ ...ack, [k]: true })}>{t("Ack")}</button></div>
+                    <div className="row"><Level v={d.level} /><ZoneTag z={d.zone} /><span className="small mono">{wib(d.start)}</span><span className="sp" /><EventPngButton wellId={wellId} well={well?.name} d={d} /><button style={{ padding: "2px 8px", fontSize: 12 }} onClick={() => setAck({ ...ack, [k]: true })}>{t("Ack")}</button></div>
                     <div className="small" style={{ marginTop: 4 }}><b>{t(d.label)}</b>{d.md ? t(" @{p0} ft", { p0: ft(d.md) }) : ""}</div>
                     <Evidence d={d} />
                   </div>
