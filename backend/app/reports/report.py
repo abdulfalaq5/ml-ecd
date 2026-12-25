@@ -172,7 +172,9 @@ def forecast_summary(db: Session, well: Well, params: dict) -> dict:
                             "rpm": s.rpm, "wob_klb": s.wob if s.op == "drill" else None, "rop_ft_jam": s.rop if s.op == "drill" else None, "mw_ppg": s.mw} for i, s in enumerate(body.plan)],
             "connections": body.connections, "hourly": r["hourly"], "params": params, "window": r["window"], "spp_last": r["spp_last"], "ecd_last": r["ecd_last"],
             "chart": {"t_cut": r["t_cut"], "summary": r["summary"], "timeline": _thin(r["timeline"]), "history": _thin(r["history"]),
-                      "continuous": _thin(r["continuous"]), "actual": _thin(r["actual"]), "profile": r["profile"]}}
+                      "continuous": _thin(r["continuous"]), "actual": _thin(r["actual"]), "profile": r["profile"],
+                      # klien 25 Des: PWD sepanjang section (median per 10 ft) & offset sensor, sama dengan halaman ECD Forecast
+                      "pwd_depth": r.get("pwd_depth"), "pwd_offset": r.get("pwd_offset")}}
 
 
 def forecast_frame(s: dict) -> pd.DataFrame | None:
