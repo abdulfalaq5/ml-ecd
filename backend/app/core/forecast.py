@@ -497,6 +497,45 @@ def fg_ahead(ppfg: pd.DataFrame | None, bit_md: float | None, look_ft: float = 1
             "fg_bit": None if np.isnan(fg_bit) else round(fg_bit, 2), "look_ft": look_ft}
 
 
+def lookahead(tl: pd.DataFrame, ref: "Reference", margin: float = 0.25, bin_ft: float = 10.0) -> dict:
+    """Klien 26 Des ("ECD forecast seperti RSS geosteering"): ramalan otomatis dari parameter saat ini (hold_plan, tanpa
+    sambung pipa) diringkas per kedalaman bit untuk kartu mud weight window realtime, + kapan / di mana P90 pertama kali
+    masuk FG − margin ("mendekati") dan ≥ FG ("menyentuh"). Bit tidak maju (sirkulasi) → satu titik di kedalaman bit."""
+    t = tl[tl["pumps"].fillna(False).astype(bool)] if "pumps" in tl else tl
+    t = t.dropna(subset=["bit_depth", "ecd_circ_all"])
+    if t.empty:
+        return {"empty": True}
+    t0 = ref.t0
+    hrs = (t.index - t0).total_seconds() / 3600.0
+    t = t.assign(_h=hrs, _b=(t["bit_depth"] / bin_ft).round() * bin_ft)
+    g = t.groupby("_b", sort=True)
+    agg = pd.DataFrame({"ecd": g["ecd_circ_all"].median(), "p10": g["ecd_p10"].min(), "p90": g["ecd_p90"].max(),
+                        "fg": g["fg_bit"].min() if "fg_bit" in t else np.nan, "low": g["lower_bit"].max() if "lower_bit" in t else np.nan,
+                        "h": g["_h"].min()})
+    rr = lambda v, nd=2: [None if pd.isna(x) else round(float(x), nd) for x in v]  # noqa: E731
+
+    def first(cond: pd.Series, kind: str) -> dict | None:
+        hit = t[cond.reindex(t.index).fillna(False).astype(bool)]
+        if hit.empty:
+            return None
+        i = hit.index[0]
+        return {"kind": kind, "md": round(float(hit.at[i, "bit_depth"])), "hours": round(float(hit.at[i, "_h"]), 2),
+                "t": i.isoformat(), "dist_ft": round(float(hit.at[i, "bit_depth"] - t["bit_depth"].iloc[0])),
+                "p90": round(float(hit.at[i, "ecd_p90"]), 2), "ecd": round(float(hit.at[i, "ecd_circ_all"]), 2),
+                "fg": None if pd.isna(hit.at[i, "fg_bit"]) else round(float(hit.at[i, "fg_bit"]), 2)}
+    fg = t["fg_bit"] if "fg_bit" in t else pd.Series(np.nan, index=t.index)
+    low = t["lower_bit"] if "lower_bit" in t else pd.Series(np.nan, index=t.index)
+    return {"empty": False, "t0": t0.isoformat(), "hours": round(float(hrs.max()), 2), "margin": margin,
+            "rop": None if not np.isfinite(ref.rop_cut if np.isfinite(ref.rop_cut) else ref.rop) else round(float(ref.rop_cut if np.isfinite(ref.rop_cut) else ref.rop), 1),
+            "flow": round(float(ref.flow), 0) if np.isfinite(ref.flow) else None, "rpm": round(float(ref.rpm), 0) if np.isfinite(ref.rpm) else None,
+            "mw": round(float(ref.mw), 2) if np.isfinite(ref.mw) else None,
+            "start_md": round(float(t["bit_depth"].iloc[0])), "end_md": round(float(t["bit_depth"].iloc[-1])),
+            "md": [float(x) for x in agg.index], "ecd": rr(agg["ecd"]), "p10": rr(agg["p10"]), "p90": rr(agg["p90"]),
+            "fg": rr(agg["fg"]), "low": rr(agg["low"]), "h": rr(agg["h"]),
+            "near": first(t["ecd_p90"] >= fg - margin, "near"), "touch": first(t["ecd_p90"] >= fg, "touch"),
+            "below": first(t["ecd_p10"] <= low, "below")}
+
+
 def ecdv_by_depth(h: pd.DataFrame, offset: float, top: float | None, col: str = "ecd_pred", bin_ft: float = 10.0,
                   hole_col: str = "hole_depth") -> dict | None:
     """ECD ⓥ per kedalaman sensor (median per `bin_ft`) sepanjang section, syarat sama dengan pwd_by_depth (pompa hidup,

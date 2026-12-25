@@ -305,3 +305,23 @@ def test_fg_ahead_and_ecdv_by_depth():
                       "hole_depth": [2000, 2004, 2012, 2016, 2100, 2300], "flow_in": [700] * 6}, index=t)
     e = fc.ecdv_by_depth(h, 72.0, 1666.0)
     assert e["md"] == [1925.0, 1935.0, 1945.0, 2025.0] and e["med"][2] == pytest.approx(9.75)            # bit 100 ft di atas dasar diabaikan
+
+
+def test_lookahead_flags_near_and_touch_fg():
+    """Klien 26 Des (ECD forecast seperti geosteering): look-ahead per kedalaman + di mana P90 masuk FG − margin / menyentuh FG."""
+    import types
+    idx = pd.date_range("2026-12-26", periods=9, freq="30min", tz="UTC")
+    tl = pd.DataFrame({"pumps": True, "bit_depth": np.arange(3000, 3090, 10.0), "ecd_circ_all": np.linspace(9.8, 10.2, 9)}, index=idx)
+    tl["ecd_p10"] = tl["ecd_circ_all"] - 0.15
+    tl["ecd_p90"] = tl["ecd_circ_all"] + 0.2
+    tl["fg_bit"] = 10.5
+    tl["lower_bit"] = 8.0
+    ref = types.SimpleNamespace(t0=idx[0] - pd.Timedelta("30min"), rop=20.0, rop_cut=float("nan"), flow=850.0, rpm=0.0, mw=9.1)
+    la = fc.lookahead(tl, ref, margin=0.25)
+    assert la["start_md"] == 3000 and la["end_md"] == 3080 and len(la["md"]) == 9
+    assert la["near"]["md"] == 3050 and la["near"]["hours"] == 3.0      # P90 10,25 ≥ 10,5 − 0,25
+    assert la["touch"] is None and la["below"] is None                  # P90 maks 10,4 < FG 10,5
+    t2 = fc.lookahead(tl.assign(fg_bit=10.29), ref, margin=0.25)
+    assert t2["touch"]["md"] == 3060 and t2["touch"]["dist_ft"] == 60    # P90 10,30 ≥ FG 10,29 (10,25 belum)
+    off = fc.lookahead(tl.assign(pumps=False), ref)
+    assert off["empty"]

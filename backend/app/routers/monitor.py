@@ -223,6 +223,31 @@ def profile(wid: int, ppfg_version: int | None = None, db: Session = Depends(get
 _WIN_CACHE: dict = {}
 
 
+LOOK_H = 4.0
+
+
+def _lookahead(db: Session, w, c: pd.Timestamp, ppfg: pd.DataFrame) -> dict:
+    """Ramalan otomatis 4 jam dari parameter 1 jam terakhir (sama dengan isian awal halaman ECD Forecast tanpa data
+    sesudah jam mulai), tanpa sambung pipa. Gagal (mis. pompa mati / belum ada acuan) → alasan, kartu tetap tampil."""
+    from ..core import forecast as fc
+    from ..core.data import load_survey
+    from . import forecast as rf
+    try:
+        rec, pred = rf._predictor(db)
+        df = rf._frame(db, w, c - rf.WARMUP, c)
+        hist = df[df.index <= c]
+        ref = fc.reference(hist, pred)
+        cfg, _sect, shoe = rf._setup(w, hist, c, {}, strict=False)
+        th = rf.thresholds(db)
+        res = fc.forecast(hist, fc.hold_plan(ref, LOOK_H), pred, load_survey(db, w.id), ppfg if len(ppfg) else None, shoe, th, cfg,
+                          connections=False, both=False, ref=ref)
+        out = fc.lookahead(res["timeline"], ref, float(th.get("warning_margin", fc.DEFAULT_TH["warning_margin"])))
+        out["warnings"] = res.get("warnings", [])[:3]
+        return out
+    except Exception as e:      # noqa: BLE001 — look-ahead tambahan, jangan menggagalkan kartu
+        return {"empty": True, "reason": str(e)[:200]}
+
+
 @router.get("/{wid}/window-live")
 def window_live(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
     """Klien 25 Des: mud weight window realtime per kedalaman untuk Live Monitor — PP / SFG / FG / MW dari shoe section aktif
@@ -252,6 +277,9 @@ def window_live(wid: int, db: Session = Depends(get_db), _: User = Depends(curre
     top = shoe if shoe is not None else max(0.0, bit - 1000)
     ahead = fc.fg_ahead(pp, bit)
     bot = bit + max(300.0, (ahead["dist"] + 150) if ahead else 300.0)
+    look = _lookahead(db, w, pd.Timestamp(hi), pp)
+    if not look.get("empty") and look.get("end_md"):
+        bot = max(bot, float(look["end_md"]) + 100.0)
     prof = None
     if len(pp):
         x = np.unique(np.linspace(max(0.0, top - 50), min(bot, float(pp["md"].max())), 300).round(1))
@@ -269,6 +297,7 @@ def window_live(wid: int, db: Session = Depends(get_db), _: User = Depends(curre
            "ecdv_now": f(last.get("ecd_pred")), "sensor_md": f(last.get("sensor_md"), 0),
            "pwd": fc.pwd_by_depth(df, off, top, hole_col=hcol), "ecdv": fc.ecdv_by_depth(df, off, top, hole_col=hcol),
            "fg_ahead": ahead, "lower_bit": f(last.get("lower_bit")), "fg_bit": f(last.get("fg_bit"))}
+    out["lookahead"] = look
     if len(_WIN_CACHE) > 50:
         _WIN_CACHE.clear()
     _WIN_CACHE[key] = out
