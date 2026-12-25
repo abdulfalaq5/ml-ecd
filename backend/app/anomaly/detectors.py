@@ -18,6 +18,15 @@ DEFAULTS = {
     "lag_min": 10,               # jeda baseline -> sekarang
     "spp_rise_pct": 10.0,        # pack-off: SPP ternormalisasi naik ≥ x %
     "spp_rise_psi": 350.0,       # klien 17 Des: pack-off juga harus ≥ x psi di atas SPP normal pada flow sama (0 = tidak dipakai)
+    # motor stall (klien 25 Des, BEKA 0259: "pressure spike bukan packoff tapi stall motor, WOB ga bisa ditekan lagi"):
+    # SPP (dinormalisasi ke flow) melonjak mendadak di atas median 10 mnt sebelumnya saat bit di dasar dengan WOB,
+    # lalu WOB jatuh / bit diangkat. Semalam 24–25 Des: +170…+330 psi, WOB 4–8,5 → 0–3,5 klb; ambang 300 psi dari klien.
+    "stall_spp_psi": 300.0,      # klien 25 Des: "stall di atas 300 psi spike"
+    "stall_base_min": 10,
+    "stall_wob_klb": 3.0,        # WOB sebelum lonjakan minimum (bit sedang dibebani)
+    "stall_wob_drop": 0.6,       # WOB saat lonjakan < x × WOB sebelumnya, atau bit terangkat > 2 ft
+    "stall_offbottom_ft": 15.0,
+    "stall_repeat_n": 3,         # ≥ n stall dalam 60 mnt → WARNING (BHA hanging / weight transfer)
     "torque_k": 4.0,             # torque spike: median + k·MAD
     "torque_rise_kftlb": 3.0,    # klien 17 Des: torque spike juga harus ≥ x kft·lb di atas torque normal (0 = tidak dipakai)
     "overpull_klb": 10.0,          # klien 5 Des: alert bila hookload > 10 klbf di atas pick-up
@@ -42,6 +51,7 @@ DEFAULTS = {
 
 RECS = {
     "packoff": "cek returns, cavings, SPP vs baseline",
+    "motor_stall": "kurangi WOB / angkat sedikit sebelum menekan lagi; cek differential motor vs batas stall; bila berulang, tinjau weight transfer (dogleg, gesekan sliding) dan parameter sliding",
     "torque": "pantau torque & RPM, bandingkan dengan baseline per depth",
     "overpull": "bandingkan P/U–S/O dengan baseline per depth",
     "tag": "catat depth tag; cek tight spot / fill",
@@ -53,7 +63,8 @@ RECS = {
     "static_mw": "tinjau MW vs batas bawah dengan Mud Eng / Geomechanics",
 }
 LABELS = {
-    "packoff": "SPP naik di flow sama (indikasi pack-off)", "torque": "Torque spike / stall",
+    "packoff": "SPP naik di flow sama (indikasi pack-off)", "motor_stall": "Motor stall (SPP melonjak, WOB jatuh)",
+    "torque": "Torque spike / stall",
     "overpull": "Overpull P/U", "tag": "Tag / set-down", "ecdv_spike": "Lonjakan ECD ⓥ (flow/RPM/MW sama)",
     "residual": "Residual ECD positif menetap", "loss": "Indikasi loss", "influx": "Indikasi influx",
     "differential": "Pipa diam lama (differential)", "static_mw": "MW statis < batas bawah (pumps off)",
@@ -103,6 +114,30 @@ def flags(df: pd.DataFrame, p: dict) -> dict[str, tuple[pd.Series, pd.Series, pd
     tq_base = _past_median(tq.where(pumps), nb, lag)
     tq_up = tq > tq_base * 1.2
     m = pumps & (rise >= p["spp_rise_pct"]) & (excess >= p.get("spp_rise_psi", 0))
+
+    # motor stall: lonjakan SPP mendadak (vs median 10 mnt sebelumnya, jeda 1 mnt) pada flow stabil, bit ≤ 15 ft dari
+    # dasar dengan WOB ≥ 3 klb sebelumnya; saat lonjakan WOB < 0,6 × sebelumnya atau bit sudah terangkat (> 2 ft).
+    # Kausal (tanpa look-ahead). Lonjakan ini dikeluarkan dari pack-off (bukan masalah lubang).
+    offb = _col(df, "off_bottom")
+    ns, l1 = _n(df, p.get("stall_base_min", 10)), _n(df, 1)
+    sp_base = _past_median(sppn.where(pumps), ns, l1)
+    sp_ex = (sppn - sp_base) * ((flow / qref).clip(lower=0.2) ** 1.8)
+    wob_pre = _past_median(wob.where(pumps), _n(df, 3), l1)
+    off_pre = offb.shift(l1).rolling(_n(df, 3), min_periods=1).min()
+    q_pre = _past_median(flow.where(pumps), _n(df, 5), l1)
+    q_ok = (flow - q_pre).abs() <= 0.05 * q_pre.abs().clip(lower=50)
+    warm = _col(df, "t_pumps_on").fillna(99) >= 3
+    released = (wob < p.get("stall_wob_drop", 0.6) * wob_pre) | (offb > 2)
+    pattern = (pumps & warm & q_ok & (wob_pre >= p.get("stall_wob_klb", 3))
+               & (off_pre <= p.get("stall_offbottom_ft", 15)) & (offb <= p.get("stall_offbottom_ft", 15) + 15) & released)
+    stall = pattern & (sp_ex >= p.get("stall_spp_psi", 300))
+    onset = stall & ~stall.shift(1, fill_value=False)
+    n60 = onset.astype(int).rolling(_n(df, 60), min_periods=1).sum()
+    s_lvl = pd.Series(np.where(n60 >= p.get("stall_repeat_n", 3), "WARNING", "ADVISORY"), index=df.index)
+    out["motor_stall"] = (stall, s_lvl, sp_ex, sp_base)
+    # pola stall di bawah ambang alert (≥ ½ ambang, WOB jatuh di dasar) juga bukan pack-off: tidak di-alert, tidak dihitung pack-off
+    near_stall = (pattern & (sp_ex >= 0.5 * p.get("stall_spp_psi", 300))).astype(int).rolling(_n(df, 10), min_periods=1).max().astype(bool)
+    m = m & ~near_stall
     lvl = pd.Series(np.where(tq_up, "WARNING", "ADVISORY"), index=df.index)
     out["packoff"] = (m, lvl, rise, pd.Series(p["spp_rise_pct"], index=df.index))
 
@@ -283,7 +318,11 @@ def criteria(p: dict | None = None) -> list[dict]:
     base = f"baseline = median {b} mnt sebelumnya (jeda {lag} mnt)"
     rows = {
         "packoff": (f"Pompa hidup; SPP (dinormalisasi ke flow, SPP ∝ Q^1,8) naik ≥ {p['spp_rise_pct']:g}% dan ≥ {p['spp_rise_psi']:g} psi dari {base}.",
-                    "ADVISORY; WARNING bila torque juga > 1,2 × baseline."),
+                    "ADVISORY; WARNING bila torque juga > 1,2 × baseline. Lonjakan berpola motor stall (≥ ½ ambang stall, WOB jatuh di dasar; ≤ 10 mnt) tidak dihitung."),
+        "motor_stall": (f"Pompa hidup ≥ 3 mnt, flow stabil (±5%); SPP (dinormalisasi ke flow) ≥ {p['stall_spp_psi']:g} psi di atas median "
+                        f"{p['stall_base_min']:g} mnt sebelumnya; bit ≤ {p['stall_offbottom_ft']:g} ft dari dasar dengan WOB ≥ {p['stall_wob_klb']:g} klb "
+                        f"sebelumnya, lalu WOB < {p['stall_wob_drop']:g} × sebelumnya atau bit terangkat.",
+                        f"ADVISORY; WARNING bila ≥ {p['stall_repeat_n']:g} stall dalam 60 mnt (BHA hanging / weight transfer)."),
         "torque": (f"RPM > 5; torque > median + {p['torque_k']:g} × MAD dan ≥ {p['torque_rise_kftlb']:g} kft·lb di atas median ({base}), "
                    "atau RPM tiba-tiba turun < 30% (stall).",
                    "ADVISORY; WARNING bila stall."),
@@ -330,7 +369,7 @@ def episodes(df: pd.DataFrame, fl: dict, p: dict) -> list[dict]:
         groups.append((start, prev))
         for a, b in groups:
             seg = slice(a, b)
-            if (b - a) < mind and key not in ("tag", "influx", "loss") and not (key == "overpull" and p.get("_pulls")):
+            if (b - a) < mind and key not in ("tag", "influx", "loss", "motor_stall") and not (key == "overpull" and p.get("_pulls")):
                 continue
             levels = lvl.loc[seg][mask.loc[seg]]
             level = max(levels, key=lambda x: LEVEL_W.get(x, 0)) if len(levels) else "ADVISORY"

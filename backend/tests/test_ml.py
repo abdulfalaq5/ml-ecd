@@ -198,3 +198,36 @@ def test_loss_ignores_pit_spikes_and_drilled_volume():
     real = _rig(fo=40.0)
     real.loc[real.index[300:], "active_pit"] = np.linspace(500, 460, 100)              # 4 bbl / 5 mnt, menetap
     assert [x for x in detectors.run(real)["detections"] if x["detector"] == "loss"]
+
+
+def test_motor_stall_separate_from_packoff():
+    """Klien 25 Des (BEKA 0259): lonjakan SPP mendadak saat sliding di dasar + WOB jatuh = motor stall, bukan pack-off.
+    ≥ 3 stall dalam 60 mnt = WARNING. SPP naik bertahap tanpa WOB jatuh tetap pack-off."""
+    from app.anomaly import detectors
+    d = _rig(fo=40.0).assign(state="SLIDE", rpm=0.0, wob=7.0, t_pumps_on=99.0)
+    for i in (200, 240, 280):                                   # 3 stall @ 30 s: SPP +300 psi, WOB jatuh, 1 mnt
+        d.iloc[i:i + 2, d.columns.get_loc("spp")] = 1850.0
+        d.iloc[i:i + 2, d.columns.get_loc("wob")] = 1.5
+    det = detectors.run(d)["detections"]
+    st = [x for x in det if x["detector"] == "motor_stall"]
+    assert len(st) == 3 and st[-1]["level"] == "WARNING" and st[0]["level"] == "ADVISORY"
+    assert not [x for x in det if x["detector"] == "packoff"]
+    assert any(f["k"] == "wob" and f["v"] == 1.5 for f in st[0]["facts"])
+    assert st[-1]["repeat"]["n_depth"] == 2
+    po = _rig(fo=40.0).assign(t_pumps_on=99.0)
+    po.loc[po.index[300:], "spp"] = 2000.0                      # naik dan bertahan, WOB tetap → bukan stall
+    det = detectors.run(po)["detections"]
+    assert not [x for x in det if x["detector"] == "motor_stall"]
+
+
+def test_stall_pattern_below_threshold_is_not_packoff():
+    """Klien 25 Des: stall = spike > 300 psi. Lonjakan +200 psi dengan WOB jatuh di dasar tidak di-alert stall, tapi juga bukan pack-off."""
+    from app.anomaly import detectors
+    d = _rig(fo=40.0).assign(state="SLIDE", rpm=0.0, wob=7.0, t_pumps_on=99.0)
+    d.iloc[200:206, d.columns.get_loc("spp")] = 1900.0          # +400 psi selama 3 mnt → stall
+    d.iloc[200:206, d.columns.get_loc("wob")] = 1.0
+    d.iloc[300:304, d.columns.get_loc("spp")] = 1720.0          # +220 psi, WOB jatuh → bukan stall, bukan pack-off
+    d.iloc[300:304, d.columns.get_loc("wob")] = 1.0
+    det = detectors.run(d, {"spp_rise_psi": 150, "spp_rise_pct": 5})["detections"]
+    assert [x["start"] for x in det if x["detector"] == "motor_stall"] == [d.index[200].isoformat()]
+    assert not [x for x in det if x["detector"] == "packoff"]

@@ -23,7 +23,7 @@ CTX_MIN_N = 20
 REPEAT_DEPTH_FT = 100.0
 PUMPS = ["DRILL_ROT", "SLIDE", "REAM", "WASH", "CIRC"]
 # di bawah nilai harapan ini persentase selisih tidak bermakna (mis. WOB 3,3 vs 0,7 klb = "+391 %")
-DP_MIN_EXP = {"klb": 2.0, "kft·lb": 1.0, "%": 5.0, "gpm": 50.0, "psi": 100.0, "rpm": 5.0, "bbl": 1e9, "ft": 1e9}
+DP_MIN_EXP = {"klb": 2.0, "kft·lb": 1.0, "%": 5.0, "gpm": 50.0, "psi": 100.0, "rpm": 5.0, "bbl": 1e9, "ft": 1e9, "ft/h": 10.0}
 ZERO = {"klb": 0.5, "kft·lb": 0.3, "gpm": 10.0, "psi": 20.0, "rpm": 2.0}
 
 
@@ -99,6 +99,21 @@ def _facts(key: str, df: pd.DataFrame, fl: dict, a: pd.Timestamp, b: pd.Timestam
         tb = _base(tq, pumps, a)
         if pd.notna(tq.loc[i]) and pd.notna(tb):
             out.append(_fact("torque", tq.loc[i], "kft·lb", tb, "baseline", 1))
+    elif key == "motor_stall":
+        i = _peak(val, mask, seg)
+        if i is None:
+            return out
+        out.append(_fact("spp", spp.loc[i], "psi", spp.loc[i] - val.loc[i], "before", 0, **_ctx(val, a, val.loc[i], pumps)))
+        wpre = wob.loc[a - pd.Timedelta(minutes=4):a - pd.Timedelta(minutes=1)].median()
+        out.append(_fact("wob", wob.loc[seg].min(), "klb", wpre, "before", 1))
+        out.append(_fact("off_bottom", _c(df, "off_bottom").loc[seg].max(), "ft", nd=0))
+        sl = (st == "SLIDE")
+        rop = _c(df, "rop")
+        med = lambda x: float(x.median()) if len(x) else np.nan
+        r1 = med(rop.loc[a - pd.Timedelta(hours=1):a][sl.loc[a - pd.Timedelta(hours=1):a]].dropna())
+        r0 = med(rop.loc[a - pd.Timedelta(hours=7):a - pd.Timedelta(hours=1)][sl.loc[a - pd.Timedelta(hours=7):a - pd.Timedelta(hours=1)]].dropna())
+        if pd.notna(r1):
+            out.append(_fact("rop_slide", r1, "ft/h", r0 if pd.notna(r0) else None, "before_6h", 0))
     elif key == "torque":
         i = _peak(tq, mask, seg)
         if i is None:
@@ -192,9 +207,9 @@ def repeats(dets: list[dict], d: dict) -> dict:
 K_ID = {"spp": "SPP", "flow_in": "Flow in", "torque": "Torque", "rpm": "RPM", "wob": "WOB", "hookload_pu": "Hookload P/U",
         "off_bottom": "Jarak dari dasar", "ecd_pred": "ECD ⓥ", "ecd": "ECD terukur", "flow_out_pct": "Flow out",
         "active_pit": "Active pit", "stationary_min": "Pipa diam", "overbalance": "Overbalance statis MW − PP",
-        "mw": "MW"}
+        "mw": "MW", "rop_slide": "ROP sliding 1 jam"}
 REF_ID = {"pick_up": "pick-up 5 tarikan sebelumnya, data 2 dtk", "same_flow": "harapan pada flow sama", "baseline": "baseline 60 mnt", "before": "sebelumnya",
-          "model": "ECD ⓥ", "limit": "batas", "mw": "MW"}
+          "model": "ECD ⓥ", "limit": "batas", "mw": "MW", "before_6h": "6 jam sebelumnya"}
 
 
 def _num(x, unit):

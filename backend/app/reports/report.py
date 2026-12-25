@@ -595,7 +595,7 @@ def blackout_narrative(s: dict) -> list[str]:
 
 
 # ---------------- narasi otomatis bahasa Inggris (klien 19 Des) ----------------
-LABELS_EN = {"packoff": "SPP rise at same flow (pack-off indication)", "torque": "Torque spike / stall", "overpull": "Overpull P/U",
+LABELS_EN = {"packoff": "SPP rise at same flow (pack-off indication)", "motor_stall": "Motor stall (SPP spike, WOB drop)", "torque": "Torque spike / stall", "overpull": "Overpull P/U",
              "tag": "Tag / set-down", "ecdv_spike": "ECD ⓥ jump (same flow/RPM/MW)", "residual": "Persistent positive ECD residual",
              "loss": "Loss indication", "influx": "Influx indication", "differential": "Pipe stationary too long (differential)",
              "static_mw": "Static MW < lower bound (pumps off)"}
