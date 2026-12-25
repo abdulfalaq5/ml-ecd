@@ -16,7 +16,8 @@ export const CHANNELS: Record<string, Ch> = {
   rop: { key: "rop", name: "ROP", unit: "ft/h", color: C.rop, min: 0, max: 200 },
   block_pos: { key: "block_pos", name: "Block Pos", unit: "ft", color: C.depth },
   bit_depth: { key: "bit_depth", name: "Bit Depth", unit: "ft", color: C.depth },
-  ecd: { key: "ecd", name: L("ECD terukur"), unit: "ppg", color: C.ecd },
+  // klien 25 Des: ECD terukur hitam (sama dengan PWD di ECD Forecast); dulu oranye seperti ECD ⓥ sehingga tertutup garisnya
+  ecd: { key: "ecd", name: L("ECD terukur"), unit: "ppg", color: "#1B2430" },
   ecd_pred: { key: "ecd_pred", name: "ECD ⓥ", unit: "ppg", color: C.ecd, dash: true, band: ["ecd_lo", "ecd_hi"] },
   ecd_po: { key: "ecd_po", name: L("ECD di bawah sensor (pack-off, estimasi)"), unit: "ppg", color: "#B42318", band: ["ecd_pred", "ecd_po_hi"] },
   ecd_po_hi: { key: "ecd_po_hi", name: L("ECD pack-off batas atas (sumbatan total)"), unit: "ppg", color: "#B42318", dash: true },
@@ -91,7 +92,7 @@ export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = 
         series.push({ type: "line", name: c.name + " interval", data: t.map((tt: string, k: number) => [tt, s[c.band![1]][k] != null && s[c.band![0]][k] != null ? s[c.band![1]][k] - s[c.band![0]][k] : null]), ...axisRef, lineStyle: { opacity: 0 }, symbol: "none", stack: "band" + i, areaStyle: { color: c.color + "33" }, silent: true, tooltip: { show: false } });
       }
       series.push({ type: "line", name: `${c.name}`, data: pts, ...axisRef, showSymbol: false, sampling: "lttb", connectNulls: false,
-        lineStyle: { color: c.color, width: c.key === "ecd" || c.key === "ecd_pred" ? 2 : 1.4, type: c.dash ? "dashed" : "solid" }, itemStyle: { color: c.color },
+        lineStyle: { color: c.color, width: c.key === "ecd" ? 2.4 : c.key === "ecd_pred" ? 2 : 1.4, type: c.dash ? "dashed" : "solid" }, itemStyle: { color: c.color },
         markArea: i === 0 && o.marks?.length ? { silent: true, data: o.marks.filter((m) => m.t1).map((m) => V ? [{ yAxis: m.t0, itemStyle: { color: (LEVEL_COLOR[m.level] || "#888") + "22" } }, { yAxis: m.t1 }] : [{ xAxis: m.t0, itemStyle: { color: (LEVEL_COLOR[m.level] || "#888") + "22" } }, { xAxis: m.t1 }]) } : undefined,
         markLine: o.cutoff ? { symbol: "none", silent: true, lineStyle: { color: "#1B2430", type: "solid", width: 1.5 }, label: { show: i === 0, formatter: "cut-off", color: "#1B2430" }, data: [V ? { yAxis: o.cutoff } : { xAxis: o.cutoff }] } : undefined,
       });

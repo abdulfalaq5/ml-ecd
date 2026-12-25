@@ -83,7 +83,9 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
         ] : act.length ? [{ name: t("ECD aktual (PWD)"), type: "scatter", data: act, symbolSize: 5, itemStyle: { color: "#1B2430" }, z: 5, silent: true }] : []),
         ...(aft.length ? [{ name: t("ECD aktual sesudah jam mulai"), type: "scatter", data: aft, symbolSize: 5, itemStyle: { color: "#C2185B" }, z: 6, silent: true }] : []),
         ...(fgAhead && fgAhead.md <= y1 ? [{ name: "_fgahead", type: "scatter", z: 8, symbol: "triangle", symbolRotate: 90, silent: true, data: [{ value: [fgAhead.fg, fgAhead.md], symbolSize: 12, itemStyle: { color: C.fg },
-          label: { show: true, position: "left", formatter: t("FG min {p0} @ {p1} ft", { p0: n(fgAhead.fg), p1: ft(fgAhead.md) }), fontSize: 11, fontWeight: 600, color: C.fg } }] }] : []),
+          label: { show: true, position: "left", formatter: t("FG min {p0} @ {p1} ft", { p0: n(fgAhead.fg), p1: ft(fgAhead.md) }), fontSize: 11, fontWeight: 600, color: C.fg,
+            // klien 26 Des: label tertutup tag MW / ECD ⓥ di bit akhir → geser satu baris (ke bawah bila ada ruang, selain itu ke atas)
+            ...(Math.abs(fgAhead.md - b.md) < (y1 - y0) * 0.04 ? { offset: [0, y1 - b.md > (y1 - y0) * 0.03 ? 20 : -20], backgroundColor: "#FFFFFFE6", padding: [1, 4], borderRadius: 3 } : {}) } }] }] : []),
         { name: "_tag", type: "scatter", z: 6, data: cased ? [tag(b.mw, (y0 + y1) / 2, `${t("MW statis")} ${n(b.mw)}`, C.mw, "left")] : [tag(b.ecd, b.md, `ECD ⓥ ${n(b.ecd)}`, C.ecd, "right"), tag(b.mw, b.md, `MW ${n(b.mw)}`, C.mw, "left")] },
       ],
     };
