@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     report_dir: str = "/data/reports"
     watch_interval_s: int = 60
     watch_enabled: bool = True
+    trip_refs_auto: bool = True     # simpan otomatis trip selesai sebagai acuan sesudah ingest Rec 01 time-based
 
     # ambang turunan state
     flow_min_gpm: float = 50.0

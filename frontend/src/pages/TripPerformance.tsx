@@ -253,8 +253,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     const pts = st.filter((x: any) => x.trip === T1.trip && x.dir === T1.dir && x.hk_base != null).sort((a: any, b: any) => a.md - b.md).map((x: any) => [x.md, x.hk_base]);
     setTmsg(null);
     try {
-      await api.post(`/wells/${wellId}/tnd/trip`, { dir: T1.dir, start: T1.start, end: T1.end, points: pts,
-        name: `${T1.dir} ${wib(T1.start, true)} · ${ft(T1.md_from)} → ${ft(T1.md_to)} ft (Paningal)` });
+      // nama & nomor trip (TOH#1 17.5" …) dibuat server; trip yang sudah tersimpan otomatis diganti
+      await api.post(`/wells/${wellId}/tnd/trip`, { dir: T1.dir, start: T1.start, end: T1.end, md_from: T1.md_from, md_to: T1.md_to, points: pts });
       tq.reload(); setTmsg(t("Trip tersimpan sebagai acuan ({p0} stand).", { p0: pts.length }));
     } catch (e: any) { setTmsg(e.message); }
   };
@@ -273,7 +273,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     const tndVals = [...mdl.flatMap((c: any) => [tndAt(c.pts, lo), tndAt(c.pts, hi), ...c.pts.filter((p: number[]) => p[0] >= lo && p[0] <= hi).map((p: number[]) => p[1])]
       .filter((v: any) => v != null).map((v: number) => v + offv(c.op))),
       ...[...drl, ...trp].flatMap((c: any) => c.pts.filter((p: number[]) => p[0] >= lo && p[0] <= hi).map((p: number[]) => p[1]))];
-    const tref = tripRefFor(d), nmRef = t("acuan trip {p0}", { p0: tref ? wib(tref.meta.start, true) : "" });
+    const tref = tripRefFor(d), nmRef = t("acuan {p0}", { p0: tref ? String(tref.name).split(" · ")[0] + " · " + wib(tref.meta.start, true) : "" });
     const refPts: number[][] = tref ? (tref.curves?.[0]?.pts || []) : [];
     const refVals = [tndAt(refPts, lo), tndAt(refPts, hi), ...refPts.filter((p) => p[0] >= lo && p[0] <= hi).map((p) => p[1])];
     const vals = [...s.flatMap((x: any) => [x.hk_base, x.hk_xs != null && x.hk_xs >= BEND_KLB ? x.hk_ext : null, ...(dots ? [x.hk_mv] : [])]), ...tndVals, ...refVals].filter((v: any) => v != null) as number[];
@@ -421,7 +421,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         <select value={trSel} onChange={(e) => setTrSel(e.target.value)} aria-label={t("Acuan trip sebelumnya")}>
           <option value="auto">{t("Otomatis (trip tersimpan terakhir, arah sama)")}</option>
           <option value="">{t("Tidak ditampilkan")}</option>
-          {tripRefs.map((r: any) => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+          {tripRefs.map((r: any) => <option key={r.id} value={String(r.id)}>{r.name}{r.meta?.auto ? ` · ${t("otomatis")}` : ""}</option>)}
         </select>
         {canEdit && <button className="small" disabled={sel === "all"} title={sel === "all" ? t("Pilih satu trip di menu kanan atas dulu") : undefined} onClick={saveTrip}>{t("Simpan trip ini sebagai acuan")}</button>}
         {canEdit && trSel !== "auto" && trSel !== "" && <button className="small" onClick={() => delRef(tripRefs.find((x: any) => String(x.id) === trSel), () => setTrSel("auto"))}>{t("Hapus acuan trip")}</button>}
@@ -432,7 +432,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         <Err e={ts.err} />
         {ts.data?.t?.length ? <Chart option={timeOpt()} height={280} bg={P.bg} /> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{ts.loading ? "…" : t("Tidak ada data hookload di jam trip ini.")}</div>}
       </div> : <div className="muted small" style={{ marginTop: 6 }}>{t("Pilih satu trip di menu kanan atas untuk melihat grafik hookload vs waktu.")}</div>}
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Pick-up (TOH) / slack-off (TIH) per stand = median hookload saat block berjalan 6–20 ft (sesudah break-over); garis = median bergulir 5 stand di trip yang sama. Overpull = max − pick-up, drag / set-down = slack-off − min, dari seluruh gerak stand; titik berangka bila ≥ {p0} klb. Nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). ⓟ = sambil memompa.", { p0: `${t("drag")} ${lim.TIH} / overpull ${lim.TOH}` })}{" "}{t("Acuan trip sebelumnya: garis abu tebal = pick-up / slack-off trip yang disimpan dengan tombol Simpan trip ini sebagai acuan (road map untuk trip berikutnya). Beberapa trip sekaligus: trip terbaru tebal, trip lebih lama pudar.")}{" "}{t("Acuan T&D: kurva model dari Excel (putus-putus, makin tebal = friction factor makin besar; titik-titik abu = rotate off bottom), PU / SO / ROT saat drilling dan catatan trip dari Excel. Offset kalibrasi menggeser kurva model ke sensor rig (bawaan dari baris Calibrate WellPlan bila ada).")}</div>
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Pick-up (TOH) / slack-off (TIH) per stand = median hookload saat block berjalan 6–20 ft (sesudah break-over); garis = median bergulir 5 stand di trip yang sama. Overpull = max − pick-up, drag / set-down = slack-off − min, dari seluruh gerak stand; titik berangka bila ≥ {p0} klb. Nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). ⓟ = sambil memompa.", { p0: `${t("drag")} ${lim.TIH} / overpull ${lim.TOH}` })}{" "}{t("Acuan trip sebelumnya: garis abu tebal = pick-up / slack-off trip tersimpan (road map untuk trip berikutnya). Trip yang selesai (≥ 5 stand, bukan casing) tersimpan otomatis dan diberi nomor per arah dan ukuran lubang (TOH#1, TIH#1, TIH#2 …); tombol Simpan trip ini sebagai acuan menyimpan ulang trip yang dipilih. Beberapa trip sekaligus: trip terbaru tebal, trip lebih lama pudar.")}{" "}{t("Acuan T&D: kurva model dari Excel (putus-putus, makin tebal = friction factor makin besar; titik-titik abu = rotate off bottom), PU / SO / ROT saat drilling dan catatan trip dari Excel. Offset kalibrasi menggeser kurva model ke sensor rig (bawaan dari baris Calibrate WellPlan bila ada).")}</div>
     </div>
   );
 }

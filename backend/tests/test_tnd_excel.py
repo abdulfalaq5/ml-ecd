@@ -66,15 +66,44 @@ def test_not_tnd_file():
         tnd_excel.parse(b"not excel", "x.xlsx")
 
 
-def test_trip_ref_curve_cleans_points():
+def test_trip_ref_input_cleans_points():
     """Klien 25 Des: garis trip Paningal sebagai acuan trip berikutnya; titik diurutkan, duplikat MD & nilai aneh dibuang."""
     from fastapi import HTTPException
-    from app.routers.trips import TripRefIn, trip_ref_curve
-    c, m = trip_ref_curve(TripRefIn(dir="toh", start="2026-12-21T05:41:00+07:00", name="TOH 21 Des",
-                                    points=[[1592, 95.4], [504, 67.0], [943, 87.1], [943, 87.2], [800, -5], [700, float("nan")]]))
-    assert c["kind"] == "ref" and c["op"] == "TOH" and c["pts"] == [[504.0, 67.0], [943.0, 87.2], [1592.0, 95.4]]
-    assert m["dir"] == "TOH" and m["md_min"] == 504 and m["md_max"] == 1592 and m["n"] == 3 and m["start"].startswith("2026-12-20T22:41")
+    from app.routers.trips import TripRefIn, trip_ref_input
+    m, pts = trip_ref_input(TripRefIn(dir="toh", start="2026-12-21T05:41:00+07:00", md_from=1651, md_to=504,
+                                      points=[[1592, 95.4], [504, 67.0], [943, 87.1], [943, 87.2], [800, -5], [700, float("nan")]]))
+    assert pts == [[504.0, 67.0], [943.0, 87.2], [1592.0, 95.4]]
+    assert m["dir"] == "TOH" and m["start"].startswith("2026-12-20T22:41") and m["md_from"] == 1651
     with pytest.raises(HTTPException):
-        trip_ref_curve(TripRefIn(dir="UP", start="2026-12-21T05:41:00Z", points=[[1, 2], [3, 4]]))
+        trip_ref_input(TripRefIn(dir="UP", start="2026-12-21T05:41:00Z", points=[[1, 2], [3, 4]]))
     with pytest.raises(HTTPException):
-        trip_ref_curve(TripRefIn(dir="TIH", start="2026-12-21T05:41:00Z", points=[[1, 2]]))
+        trip_ref_input(TripRefIn(dir="TIH", start="2026-12-21T05:41:00Z", points=[[1, 2]]))
+
+
+def test_trip_numbering_per_direction_and_hole():
+    """Wiper trip ke shoe TOH#1 → TIH#1 → ganti BHA TIH#2 → TOH#2; lubang baru mulai dari #1; yang dihapus tidak dihitung."""
+    from app.core import trip_refs as trf
+    M = lambda d, t, h=17.5, **k: {"dir": d, "start": f"2026-12-{t}:00+00:00", "hole_size": h, **k}  # noqa: E731
+    metas = [M("TIH", "22T03:00"), M("TOH", "21T22:41"), M("TOH", "22T10:00"), M("TIH", "22T06:00"),
+             M("TOH", "22T01:00", deleted=True), M("TOH", "26T01:00", 12.25)]
+    assert trf.number(metas) == [1, 1, 2, 2, 0, 1]
+    m = {**metas[1], "no": 1, "md_from": 1651, "md_to": 504}
+    assert trf.ref_name(m) == 'TOH#1 17.5" · 22 Des 05:41 · 1.651 → 504 ft'
+
+
+def test_auto_pick_only_complete_unsaved_trips():
+    from app.core import trip_refs as trf
+    T = lambda h: f"2026-12-21T{h}:00+00:00"  # noqa: E731
+    trips = [{"trip": 0, "dir": "TOH", "start": T("01:00"), "end": T("04:00"), "stands": 20, "label": "dp", "md_from": 1651, "md_to": 504},
+             {"trip": 1, "dir": "TIH", "start": T("05:00"), "end": T("07:00"), "stands": 12, "label": "casing"},
+             {"trip": 2, "dir": "TIH", "start": T("08:00"), "end": T("09:00"), "stands": 3, "label": "dp"},
+             {"trip": 3, "dir": "TIH", "start": T("10:00"), "end": T("11:50"), "stands": 20, "label": "cleanout"}]
+    st = [{"trip": 0, "dir": "TOH", "md": 1600 - 60 * i, "hk_base": 95 - i} for i in range(20)] + \
+         [{"trip": 3, "dir": "TIH", "md": 500 + 60 * i, "hk_base": 60 + i} for i in range(20)]
+    lo, hi = T("00:00"), T("12:00")
+    got = trf.pick_auto(trips, st, lo, hi, lo, hi, [])
+    assert [m["dir"] for m, _ in got] == ["TOH"] and len(got[0][1]) == 20      # casing, < 5 stand, belum selesai → lewati
+    assert trf.pick_auto(trips, st, T("01:05"), hi, lo, hi, []) == []          # terpotong di awal rentang
+    assert trf.pick_auto(trips, st, lo, hi, lo, hi, [{"dir": "TOH", "start": T("01:10"), "end": T("03:50"), "deleted": True}]) == []
+    later = trf.pick_auto(trips, st, lo, "2026-12-21T13:00:00+00:00", lo, "2026-12-21T13:00:00+00:00", [got[0][0]])
+    assert [m["dir"] for m, _ in later] == ["TIH"]                               # wiper trip pompa (clean-out) tetap acuan

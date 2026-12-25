@@ -264,6 +264,7 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
     WIB/UTC+7 menurut klien 28 Nov; 'UTC' hanya untuk file yang ditulis dalam UTC). Kolom waktu yang membawa offset (Z, +07:00) selalu dibaca sesuai offset-nya."""
     settings = get_settings()
     results = []
+    span = []                      # rentang data Rec 01 time-based baru → acuan trip otomatis
     updir = Path(settings.upload_dir) / well.name
     updir.mkdir(parents=True, exist_ok=True)
     (updir / Path(filename).name).write_bytes(content)  # arsip file mentah
@@ -285,6 +286,8 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             _depth_label_check(db, well, pt)
             _depth_ref_check(db, well, pt)
             rec = store(db, well, pt, sha, user, mode, ppfg_approved)
+            if rec.record == 1 and rec.basis == "time" and rec.status != "skipped" and rec.t_start is not None:
+                span += [rec.t_start, rec.t_end or rec.t_start]
             if allow_other_well:
                 db.add(AuditLog(username=user, action="ingest_other_well", detail=f"{well.name}: {name} · {', '.join(_file_ids(pt))}"))
                 db.commit()
@@ -302,6 +305,9 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
             db.rollback()
             log.exception("ingest gagal %s", name)
             results.append({"file": name, "status": "error", "message": str(e)})
+    if span and settings.trip_refs_auto:
+        from ..core.trip_refs import auto_save_async   # klien 25 Des: trip selesai → acuan trip berikutnya
+        auto_save_async(well.id, min(span), max(span))
     return results
 
 
