@@ -247,6 +247,21 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     const t0 = cur.length ? Math.min(...cur) : Infinity;
     return tripRefs.find((x: any) => x.meta?.dir === d && new Date(x.meta.start).getTime() < t0 - 60e3) || null;
   };
+  // klien 25 Des: geser garis acuan trip (mis. ganti BHA HO / tricone → beda berat BHA), disimpan di offsets[arah]
+  const [trOff, setTrOff] = useState<Record<string, string>>({});
+  const trOffv = (r: any) => { const v = parseFloat(String(trOff[r.id] ?? "").replace(",", ".")); return Number.isFinite(v) ? v : (r.offsets?.[r.meta?.dir] ?? 0); };
+  // selisih median (trip yang dilihat − acuan) di kedalaman yang sama = usulan offset
+  const trSuggest = (r: any) => {
+    const pts: number[][] = r.curves?.[0]?.pts || [];
+    const dd = st.filter((x: any) => x.dir === r.meta?.dir && x.hk_base != null && (sel === "all" || String(x.trip) === sel))
+      .map((x: any) => { const v = tndAt(pts, x.md); return v == null ? NaN : x.hk_base - v; }).filter((v: number) => Number.isFinite(v)).sort((a: number, b: number) => a - b);
+    return dd.length >= 3 ? Math.round(dd[Math.floor(dd.length / 2)] * 2) / 2 : null;
+  };
+  const saveTrOff = async (r: any) => {
+    setTmsg(null);
+    try { await api.put(`/wells/${wellId}/tnd/${r.id}`, { offsets: { ...(r.offsets || {}), [r.meta.dir]: trOffv(r) } }); tq.reload(); setTmsg(t("Offset tersimpan.")); }
+    catch (e: any) { setTmsg(e.message); }
+  };
   const saveTrip = async () => {
     const T1 = sel === "all" ? null : tr.find((x: any) => String(x.trip) === sel);
     if (!T1) return;
@@ -274,7 +289,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
       .filter((v: any) => v != null).map((v: number) => v + offv(c.op))),
       ...[...drl, ...trp].flatMap((c: any) => c.pts.filter((p: number[]) => p[0] >= lo && p[0] <= hi).map((p: number[]) => p[1]))];
     const tref = tripRefFor(d), nmRef = t("acuan {p0}", { p0: tref ? String(tref.name).split(" · ")[0] + " · " + wib(tref.meta.start, true) : "" });
-    const refPts: number[][] = tref ? (tref.curves?.[0]?.pts || []) : [];
+    const rOff = tref ? trOffv(tref) : 0;
+    const refPts: number[][] = tref ? (tref.curves?.[0]?.pts || []).map((p: number[]) => [p[0], p[1] + rOff]) : [];
     const refVals = [tndAt(refPts, lo), tndAt(refPts, hi), ...refPts.filter((p) => p[0] >= lo && p[0] <= hi).map((p) => p[1])];
     const vals = [...s.flatMap((x: any) => [x.hk_base, x.hk_xs != null && x.hk_xs >= BEND_KLB ? x.hk_ext : null, ...(dots ? [x.hk_mv] : [])]), ...tndVals, ...refVals].filter((v: any) => v != null) as number[];
     // block masuk skala hanya bila skala tidak perlu melebar > 1,5× (string dangkal: block dekat slack-off)
@@ -299,7 +315,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
       data: s.filter((x: any) => x.trip === id).sort((a: any, b: any) => a.md - b.md).map((x: any) => [lineVal(x), x.md, x]), ...(i === 0 ? { markLine: shoeMark } : {}) }));
     if (refPts.length) series.push({ name: nmRef, type: "line", showSymbol: false, z: 1, silent: false,
       lineStyle: { color: P.muted, width: 4, opacity: 0.55 }, itemStyle: { color: P.muted },
-      data: refPts.map((p) => [p[1], p[0], { tnd: true, label: tref.name, off: 0 }]) });
+      data: refPts.map((p) => [p[1], p[0], { tnd: true, label: tref.name, off: rOff }]) });
     const bent = s.filter((x: any) => x.hk_xs != null && x.hk_xs >= BEND_KLB && x.hk_ext != null);
     if (bent.length) series.push({ name: nmExt, type: "scatter", symbolSize: 7, itemStyle: { color: ex }, z: 5, data: bent.map((x: any) => [x.hk_ext, x.md, x]),
       label: { show: true, position: d === "TOH" ? "right" : "left", color: ex, fontSize: 10, fontWeight: 600, formatter: (p: any) => `${d === "TOH" ? "+" : "−"}${n(p.value[2].hk_xs, 1)}` } });
@@ -427,6 +443,16 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         {canEdit && trSel !== "auto" && trSel !== "" && <button className="small" onClick={() => delRef(tripRefs.find((x: any) => String(x.id) === trSel), () => setTrSel("auto"))}>{t("Hapus acuan trip")}</button>}
         {tmsg && <span className="small">{tmsg}</span>}
       </div>
+      {(["TOH", "TIH"] as const).filter((d) => has(d)).map((d) => ({ d, r: tripRefFor(d) })).filter((x) => x.r).map(({ d, r }) => {
+        const sg = trSuggest(r);
+        return <div key={d} className="row" style={{ alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+          <span className="muted small">{t("Geser {p0} (klb):", { p0: String(r.name).split(" · ")[0] })}</span>
+          <input type="number" step="0.5" style={{ width: 64 }} aria-label={t("Geser acuan trip {p0}", { p0: d })} value={trOff[r.id] ?? String(r.offsets?.[d] ?? 0)} disabled={!canEdit} onChange={(e) => setTrOff({ ...trOff, [r.id]: e.target.value })} />
+          {canEdit && <button className="small" onClick={() => saveTrOff(r)}>{t("Simpan geser")}</button>}
+          {sg != null && <span className="muted small">{t("selisih median trip ini vs acuan: {p0} klb", { p0: `${sg > 0 ? "+" : ""}${n(sg, 1)}` })}</span>}
+          {sg != null && <button className="small" onClick={() => setTrOff({ ...trOff, [r.id]: String((r.offsets?.[d] ?? 0) + sg) })}>{t("Pakai selisih")}</button>}
+        </div>;
+      })}
       {T ? <div style={{ border: `1px solid ${P.line}`, borderRadius: 8, background: P.card, padding: 6, marginTop: 8 }}>
         <div style={{ textAlign: "center", fontWeight: 600 }}>{t("Hookload vs waktu")} · {T.dir} · {wib(T.start, true)} → {wib(T.end, true)}</div>
         <Err e={ts.err} />

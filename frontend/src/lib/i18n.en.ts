@@ -1826,4 +1826,10 @@ export const EN: Record<string, string> = {
   "Hapus acuan trip": "Delete trip reference",
   "acuan {p0}": "reference {p0}",
   "Acuan trip sebelumnya: garis abu tebal = pick-up / slack-off trip tersimpan (road map untuk trip berikutnya). Trip yang selesai (≥ 5 stand, bukan casing) tersimpan otomatis dan diberi nomor per arah dan ukuran lubang (TOH#1, TIH#1, TIH#2 …); tombol Simpan trip ini sebagai acuan menyimpan ulang trip yang dipilih. Beberapa trip sekaligus: trip terbaru tebal, trip lebih lama pudar.": "Previous trip reference: thick grey line = saved pick-up / slack-off trip (road map for the next trip). Finished trips (≥ 5 stands, not casing) are saved automatically and numbered per direction and hole size (TOH#1, TIH#1, TIH#2 …); the Save this trip as reference button re-saves the selected trip. Several trips at once: newest trip bold, older trips faded.",
+  // klien 25 Des: geser garis acuan trip
+  "Geser {p0} (klb):": "Shift {p0} (klb):",
+  "Geser acuan trip {p0}": "Shift trip reference {p0}",
+  "Simpan geser": "Save shift",
+  "selisih median trip ini vs acuan: {p0} klb": "median difference this trip vs reference: {p0} klb",
+  "Pakai selisih": "Use difference",
 };
