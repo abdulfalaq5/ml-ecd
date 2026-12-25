@@ -15,7 +15,7 @@ from ..core.data import active_ppfg, load_depth_profile, load_mw, load_mw_change
 from ..core import incidents as inc
 from ..core.features import STATES
 from ..core.rathole import analyze as rathole_analyze
-from ..core.margins import lower_bound, open_hole_extremes
+from ..core.margins import lower_bound, open_hole_extremes, shoe_series
 from ..db import get_db
 from ..models import Event, MudWeight, User, Well
 from ..security import current_user
@@ -75,7 +75,8 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
     now = datetime.now(timezone.utc)
     fresh = (now - r["data_end"]).total_seconds() / 60
     ppfg = r["ppfg"]
-    oh = open_hole_extremes(r["ppfg_rows"], w.shoe_md, float(last.get("hole_depth") or last.get("bit_depth") or np.nan))
+    shoe_now = shoe_series(df.tail(1), w.sections, w.shoe_md).iloc[-1] if len(df) else w.shoe_md
+    oh = open_hole_extremes(r["ppfg_rows"], None if pd.isna(shoe_now) else float(shoe_now), float(last.get("hole_depth") or last.get("bit_depth") or np.nan))
     valid_feats = int(sum(pd.notna(last.get(c)) for c in ["flow_in", "spp", "rpm", "wob", "rop", "hookload", "torque",
                                                            "bit_depth", "tvd_bit", "mw", "block_vel", "off_bottom"]))
     missing = [c for c in ["flow_in", "spp", "rpm", "wob", "rop", "hookload", "torque", "bit_depth", "tvd_bit", "mw"]
@@ -90,7 +91,7 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
         "sensor_md": f(last.get("sensor_md"), 0), "pwd_offset_ft": f(last.get("pwd_offset_ft"), 0),
         "ecd_po": f(last.get("ecd_po")), "ecd_po_hi": f(last.get("ecd_po_hi")), "spp_excess": f(last.get("spp_excess"), 0),
         "fg_bit": f(last.get("fg_bit")), "fg_oh": oh["fg_min"], "fg_oh_md": oh["fg_min_md"],
-        "lower_bit": f(last.get("lower_bit")), "lower_oh": oh["lower_max"], "mw": f(last.get("mw")),
+        "lower_bit": f(last.get("lower_bit")), "lower_oh": oh["lower_max"], "lower_md": f(last.get("lower_md")), "mw": f(last.get("mw")),
         "delta_ecd": f(last.get("ecd_ref") - last.get("mw")) if pd.notna(last.get("ecd_ref")) and pd.notna(last.get("mw")) else None,
         "delta_range": delta_ecd_range(r["df_full"], r["t0"], r["t1"]),
         "margin_up_bit": f(last.get("fg_bit") - last.get("ecd_ref")) if pd.notna(last.get("fg_bit")) and pd.notna(last.get("ecd_ref")) else None,
@@ -217,6 +218,61 @@ def profile(wid: int, ppfg_version: int | None = None, db: Session = Depends(get
             "survey": {"md": [f(x, 1) for x in sv.md], "tvd": [f(x, 1) for x in sv.tvd]} if len(sv) else {},
             "ecd_measured": {"md": [f(x, 1) for x in ecd_m.md], "ecd": [f(x) for x in ecd_m.ecd]} if len(ecd_m) else {},
             "intervals": rows, "mw_below": bad, "hole_depth": last_hole}
+
+
+_WIN_CACHE: dict = {}
+
+
+@router.get("/{wid}/window-live")
+def window_live(wid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """Klien 25 Des: mud weight window realtime per kedalaman untuk Live Monitor — PP / SFG / FG / MW dari shoe section aktif
+    sampai 1.000 ft di depan bit, ECD terukur (PWD) dan ECD ⓥ per 10 ft sepanjang section (kedalaman sensor), nilai saat ini,
+    dan FG min di depan bit. Dihitung ulang hanya bila ada data baru (cache per ujung data)."""
+    from ..core import forecast as fc
+    from ..core import sections as sec
+    w = _well(db, wid)
+    lo, hi = time_range(db, w.id)
+    if lo is None:
+        return {"empty": True}
+    ver, pp = active_ppfg(db, w.id, None)
+    key = (w.id, pd.Timestamp(hi).isoformat(), ver.id if ver else None, str(w.sections))
+    if key in _WIN_CACHE:
+        return _WIN_CACHE[key]
+    r = compute(db, w, None, None, 1500, minutes=72 * 60)
+    if r.get("empty"):
+        return {"empty": True}
+    df = r["df"]
+    last = df.iloc[-1]
+    hole = float(df["hole_reached"].dropna().iloc[-1]) if "hole_reached" in df and df["hole_reached"].notna().any() else float(last.get("hole_depth") or np.nan)
+    bit = float(last.get("bit_depth")) if pd.notna(last.get("bit_depth")) else hole
+    row = sec.section_at(w.sections, hole, df.index[-1]) or {}
+    shoe = row.get("shoe_md") if row.get("shoe_md") is not None and row.get("shoe_md") < hole else w.shoe_md
+    off = float(last.get("pwd_offset_ft")) if pd.notna(last.get("pwd_offset_ft")) else 0.0
+    hcol = "hole_reached" if "hole_reached" in df else "hole_depth"
+    top = shoe if shoe is not None else max(0.0, bit - 1000)
+    ahead = fc.fg_ahead(pp, bit)
+    bot = bit + max(300.0, (ahead["dist"] + 150) if ahead else 300.0)
+    prof = None
+    if len(pp):
+        x = np.unique(np.linspace(max(0.0, top - 50), min(bot, float(pp["md"].max())), 300).round(1))
+        from ..core.data import interp as _interp
+        rr = lambda v: [None if np.isnan(a) else round(float(a), 2) for a in v]  # noqa: E731
+        prof = {"md": [float(a) for a in x], **{c: rr(_interp(x, pp["md"], pp[c])) if c in pp else [None] * len(x) for c in ("pp", "sfg", "fg_min")}}
+    mw = load_mw(db, w.id)
+    mwp = mw[(mw.md >= top - 50) & (mw.md <= bot)] if len(mw) else mw
+    ecd_now = last.get("ecd_ref")
+    out = {"empty": False, "well": w.name, "t": df.index[-1].isoformat(), "data_end": pd.Timestamp(hi).isoformat(),
+           "bit": f(bit, 0), "hole": f(hole, 0), "shoe_md": shoe, "top": top, "bottom": bot, "pwd_offset_ft": off,
+           "hole_size": row.get("hole_size"), "ppfg": {"version": ver.version, "status": ver.status} if ver else None,
+           "profile": prof, "mw": {"md": [f(x, 1) for x in mwp.md], "mw": [f(x) for x in mwp.mw]} if len(mwp) else None,
+           "mw_now": f(last.get("mw")), "ecd_now": f(ecd_now), "ecd_kind": "m" if pd.notna(last.get("ecd")) and last.get("ecd") == ecd_now else "v",
+           "ecdv_now": f(last.get("ecd_pred")), "sensor_md": f(last.get("sensor_md"), 0),
+           "pwd": fc.pwd_by_depth(df, off, top, hole_col=hcol), "ecdv": fc.ecdv_by_depth(df, off, top, hole_col=hcol),
+           "fg_ahead": ahead, "lower_bit": f(last.get("lower_bit")), "fg_bit": f(last.get("fg_bit"))}
+    if len(_WIN_CACHE) > 50:
+        _WIN_CACHE.clear()
+    _WIN_CACHE[key] = out
+    return out
 
 
 @router.get("/{wid}/rathole")

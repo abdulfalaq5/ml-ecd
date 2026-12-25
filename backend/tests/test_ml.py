@@ -182,3 +182,19 @@ def test_loss_note_without_pwd_and_below_mw():
     d.loc[d.index[300:], "ecd"] = 9.6
     loss = [x for x in detectors.run(d)["detections"] if x["detector"] == "loss"]
     assert not loss[0]["no_pwd"] and "di bawah MW" in loss[0]["note"] and "0.80" in loss[0]["note"]
+
+
+def test_loss_ignores_pit_spikes_and_drilled_volume():
+    """Klien 25 Des (BEKA 0259): dip pit sesaat 1–2 sampel (418 → 375 bbl, pulih) memicu ±90 'loss' semalam; pemakaian lumpur
+    untuk mengisi lubang yang dibor juga bukan loss. Penurunan pit yang menetap tetap terdeteksi."""
+    from app.anomaly import detectors
+    d = _rig(fo=40.0)
+    for i in range(250, 400, 17):                                   # dip sesaat, pulih sampel berikutnya
+        d.iloc[i, d.columns.get_loc("active_pit")] = 375.0
+    assert not [x for x in detectors.run(d)["detections"] if x["detector"] == "loss"]
+    dr = _rig(fo=40.0).assign(hole_depth=np.linspace(5000, 5200, 400), hole_size=12.25)   # 200 ft dalam 200 mnt
+    dr["active_pit"] = 500.0 - (dr["hole_depth"] - 5000) * 12.25 ** 2 / 1029.4        # pit turun sebesar volume lubang
+    assert not [x for x in detectors.run(dr)["detections"] if x["detector"] == "loss"]
+    real = _rig(fo=40.0)
+    real.loc[real.index[300:], "active_pit"] = np.linspace(500, 460, 100)              # 4 bbl / 5 mnt, menetap
+    assert [x for x in detectors.run(real)["detections"] if x["detector"] == "loss"]

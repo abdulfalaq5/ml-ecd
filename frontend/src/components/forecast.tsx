@@ -27,7 +27,7 @@ export const tipRows = (ps: any[], head: string) =>
     .map((p) => `<br/>${p.marker}${p.seriesName}: <b>${Number(p.value[1]).toFixed(2)}</b>`).join("");
 
 /** Mud weight window per kedalaman: area aman di antara max(PP, SFG) dan FG, MW dan ECD (P10–P90) di dalamnya. */
-export function WindowChart({ profile: p, timeline: tl, window: w, history: h, actual: ac, offset = 0, height = 520, pwd, tCut }: { profile: any; timeline: any; window: any; history?: any; actual?: any; offset?: number; height?: number; pwd?: any; tCut?: string }) {
+export function WindowChart({ profile: p, timeline: tl, window: w, history: h, actual: ac, offset = 0, height = 520, pwd, tCut, fgAhead }: { profile: any; timeline: any; window: any; history?: any; actual?: any; offset?: number; height?: number; pwd?: any; tCut?: string; fgAhead?: any }) {
   const opt = useMemo(() => {
     const N = p.md.length;
     const low = p.md.map((_: number, i: number) => { const v = [p.pp[i], p.sfg[i]].filter((x) => x != null); return v.length ? Math.max(...v) : null; });
@@ -82,10 +82,12 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
           { name: "_pwdlast", type: "scatter", z: 7, silent: true, data: [{ ...tag(pw.last.ecd, pw.last.md, t("PWD terakhir {p0} · sensor {p1} ft (bit {p2}) · {p3}", { p0: n(pw.last.ecd), p1: ft(pw.last.md), p2: ft(pw.last.bit), p3: wib(pw.last.t) }), "#1B2430", "right") }] },
         ] : act.length ? [{ name: t("ECD aktual (PWD)"), type: "scatter", data: act, symbolSize: 5, itemStyle: { color: "#1B2430" }, z: 5, silent: true }] : []),
         ...(aft.length ? [{ name: t("ECD aktual sesudah jam mulai"), type: "scatter", data: aft, symbolSize: 5, itemStyle: { color: "#C2185B" }, z: 6, silent: true }] : []),
+        ...(fgAhead && fgAhead.md <= y1 ? [{ name: "_fgahead", type: "scatter", z: 8, symbol: "triangle", symbolRotate: 90, silent: true, data: [{ value: [fgAhead.fg, fgAhead.md], symbolSize: 12, itemStyle: { color: C.fg },
+          label: { show: true, position: "left", formatter: t("FG min {p0} @ {p1} ft", { p0: n(fgAhead.fg), p1: ft(fgAhead.md) }), fontSize: 11, fontWeight: 600, color: C.fg } }] }] : []),
         { name: "_tag", type: "scatter", z: 6, data: cased ? [tag(b.mw, (y0 + y1) / 2, `${t("MW statis")} ${n(b.mw)}`, C.mw, "left")] : [tag(b.ecd, b.md, `ECD ⓥ ${n(b.ecd)}`, C.ecd, "right"), tag(b.mw, b.md, `MW ${n(b.mw)}`, C.mw, "left")] },
       ],
     };
-  }, [p, tl, w, h, ac, offset, pwd]);
+  }, [p, tl, w, h, ac, offset, pwd, fgAhead]);
   // celah antara PWD terakhir (kedalaman sensor) dan bit di jam mulai: offset sensor + PWD yang belum ter-upload
   const gap = !w.in_casing && pwd?.last && w.start?.md != null ? w.start.md - pwd.last.md : null;
   const late = pwd?.last && tCut ? (new Date(tCut).getTime() - new Date(pwd.last.t).getTime()) / 60000 : 0;
@@ -93,6 +95,7 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
     {w.in_casing && <p className="note" style={{ marginTop: 0 }}>{t("Bit masih di dalam casing (shoe {p0} ft): yang berlaku di open hole adalah MW statis, jadi ECD di bit tidak digambar di window.", { p0: ft(w.shoe_md) })}</p>}
     {offset > 0 && <p className="note" style={{ marginTop: 0 }}>{t("ECD aktual digambar di kedalaman sensor PWD: bit − {p0} ft.", { p0: n(offset, 0) })}
       {pwd?.md?.length ? <> {t("Garis = median per {p0} ft sepanjang section, pita = P10–P90.", { p0: pwd.bin_ft })}</> : null}
+      {fgAhead ? <> {t("FG min di depan bit akhir rencana: {p0} ppg @ {p1} ft ({p2} ft lagi).", { p0: n(fgAhead.fg), p1: ft(fgAhead.md), p2: ft(fgAhead.dist) })}</> : null}
       {gap != null && gap > 20 && <> {t("Celah {p0} ft antara PWD terakhir ({p1} ft, {p2}) dan bit di jam mulai ({p3} ft): sensor {p4} ft di atas bit", { p0: ft(gap), p1: ft(pwd.last.md), p2: wib(pwd.last.t), p3: ft(w.start.md), p4: n(offset, 0) })}{late > 15 ? t("; PWD sesudah {p0} belum ter-upload", { p0: wib(pwd.last.t) }) : ""}.</>}</p>}
     {w.shoe_md == null && <p className="note" style={{ marginTop: 0 }}>{t("Shoe belum diisi atau lebih dalam dari lubang saat ini: batas open hole di atas bit belum diperhitungkan.")}</p>}
     <EChart option={opt} height={height} /></>);
@@ -128,7 +131,7 @@ export function ForecastNumbers({ w, spp, last }: { w: any; spp?: any; last?: an
           <Tile l={t("Margin FG − ECD")} a={a.m_fg} b={b.m_fg} u="ppg" color={marginColor(b.m_fg)} s={t("FG {p0} · pada P90: {p1}", { p0: n(b.fg), p1: n(b.m_fg_p90) })} />
           {!w.in_casing && <><Tile l={t("Margin ECD − SFG")} a={a.m_sfg} b={b.m_sfg} u="ppg" color={marginColor(b.m_sfg)} s={`SFG ${n(b.sfg)}`} />
           <Tile l={t("Margin ECD − PP")} a={a.m_pp} b={b.m_pp} u="ppg" color={marginColor(b.m_pp)} s={`PP ${n(b.pp)}`} /></>}
-          <Tile l={t("Margin statis (pompa mati)")} a={a.m_static} b={b.m_static} u="ppg" color={marginColor(b.m_static)} s={b.lower_oh_md != null && Math.abs(b.lower_oh_md - b.md) > 1 ? t("MW {p0} − batas bawah tertinggi open hole {p1} @ {p2} ft (bukan hanya di bit)", { p0: n(b.mw), p1: n(b.lower_oh), p2: ft(b.lower_oh_md) }) : t("MW − batas bawah open hole {p0}", { p0: n(b.lower_oh) })} />
+          <Tile l={t("Margin statis (pompa mati)")} a={a.m_static} b={b.m_static} u="ppg" color={marginColor(b.m_static)} s={b.lower_oh_md != null && Math.abs(b.lower_oh_md - b.md) > 1 ? t("MW {p0} − batas bawah di dasar lubang {p1} @ {p2} ft (bit di dalam casing)", { p0: n(b.mw), p1: n(b.lower_oh), p2: ft(b.lower_oh_md) }) : t("MW − batas bawah di kedalaman bit {p0}", { p0: n(b.lower_oh) })} />
         </div>)}
       <p className="note">{t("Tekanan = 0,052 × ppg × TVD survey ({p0} → {p1} ft).", { p0: ft(a.tvd), p1: ft(b.tvd) })}{" "}
         {spp && t("SPP aktual terakhir {p0} psi pada {p1} gpm ({p2}); SPP belum diramalkan.", { p0: n(spp.psi, 0), p1: n(spp.flow, 0), p2: wib(spp.t, true) })}{" "}
@@ -160,7 +163,7 @@ export function forecastText(f: any): string {
   const mg = s.margin_min;
   if (has && mg) O.push(t("Margin terkecil {p0} ppg ke {p1}, di {p2} ft ({p3}).", { p0: n(mg.margin), p1: t(mg.kind), p2: ft(mg.md), p3: wib(mg.time) }));
   if (has && b.m_fg != null && b.m_fg > 0 && b.m_fg_p90 <= 0) O.push(t("Batas atas ramalan (P90) melewati FG di akhir rencana."));
-  if (has && b.m_static != null && b.m_static < 0) O.push(t("MW statis {p0} ppg di bawah batas bawah open hole: saat pompa mati lubang tidak tertahan penuh.", { p0: n(-b.m_static) }));
+  if (has && b.m_static != null && b.m_static < 0) O.push(t("MW statis {p0} ppg di bawah batas bawah di kedalaman bit: saat pompa mati lubang tidak tertahan penuh.", { p0: n(-b.m_static) }));
   O.push(ref.n_calib > 0 ? t("Dikoreksi dengan {p0} titik ECD terukur terakhir (bias {p1} ppg).", { p0: ref.n_calib, p1: n(ref.bias) }) : t("Tidak ada ECD terukur untuk koreksi: ramalan hanya dari model."));
   if (has && b.m_fg != null && b.m_fg_p90 <= 0.25) R.push(t("Siapkan langkah untuk loss: pantau flow out dan pit, naikkan pompa bertahap setelah sambung pipa."));
   if (has && b.m_static != null && b.m_static < 0.25) R.push(t("Tinjau MW terhadap PP / SFG bersama Geomechanics sebelum pompa dimatikan lama."));

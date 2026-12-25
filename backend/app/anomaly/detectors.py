@@ -30,6 +30,8 @@ DEFAULTS = {
     "flowout_min_base_pct": 10.0,  # baseline flow out % minimum agar persentase bermakna
     "flowout_min_change_pct": 5.0, # perubahan absolut minimum (poin %)
     "pit_change_bbl": 5.0,
+    "pit_smooth_min": 10,        # klien 25 Des (BEKA 0259): pit dihaluskan median 10 mnt; dip yang pulih < 10 mnt (418 → 375 bbl,
+                                 # transfer/surge pit) dulu memicu 107 "loss" ADVISORY semalam padahal flow out stabil 37–40 %
     "ecd_below_mw_ppg": 0.1,     # ECD terukur < MW − x saat pompa hidup = kolom lumpur turun (korroborasi loss)
     "stationary_min": 30,
     "min_duration_min": 1.0,
@@ -158,7 +160,14 @@ def flags(df: pd.DataFrame, p: dict) -> dict[str, tuple[pd.Series, pd.Series, pd
     q_base = _past_median(flow.where(pumps), nb, lag)
     steady = (flow - q_base).abs() <= 0.05 * q_base.abs().clip(lower=50)
     w10 = _n(df, 10)
-    dpit = pit - pit.shift(w10)
+    # pit dihaluskan (median) lalu dikoreksi volume lubang baru yang dibor dalam 10 mnt (lumpur mengisi lubang, bukan loss):
+    # kapasitas lubang bbl/ft = d² / 1029,4 (12,25" → 0,146 bbl/ft; 100 ft/jam ≈ 2,4 bbl per 10 mnt)
+    ns = _n(df, p.get("pit_smooth_min", 10))
+    pit_s = pit.rolling(ns, min_periods=_mp(ns), center=False).median() if ns > 1 else pit
+    hole_c = _col(df, "hole_reached") if "hole_reached" in df else _col(df, "hole_depth")
+    cap = (_col(df, "hole_size").fillna(8.5) ** 2 / 1029.4) if "hole_size" in df else 0.0
+    drilled = (hole_c - hole_c.shift(w10)).clip(lower=0, upper=500).fillna(0) * cap
+    dpit = pit_s - pit_s.shift(w10) + drilled
     # flow out % (paddle) bising di nilai kecil: 2 % -> 1 % bukan "turun 50 %". Butuh baseline bermakna dan
     # perubahan absolut minimum. Satu indikator = ADVISORY, flow out + pit bersamaan = WARNING (korroborasi).
     valid_fo = fo_base >= p["flowout_min_base_pct"]
@@ -288,7 +297,8 @@ def criteria(p: dict | None = None) -> list[dict]:
                        f"ADVISORY; WARNING bila ≥ {2 * p['ecdv_rise_ppg']:g} ppg."),
         "residual": (f"Pompa hidup; ECD terukur − ECD ⓥ ≥ {p['residual_ppg']:g} ppg (median 5 mnt). Hanya bila ada PWD.", "ADVISORY."),
         "loss": (f"Pompa hidup, flow stabil (±5%); flow out turun ≥ {p['loss_flowout_drop_pct']:g}% (dan ≥ {p['flowout_min_change_pct']:g} poin, "
-                 f"baseline ≥ {p['flowout_min_base_pct']:g}%) atau pit turun ≥ {p['pit_change_bbl']:g} bbl dalam 10 mnt.",
+                 f"baseline ≥ {p['flowout_min_base_pct']:g}%) atau pit (median {p.get('pit_smooth_min', 10):g} mnt, dikoreksi volume lubang yang dibor) "
+                 f"turun ≥ {p['pit_change_bbl']:g} bbl dalam 10 mnt.",
                  f"ADVISORY; WARNING bila flow out dan pit turun bersamaan, atau ECD terukur < MW − {p['ecd_below_mw_ppg']:g} ppg."),
         "influx": (f"Pompa hidup, flow stabil; flow out naik ≥ {p['loss_flowout_drop_pct']:g}% DAN pit naik ≥ {p['pit_change_bbl']:g} bbl dalam 10 mnt.",
                    "CRITICAL."),

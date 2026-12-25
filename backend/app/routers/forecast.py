@@ -433,7 +433,7 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
             off_src, off = f"tally {tb_.get('name', '')}".strip(), float(tly.pwd_offset(tb_))
     real_shoe = shoe if shoe is not None and shoe < tl["hole_depth"].max() else None      # shoe section berikutnya belum ada
     cols = ["op", "pumps", "bit_depth", "hole_depth", "flow", "rpm", "wob", "rop", "mw", "ecd", "ecd_circ", "ecd_circ_all",
-            "esd", "fg_bit", "lower_bit", "fg_oh", "lower_oh", "ecd_p10", "ecd_p90", "tvd_bit", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
+            "esd", "fg_bit", "lower_bit", "fg_oh", "lower_oh", "lower_md", "ecd_p10", "ecd_p90", "tvd_bit", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
     # ECD virtual sebelum jam mulai = yang tampil di Live Monitor (terkalibrasi ke PWD terakhir, kausal)
     h = hist.assign(ecd_v=predict_frame(rec, hist)["ecd_pred"], ecd_ok=hist["ecd"].where(hist["ecd"].between(7, 20) & ~hist["ecd_stale"]))
     h = h[h.index >= c - HIST_SHOW]
@@ -450,6 +450,8 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
            "window": fc.window_table(tl, ppfg, real_shoe), "profile": fc.window_profile(ppfg, real_shoe, tl), "spp_last": _spp_last(hist), "ecd_last": _ecd_last(h),
            "pwd_offset": {"ft": round(off, 1), "source": off_src},
            # klien 20 Des: ECD terukur sepanjang section (median per 10 ft di kedalaman sensor) untuk mud weight window
+           # klien 25 Des: FG min di depan bit akhir rencana (≤ 1.000 ft)
+           "fg_ahead": fc.fg_ahead(ppfg, float(tl["bit_depth"].iloc[-1])),
            "pwd_depth": fc.pwd_by_depth(hist, off, (sect or {}).get("from_md") if (sect or {}).get("from_md") is not None else real_shoe, hole_col=hcol)}
     if body.reveal and out["has_actual"]:
         a = df[(df.index > c) & (df.index <= tl.index[-1])]

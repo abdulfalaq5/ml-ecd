@@ -234,7 +234,7 @@ export default function Ramalan() {
           </ForecastLive>
           {res.window && (
             <div className="grid fc-hero">
-              {res.profile && <div className="card"><h3>{t("Mud weight window")}</h3><WindowChart profile={res.profile} timeline={res.timeline} window={res.window} history={res.history} actual={res.actual} offset={res.pwd_offset?.ft ?? 0} pwd={res.pwd_depth} tCut={res.t_cut} />
+              {res.profile && <div className="card"><h3>{t("Mud weight window")}</h3><WindowChart profile={res.profile} timeline={res.timeline} window={res.window} history={res.history} actual={res.actual} offset={res.pwd_offset?.ft ?? 0} pwd={res.pwd_depth} fgAhead={res.fg_ahead} tCut={res.t_cut} />
                 <div className="small muted">{t("Offset sensor PWD {p0} ft ({p1}); ubah di Section & lubang.", { p0: n(res.pwd_offset?.ft, 0), p1: res.pwd_offset?.source === "section" ? t("isian section") : res.pwd_offset?.source === "default" ? t("default sistem") : res.pwd_offset?.source })}
                   {res.pwd_offset?.source?.startsWith("tally") && <> {t("Dari tally = titik tengah komponen MWD/PWD (perkiraan; tally tidak memuat posisi sensor). Isi jarak bit → sensor sebenarnya dari data tool MWD di Section & lubang.")}</>}
                   {res.pwd_offset?.source === "default" && <> {t("Belum ada isian section maupun PWD di tally: isi jarak bit → sensor di Section & lubang.")}</>}</div></div>}
@@ -360,8 +360,8 @@ export function forecastChart(r: any) {
     ],
     dataZoom: [{ type: "inside", xAxisIndex: [0, 1, 2] }],
     series: [
-      ...(tl.lower_oh ? [area(t("Window aman"), runs(tl.t.length, (i) => {
-        const u = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null), b = tl.lower_oh[i] ?? tl.lower_bit?.[i];
+      ...(tl.lower_md || tl.lower_oh ? [area(t("Window aman"), runs(tl.t.length, (i) => {
+        const u = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null), b = tl.lower_md?.[i] ?? tl.lower_bit?.[i];
         const f = u.length ? Math.min(...u) : null, x = new Date(tl.t[i]).getTime();
         return f == null || b == null || b >= f ? null : [[x, b], [x, f]]; }), "#1E9E5A", 0.12)] : []),
       ...(tl.ecd_p10 ? [area("ECD P10–P90", runs(tl.t.length, (i) => { const x = new Date(tl.t[i]).getTime(); return tl.ecd_p10[i] == null ? null : [[x, tl.ecd_p10[i]], [x, tl.ecd_p90[i]]]; }), C.ecd, 0.18, { z: 1 })] : []),
@@ -392,7 +392,8 @@ function fcReport(res: any, well: any) {
   const s = res.summary, tl = res.timeline, h = res.history || { t: [] }, we = res.window?.end || {};
   const z = (ts: string[], v: any[] | undefined) => (v ? ts.map((x, i) => [x, v[i]]) : []);
   const fg = tl.t.map((_: string, i: number) => { const a = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null); return a.length ? Math.min(...a) : null; });
-  const low = tl.t.map((_: string, i: number) => tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null);
+  // klien 25 Des: batas bawah di MD sekarang (bit), sama dengan kartu margin; snapshot lama tanpa lower_md → lower_oh
+  const low = tl.t.map((_: string, i: number) => tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null);
   const t0 = new Date(res.t_cut).getTime(), tEnd = new Date(tl.t[tl.t.length - 1]).getTime(), tStart = h.t.length ? new Date(h.t[0]).getTime() : t0 - 3600e3;
   const vals = [...(tl.ecd_circ_all || []), ...(tl.ecd_p90 || []), ...(tl.mw || []), ...(h.ecd_ok || []), ...fg, ...low].filter((v: any) => v != null) as number[];
   const lo = Math.floor(Math.min(...vals) * 2 - 0.4) / 2, hi = Math.ceil(Math.max(...vals) * 2 + 0.4) / 2;

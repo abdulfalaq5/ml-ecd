@@ -230,16 +230,25 @@ def test_after_target_reached_is_circulation_and_td_time_reported():
     assert s["td"]["hours"] == pytest.approx(1.0, abs=0.05) and s["hours"] == pytest.approx(3.0, abs=0.01)
 
 
-def test_static_margin_names_governing_open_hole_depth():
-    """−0,88 (klien: 8,70 − 9,55 = −0,85): batas bawah tertinggi open hole (9,58) di atas bit, bukan SFG di bit."""
+def test_static_margin_follows_bit_md():
+    """Klien 25 Des: "margin SFG mengikuti depth MD saja sesuai PPFG … yang maksimum kan sudah lewat" → batas bawah statis di
+    kedalaman bit (SFG 9,58 di atas bit tidak dipakai lagi; dulu klien 17 Des: tertinggi open hole). Bit di dalam casing →
+    dasar lubang."""
     hist = rig_frame()
     start = hist["hole_depth"].iloc[-1]
     ppfg = pd.DataFrame({"md": [0, start - 300, start - 200, start - 100, 20000], "tvd": [0, start - 300, start - 200, start - 100, 20000],
                          "pp": [8.3] * 5, "sfg": [9.0, 9.0, 9.58, 9.0, 9.55], "fg_min": [13.0] * 5, "fg_max": [np.nan] * 5})
     res = fc.forecast(hist, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg=ppfg, shoe_md=start - 400, both=False)
-    w = fc.window_table(res["timeline"], ppfg, start - 400)["end"]
-    assert w["lower_oh"] == pytest.approx(9.58, abs=0.01) and w["lower_oh_md"] == pytest.approx(start - 200, abs=1)
-    assert w["m_static"] == pytest.approx(w["mw"] - 9.58, abs=0.01)
+    tl = res["timeline"]
+    w = fc.window_table(tl, ppfg, start - 400)["end"]
+    bit = float(tl["bit_depth"].iloc[-1])
+    sfg_bit = float(np.interp(bit, ppfg["md"], ppfg["sfg"]))
+    assert sfg_bit < 9.1 and w["lower_oh"] == pytest.approx(sfg_bit, abs=0.01) and w["lower_oh_md"] == pytest.approx(round(bit), abs=1)
+    assert w["m_static"] == pytest.approx(w["mw"] - sfg_bit, abs=0.01)
+    from app.core.margins import add_margins
+    df = pd.DataFrame({"bit_depth": [start - 500.0], "hole_depth": [start], "mw": [9.0], "ecd_pred": [9.0]})
+    m = add_margins(df, ppfg, start - 400)                                      # bit di casing → batas di dasar lubang
+    assert m["lower_md"].iloc[0] == pytest.approx(float(np.interp(start, ppfg["md"], ppfg["sfg"])), abs=1e-6)
 
 
 def test_pwd_by_depth_bins_on_bottom_only():
@@ -283,3 +292,16 @@ def test_cuttings_reference_is_time_average_and_ignores_rop_spike():
     assert fc.hold_plan(r2, 4) == [{"op": "drill", "hours": 4, "rop": round(r2.rop_cut, 1)}]
     assert fc.hold_plan(r3, 4) == [{"op": "circ", "hours": 4}] and fc.hold_plan(old, 4)[0]["op"] == "drill"
     assert r3.public()["rop_cut"] == 0 and old.public()["rop_cut"] is None
+
+
+def test_fg_ahead_and_ecdv_by_depth():
+    """Klien 25 Des: FG min di depan bit (BEKA 0259: 10,29 @ 3.088 ft, 212 ft di depan bit 2.876) dan ECD ⓥ per kedalaman."""
+    ppfg = pd.DataFrame({"md": [2800, 2876, 2950, 3088, 3500, 4000], "fg_min": [10.74, 10.74, 10.6, 10.29, 10.5, 9.0]})
+    a = fc.fg_ahead(ppfg, 2876.0)
+    assert a["fg"] == pytest.approx(10.29) and a["md"] == 3088 and a["dist"] == 212 and a["fg_bit"] == pytest.approx(10.74)
+    assert fc.fg_ahead(ppfg, 2876.0, look_ft=100)["md"] == 2950 and fc.fg_ahead(ppfg, 4000.0) is None
+    t = pd.date_range("2026-12-25", periods=6, freq="30s", tz="UTC")
+    h = pd.DataFrame({"ecd_pred": [9.5, 9.6, 9.7, 9.8, 9.9, 9.0], "bit_depth": [2000, 2004, 2012, 2016, 2100, 2200],
+                      "hole_depth": [2000, 2004, 2012, 2016, 2100, 2300], "flow_in": [700] * 6}, index=t)
+    e = fc.ecdv_by_depth(h, 72.0, 1666.0)
+    assert e["md"] == [1925.0, 1935.0, 1945.0, 2025.0] and e["med"][2] == pytest.approx(9.75)            # bit 100 ft di atas dasar diabaikan

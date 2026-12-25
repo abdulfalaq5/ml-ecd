@@ -15,7 +15,7 @@ from ..models import MLModel, Setting, Well
 from .alerts import RANK, classify, thresholds
 from .data import active_ppfg, load_mw, load_survey, load_time, time_range
 from .features import PUMPS_ON_STATES, add_features
-from .margins import add_margins
+from .margins import add_margins, add_margins_by_shoe, shoe_series
 
 WARMUP = timedelta(hours=2)  # data sebelum t0 untuk baseline detektor (tetap masa lalu)
 
@@ -109,7 +109,7 @@ def compute(db: Session, well: Well, t0: datetime | None = None, t1: datetime | 
     rec = model or active_model(db)
     df = predict_frame(rec, df)
     ver, ppfg = active_ppfg(db, well.id, ppfg_version)
-    df = add_margins(df, ppfg, well.shoe_md)
+    df = add_margins_by_shoe(df, ppfg, shoe_series(df, well.sections, well.shoe_md))   # shoe section aktif per baris
     dp = detector_params(db)
     det = detectors.run(df, dp, pulls=_pulls(db, well.id, t0 - WARMUP, end, dp, cb))
     df["risk"] = det["score"]

@@ -7,6 +7,7 @@ import { EChart, Err, Evidence, Kpi, Level, WellSelect, ZoneTag, HIDDEN_PAGES } 
 import { buildTracks, CHANNELS, PRESETS } from "../components/tracks";
 import { PHR, PhrLog } from "../components/PhrLog";
 import { DeltaEcd } from "./Overview";
+import { WindowLive } from "../components/windowLive";
 import { t, reasonText } from "../lib/i18n";
 
 const WINDOWS = [["30 mnt", 30], ["1 jam", 60], ["3 jam", 180], ["6 jam", 360], ["12 jam", 720]] as const;
@@ -86,13 +87,14 @@ export default function LiveMonitor() {
               <br />{sn.delta_range ? <>{t("Rentang ini (PWD): median {p0} · maks {p1} pada {p2}", { p0: n(sn.delta_range.med), p1: n(sn.delta_range.max), p2: wib(sn.delta_range.max_ts, true) })}{sn.delta_range.n_spike > 0 && t(" · {p0} lonjakan > 3 ppg tidak dihitung", { p0: sn.delta_range.n_spike })}</> : t("Rentang ini: tidak ada ECD terukur (PWD)")}</>} />
             <Kpi l={t("Margin ke FG (bit · OH)")} v={`${n(sn.margin_up_bit, 1)} · ${n(sn.margin_up_oh, 1)}`} s={sn.interval_half ? t("±{p0} dari interval", { p0: n(sn.interval_half) }) : ""} />
             <Kpi l={t("Margin ke PP (ECD − max(PP,SFG))")} v={n(sn.margin_low, 1)} s={t("batas bawah {p0}", { p0: n(sn.lower_bit, 1) })} color={sn.margin_low != null && sn.margin_low < 0.25 ? "#E07A10" : undefined} />
-            <Kpi l={t("Margin statis (pumps off)")} v={n(sn.margin_static, 1)} s={t("MW {p0} vs batas bawah OH {p1}", { p0: n(sn.mw, 1), p1: n(sn.lower_oh, 1) })} color={sn.margin_static != null && sn.margin_static < 0 ? "#D63A40" : undefined} />
+            <Kpi l={t("Margin statis (pumps off)")} v={n(sn.margin_static, 1)} s={t("MW {p0} vs batas bawah di bit {p1}", { p0: n(sn.mw, 1), p1: n(sn.lower_md ?? sn.lower_bit, 1) })} color={sn.margin_static != null && sn.margin_static < 0 ? "#D63A40" : undefined} />
             <Kpi l={t("Tingkat alert")} v={<Level v={sn.level} big />} s={reasonText(sn.reason) || t("tidak ada anomali terdeteksi")} />
           </div>
         </>
       )}
       {data?.series && (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) 320px", alignItems: "start" }}>
+          <div className="grid" style={{ alignItems: "start" }}>
           <div className="card">
             <div className="row" style={{ marginBottom: 8 }}>
               {preset !== PHR && <div className="segs"><button className={"seg" + (view === "h" ? " on" : "")} onClick={() => setView("h")}>{t("Horizontal")}</button><button className={"seg" + (view === "v" ? " on" : "")} onClick={() => setView("v")}>{t("Log format (waktu ↓)")}</button></div>}
@@ -118,6 +120,8 @@ export default function LiveMonitor() {
             {option && <EChart option={option} height={view === "v" ? 720 : 560} />}
             {preset === PHR && <PhrLog s={data.series} events={remarks} hidden={hidden} toggle={(k) => setHidden({ ...hidden, [k]: !hidden[k] })}
               viewKey={`${wellId}|${mode}|${win}|${t0}|${t1}`} atEnd={mode === "rt"} />}
+          </div>
+          {wellId != null && <WindowLive wellId={wellId} live={mode === "rt"} />}
           </div>
           <div className="grid">
             <PressureWindow sn={sn} meta={meta} />

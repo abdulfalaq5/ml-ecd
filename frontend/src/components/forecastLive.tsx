@@ -46,7 +46,7 @@ export function autoScales(r: any): Record<string, [number, number]> {
   const core = nums(tl.ecd_circ_all, tl.mw, tl.ecd_p10, tl.ecd_p90, h.ecd_ok, h.ecd_v, a.ecd_ok);
   const lo = Math.min(...core), hi = Math.max(...core);
   // batas formasi ikut skala bila dekat; yang jauh tidak boleh memipihkan garis ECD
-  const near = nums(tl.fg_bit, tl.fg_oh, tl.lower_oh, tl.lower_bit).filter((v) => v > lo - 1.5 && v < hi + 2);
+  const near = nums(tl.fg_bit, tl.fg_oh, tl.lower_md, tl.lower_bit).filter((v) => v > lo - 1.5 && v < hi + 2);
   const md = nums(tl.bit_depth, tl.hole_depth, h.bit_depth, h.hole_depth, a.bit_depth);
   const mg = nums(tl.margin_fg, tl.margin_pp);
   return {
@@ -120,7 +120,7 @@ export function liveOption(r: any, sc: Record<string, [number, number]>, off: Re
 
   // track 1: ECD, window, flow, SPP
   const f2 = (i: number) => { const u = nums([tl.fg_bit?.[i], tl.fg_oh?.[i]]); return u.length ? Math.min(...u) : null; };
-  const g2 = (i: number) => tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null;
+  const g2 = (i: number) => tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null;
   if ("ppg" in yi) {
     const ax = { xAxisIndex: 1, yAxisIndex: yi.ppg };
     S.push(area("_safe", runs(T.length, (i) => { const b = g2(i), f = f2(i); return b == null || f == null || b >= f ? null : [[T[i], b], [T[i], f]]; }), P.safe, dark ? 0.16 : 0.12, ax));
@@ -209,7 +209,7 @@ export function ForecastLive({ r, title, children }: { r: any; title: string; ch
     return [s.id, v && v[1] > v[0] ? v : auto[s.id]];
   })), [auto, edit]);
   const closed = useMemo(() => r.timeline.t.some((_: string, i: number) => {
-    const tl = r.timeline, u = nums([tl.fg_bit?.[i], tl.fg_oh?.[i]]), b = tl.lower_oh?.[i] ?? tl.lower_bit?.[i];
+    const tl = r.timeline, u = nums([tl.fg_bit?.[i], tl.fg_oh?.[i]]), b = tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i];
     return u.length > 0 && b != null && b >= Math.min(...u);
   }), [r]);
   const option = useMemo(() => liveOption(r, sc, off, dark), [r, sc, off, dark]);

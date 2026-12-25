@@ -364,7 +364,7 @@ def _margins(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None,
     # open hole di bawah shoe: FG terlemah di atas, dan lumpur statis (tidak bersirkulasi di bawah bit) terhadap batas bawahnya.
     # shoe lebih dalam dari lubang = shoe section berikutnya (hitung mundur): casing itu belum ada, jangan sembunyikan batas di bit.
     cased = ((out["bit_depth"] < shoe_md - 1) & (out["hole_depth"] > shoe_md)) if shoe_md is not None else pd.Series(False, index=out.index)
-    static = out["esd"] - m["lower_oh"].fillna(m["lower_bit"])
+    static = out["esd"] - m["lower_md"].fillna(m["lower_bit"])          # klien 25 Des: batas bawah di MD sekarang
     for c in ("fg_bit", "lower_bit", "margin_up_bit"):
         m[c] = m[c].where(~cased)
     m["in_casing"] = cased
@@ -455,8 +455,8 @@ def window_table(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | N
         at = lambda c: None if cased or ppfg is None or ppfg.empty or c not in ppfg or ppfg[c].notna().sum() == 0 else float(interp(np.array([md]), ppfg["md"], ppfg[c])[0])  # noqa: E731
         pp, sfg, fgs = at("pp"), at("sfg"), [v for v in (g("fg_bit"), g("fg_oh")) if v is not None]
         fg = min(fgs) if fgs else None
-        low = g("lower_oh") if g("lower_oh") is not None else g("lower_bit")
-        low_md = g("lower_oh_md") if g("lower_oh") is not None else md
+        low = g("lower_md") if g("lower_md") is not None else g("lower_bit")
+        low_md = g("hole_depth") if cased and g("hole_depth") is not None else md
         d = lambda a, b: None if a is None or b is None else a - b  # noqa: E731
         o = {"md": md, "tvd": tvd, "mw": mw, "ecd": ecd, "ecd_p10": g("ecd_p10"), "ecd_p90": g("ecd_p90"), "apl": ecd - mw,
              "hydrostatic_psi": PSI * mw * tvd, "apl_psi": PSI * (ecd - mw) * tvd, "bhcp_psi": PSI * ecd * tvd,
@@ -481,6 +481,37 @@ def window_profile(ppfg: pd.DataFrame | None, shoe_md: float | None, tl: pd.Data
     r = lambda v: [None if np.isnan(a) else round(float(a), 2) for a in v]  # noqa: E731
     cols = {c: interp(x, ppfg["md"], ppfg[c]) if c in ppfg else np.full(len(x), np.nan) for c in ("pp", "sfg", "fg_min")}
     return {"md": [float(a) for a in x], "shoe_md": shoe_md, "ppfg_max_md": float(ppfg["md"].max()), **{k: r(v) for k, v in cols.items()}}
+
+
+def fg_ahead(ppfg: pd.DataFrame | None, bit_md: float | None, look_ft: float = 1000.0) -> dict | None:
+    """Klien 25 Des ("bentar lagi menuju FG min 10,2 ppg"): FG min terkecil di bawah bit sampai `look_ft` ke depan, dengan
+    kedalaman dan jaraknya dari bit. None bila tidak ada PPFG di depan bit."""
+    if ppfg is None or ppfg.empty or bit_md is None or not np.isfinite(bit_md) or "fg_min" not in ppfg:
+        return None
+    seg = ppfg[(ppfg["md"] > bit_md) & (ppfg["md"] <= bit_md + look_ft)][["md", "fg_min"]].dropna()
+    if seg.empty:
+        return None
+    i = seg["fg_min"].idxmin()
+    fg_bit = float(interp(np.array([bit_md]), ppfg["md"], ppfg["fg_min"])[0])
+    return {"fg": round(float(seg.at[i, "fg_min"]), 2), "md": round(float(seg.at[i, "md"]), 0), "dist": round(float(seg.at[i, "md"] - bit_md), 0),
+            "fg_bit": None if np.isnan(fg_bit) else round(fg_bit, 2), "look_ft": look_ft}
+
+
+def ecdv_by_depth(h: pd.DataFrame, offset: float, top: float | None, col: str = "ecd_pred", bin_ft: float = 10.0,
+                  hole_col: str = "hole_depth") -> dict | None:
+    """ECD ⓥ per kedalaman sensor (median per `bin_ft`) sepanjang section, syarat sama dengan pwd_by_depth (pompa hidup,
+    bit di dasar): pembanding PWD di grafik mud weight window realtime (klien 25 Des)."""
+    if h is None or h.empty or not {col, "bit_depth", "flow_in"} <= set(h.columns):
+        return None
+    hole = h[hole_col] if hole_col in h else h["bit_depth"]
+    ok = h[col].between(7, 20) & (h["flow_in"] > get_settings().flow_min_gpm) & ((hole - h["bit_depth"]) < 30)
+    d = pd.DataFrame({"v": h[col][ok], "md": h["bit_depth"][ok] - offset}).dropna()
+    if top is not None:
+        d = d[d["md"] >= top]
+    if d.empty:
+        return None
+    q = d.groupby((d["md"] // bin_ft) * bin_ft + bin_ft / 2)["v"].median()
+    return {"md": [round(float(x), 1) for x in q.index], "med": [round(float(x), 3) for x in q], "bin_ft": bin_ft}
 
 
 def pwd_by_depth(h: pd.DataFrame, offset: float, top: float | None, bin_ft: float = 10.0, hole_col: str = "hole_depth") -> dict | None:
