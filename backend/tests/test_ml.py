@@ -231,3 +231,34 @@ def test_stall_pattern_below_threshold_is_not_packoff():
     det = detectors.run(d, {"spp_rise_psi": 150, "spp_rise_pct": 5})["detections"]
     assert [x["start"] for x in det if x["detector"] == "motor_stall"] == [d.index[200].isoformat()]
     assert not [x for x in det if x["detector"] == "packoff"]
+
+
+def test_hanging_while_sliding_detected_without_spp_spike():
+    """Klien 27 Des (BEKA 0259): slide di dasar, WOB permukaan tinggi, lubang hampir tidak maju, SPP turun saat WOB naik →
+    hanging (weight transfer), walau tanpa lonjakan SPP. Slide yang maju normal / WOB rendah tidak di-alert."""
+    from app.anomaly import detectors
+
+    def well(slide_rate, slide_wob):
+        d = _rig(n=600, fo=40.0).assign(t_pumps_on=99.0, rop=50.0)
+        hole = np.empty(600)
+        hole[:120] = 3200 + np.arange(120) * 50 / 120             # 1 jam rotate 50 ft/jam
+        hole[120:] = hole[119] + np.arange(1, 481) * slide_rate / 120
+        d["hole_depth"] = hole
+        d["bit_depth"] = hole
+        s = d.index[120:]
+        saw = slide_wob + 8 * np.sin(np.arange(480) / 6)          # WOB menumpuk lalu lepas
+        d.loc[s, "state"], d.loc[s, "rpm"], d.loc[s, "wob"] = "CIRC", 0.0, saw
+        d.loc[s, "spp"] = 1750 - 5 * (saw - slide_wob)            # SPP turun saat WOB naik
+        d.loc[s, "rop"] = slide_rate
+        return d
+    det = detectors.run(well(4.0, 25.0))["detections"]
+    h = [x for x in det if x["detector"] == "hanging"]
+    assert len(h) == 1 and h[0]["level"] == "WARNING"
+    assert pd.Timestamp(h[0]["start"]) >= well(4.0, 25.0).index[120 + 40]   # butuh ≥ 70% dari jendela 30 mnt slide
+    k = {f["k"]: f for f in h[0]["facts"]}
+    assert k["wob_slide"]["v"] > 20 and k["hole_rate"]["exp"] == 50 and k["hole_rate"]["v"] < 10
+    assert k["spp_per_wob"]["v"] < 0
+    assert not [x for x in detectors.run(well(30.0, 25.0))["detections"] if x["detector"] == "hanging"]   # slide maju normal
+    assert not [x for x in detectors.run(well(4.0, 8.0))["detections"] if x["detector"] == "hanging"]     # WOB rendah
+    adv = [x for x in detectors.run(well(4.0, 25.0), {"hang_rot_ratio": 0.0, "hang_warn_h": 6})["detections"] if x["detector"] == "hanging"]
+    assert adv and adv[0]["level"] == "ADVISORY"

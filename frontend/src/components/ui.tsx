@@ -220,11 +220,12 @@ const FACT_K: Record<string, string> = {
   spp: "SPP", flow_in: "Flow in", torque: "Torque", rpm: "RPM", wob: "WOB", hookload_pu: "Hookload P/U",
   off_bottom: t("Jarak dari dasar"), ecd_pred: "ECD ⓥ", ecd: t("ECD terukur"), flow_out_pct: "Flow out",
   active_pit: "Active pit", stationary_min: t("Pipa diam"), overbalance: t("Overbalance statis MW − PP"), mw: "MW",
-  rop_slide: t("ROP sliding 1 jam"),
+  rop_slide: t("ROP sliding 1 jam"), wob_slide: t("WOB saat slide"), hole_rate: t("Kemajuan lubang"),
+  spp_per_wob: t("SPP per klb WOB (≤ 0: berat tidak sampai bit)"), pickups: t("Angkat pipa"), duration_min: t("Durasi"),
 };
 const FACT_REF: Record<string, string> = {
   same_flow: t("harapan pada flow sama"), baseline: t("baseline 60 mnt"), before: t("sebelumnya"),
-  model: "ECD ⓥ", limit: t("batas"), mw: "MW", before_6h: t("6 jam sebelumnya"),
+  model: "ECD ⓥ", limit: t("batas"), mw: "MW", before_6h: t("6 jam sebelumnya"), rotate_12h: t("rotate 12 jam sebelumnya"),
 };
 const UNIT_D: Record<string, number> = { ppg: 2, "kft·lb": 1, klb: 1, bbl: 1 };
 const fx = (v: number, u: string) => fmtN(v, UNIT_D[u] ?? 0);

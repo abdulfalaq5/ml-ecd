@@ -130,14 +130,14 @@ def anomaly(wid: int, t0: str | None = None, t1: str | None = None, cutoff: str 
     if full.get("empty"):
         return {"empty": True}
     r = compute(db, w, full["t0"], full["t1"], points, cutoff=c) if c else full
-    cols = ["hookload", "torque", "spp", "flow_in", "flow_out_pct", "active_pit", "rpm", "wob", "bit_depth",
+    cols = ["hookload", "torque", "spp", "flow_in", "flow_out_pct", "active_pit", "rpm", "wob", "rop", "off_bottom", "bit_depth",
             "ecd", "ecd_pred", "ecd_lo", "ecd_hi", "mw", "fg_bit", "lower_bit", "risk"]
     seen = series(r["df"], cols) if not r.get("empty") else {"t": []}
     seen["state"] = r["df"]["state"].tolist() if not r.get("empty") else []
     after = None
     if c:
         rest = full["df"][full["df"].index > c]
-        after = series(rest, ["hookload", "torque", "spp", "flow_out_pct", "active_pit", "ecd_pred", "risk"])
+        after = series(rest, ["hookload", "torque", "spp", "wob", "rop", "flow_out_pct", "active_pit", "ecd_pred", "risk"])
     events = db.scalars(select(Event).where(Event.well_id == wid, Event.review_status == "Dikonfirmasi")
                         .order_by(Event.onset)).all()
     ev = [{"id": e.id, "onset": e.onset.isoformat(), "category": e.category, "level": e.level, "md": e.md,

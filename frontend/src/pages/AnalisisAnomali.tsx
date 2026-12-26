@@ -9,6 +9,8 @@ import { t } from "../lib/i18n";
 
 const TRACKS: Track[] = [
   { title: t("Hookload · Torque"), ch: [CHANNELS.hookload, CHANNELS.torque] },
+  // klien 27 Des: cek hanging saat sliding — arsir ungu = sliding di dasar
+  { title: t("WOB · ROP (arsir = sliding)"), slide: true, ch: [CHANNELS.wob, { ...CHANNELS.rop, max: 100 }] },
   { title: t("SPP · Flow In"), ch: [CHANNELS.spp, CHANNELS.flow_in] },
   { title: t("ECD ⓥ · ECD terukur · MW · FG"), ch: [CHANNELS.ecd_pred, CHANNELS.ecd, CHANNELS.mw, CHANNELS.fg_bit, CHANNELS.lower_bit] },
   { title: t("Flow Out · Active Pit"), ch: [CHANNELS.flow_out_pct, CHANNELS.active_pit] },
@@ -105,7 +107,7 @@ export default function AnalisisAnomali() {
       {data?.empty && <div className="card empty">{t("Belum ada data.")}</div>}
       {option && (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 340px", alignItems: "start" }}>
-          <div className="card"><EChart option={option} height={760} /></div>
+          <div className="card"><EChart option={option} height={900} /></div>
           <div className="grid">
             <div className="card">
               <h3>{t("Lonjakan ECD ⓥ")}</h3>

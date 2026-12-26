@@ -4,7 +4,8 @@ import { area, runs } from "./forecast";
 import { wib, C, LEVEL_COLOR } from "../lib/fmt";
 
 export type Ch = { key: string; name: string; unit: string; color: string; min?: number; max?: number; dash?: boolean; band?: [string, string] };
-export type Track = { title: string; ppg?: boolean; ch: Ch[] };
+/** slide: arsir waktu sliding di dasar (pompa hidup, RPM < 15, bit ≤ 5 ft dari dasar) — klien 27 Des, hanging saat sliding. */
+export type Track = { title: string; ppg?: boolean; slide?: boolean; ch: Ch[] };
 
 export const CHANNELS: Record<string, Ch> = {
   hookload: { key: "hookload", name: "Hookload", unit: "klb", color: C.hook, min: 0, max: 250 },
@@ -83,7 +84,17 @@ export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = 
       zone("_safe", (k) => (s.lower_bit[k] == null || s.fg_bit[k] == null ? null : [s.lower_bit[k], s.fg_bit[k]]), "#2BA55D", 0.16);
       zone("_loss", (k) => (s.fg_bit[k] == null ? null : [s.fg_bit[k], p1]), C.fg, 0.12);
     }
-    chs.forEach((c) => {
+    // arsir sliding (butuh rpm, off_bottom, flow_in di data)
+    const slideAreas: any[] = [];
+    if (tr.slide && s.rpm && s.off_bottom && s.flow_in) {
+      const on = (k: number) => s.flow_in[k] > 100 && s.rpm[k] != null && s.rpm[k] < 15 && s.off_bottom[k] != null && s.off_bottom[k] <= 5;
+      let a = -1;
+      for (let k = 0; k <= t.length; k++) {
+        if (k < t.length && on(k)) { if (a < 0) a = k; }
+        else if (a >= 0) { slideAreas.push(V ? [{ yAxis: t[a], itemStyle: { color: "#8E6CC422" } }, { yAxis: t[k - 1] }] : [{ xAxis: t[a], itemStyle: { color: "#8E6CC422" } }, { xAxis: t[k - 1] }]); a = -1; }
+      }
+    }
+    chs.forEach((c, ci) => {
       const vi = ppgTrack ? axIdx["__ppg"] : (axIdx[c.key] ?? base);
       const pts = t.map((tt: string, k: number) => V ? [s[c.key][k], tt] : [tt, s[c.key][k]]);
       const axisRef = V ? { xAxisIndex: vi, yAxisIndex: timeIndex } : { xAxisIndex: timeIndex, yAxisIndex: vi };
@@ -93,7 +104,7 @@ export function buildTracks(s: Record<string, any[]>, tracks: Track[], o: Opt = 
       }
       series.push({ type: "line", name: `${c.name}`, data: pts, ...axisRef, showSymbol: false, sampling: "lttb", connectNulls: false,
         lineStyle: { color: c.color, width: c.key === "ecd" ? 2.4 : c.key === "ecd_pred" ? 2 : 1.4, type: c.dash ? "dashed" : "solid" }, itemStyle: { color: c.color },
-        markArea: i === 0 && o.marks?.length ? { silent: true, data: o.marks.filter((m) => m.t1).map((m) => V ? [{ yAxis: m.t0, itemStyle: { color: (LEVEL_COLOR[m.level] || "#888") + "22" } }, { yAxis: m.t1 }] : [{ xAxis: m.t0, itemStyle: { color: (LEVEL_COLOR[m.level] || "#888") + "22" } }, { xAxis: m.t1 }]) } : undefined,
+        markArea: ci === 0 && slideAreas.length ? { silent: true, data: slideAreas } : i === 0 && o.marks?.length ? { silent: true, data: o.marks.filter((m) => m.t1).map((m) => V ? [{ yAxis: m.t0, itemStyle: { color: (LEVEL_COLOR[m.level] || "#888") + "22" } }, { yAxis: m.t1 }] : [{ xAxis: m.t0, itemStyle: { color: (LEVEL_COLOR[m.level] || "#888") + "22" } }, { xAxis: m.t1 }]) } : undefined,
         markLine: o.cutoff ? { symbol: "none", silent: true, lineStyle: { color: "#1B2430", type: "solid", width: 1.5 }, label: { show: i === 0, formatter: "cut-off", color: "#1B2430" }, data: [V ? { yAxis: o.cutoff } : { xAxis: o.cutoff }] } : undefined,
       });
       if (o.after?.[c.key]) {

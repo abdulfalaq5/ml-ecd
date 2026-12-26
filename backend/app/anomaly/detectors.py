@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from ..config import get_settings
 from . import evidence
 
 LEVEL_W = {"ADVISORY": 0.3, "WARNING": 0.6, "CRITICAL": 0.9}
@@ -27,6 +28,15 @@ DEFAULTS = {
     "stall_wob_drop": 0.6,       # WOB saat lonjakan < x × WOB sebelumnya, atau bit terangkat > 2 ft
     "stall_offbottom_ft": 15.0,
     "stall_repeat_n": 3,         # ≥ n stall dalam 60 mnt → WARNING (BHA hanging / weight transfer)
+    # hanging saat sliding (klien 27 Des, BEKA 0259 26–27 Des 17:00–06:00: slide hampir terus, WOB permukaan 20–38 klb,
+    # lubang maju 0–12 ft/jam, SPP turun saat WOB naik = berat tertahan di string; rotate 22:00 46 ft/jam @ 11 klb).
+    # Tanpa lonjakan SPP, jadi motor stall / pack-off tidak terpicu.
+    "hang_wob_klb": 15.0,        # median WOB permukaan saat slide dalam jendela ≥ x klb
+    "hang_rop_fth": 10.0,        # kemajuan lubang dalam jendela ≤ x ft/jam
+    "hang_window_min": 30,
+    "hang_slide_frac": 0.7,      # ≥ x bagian jendela slide di dasar (pompa hidup, RPM rendah, bit ≤ 5 ft dari dasar)
+    "hang_warn_h": 2.0,          # WARNING bila ≥ 75% dari x jam terakhir hanging ...
+    "hang_rot_ratio": 0.25,      # ... atau ≥ 75% dari 60 mnt terakhir dengan kemajuan < x × ROP rotate (median 12 jam sebelumnya)
     "torque_k": 4.0,             # torque spike: median + k·MAD
     "torque_rise_kftlb": 3.0,    # klien 17 Des: torque spike juga harus ≥ x kft·lb di atas torque normal (0 = tidak dipakai)
     "overpull_klb": 10.0,          # klien 5 Des: alert bila hookload > 10 klbf di atas pick-up
@@ -51,6 +61,7 @@ DEFAULTS = {
 
 RECS = {
     "packoff": "cek returns, cavings, SPP vs baseline",
+    "hanging": "berat tidak sampai ke bit (weight transfer): kerjakan string / angkat-turunkan, pertimbangkan rotate sebentar atau agitator; cek dogleg & gesekan sliding (T&D), pelumas lumpur; bila berulang tinjau BHA / rencana slide",
     "motor_stall": "kurangi WOB / angkat sedikit sebelum menekan lagi; cek differential motor vs batas stall; bila berulang, tinjau weight transfer (dogleg, gesekan sliding) dan parameter sliding",
     "torque": "pantau torque & RPM, bandingkan dengan baseline per depth",
     "overpull": "bandingkan P/U–S/O dengan baseline per depth",
@@ -64,6 +75,7 @@ RECS = {
 }
 LABELS = {
     "packoff": "SPP naik di flow sama (indikasi pack-off)", "motor_stall": "Motor stall (SPP melonjak, WOB jatuh)",
+    "hanging": "Hanging saat sliding (weight transfer)",
     "torque": "Torque spike / stall",
     "overpull": "Overpull P/U", "tag": "Tag / set-down", "ecdv_spike": "Lonjakan ECD ⓥ (flow/RPM/MW sama)",
     "residual": "Residual ECD positif menetap", "loss": "Indikasi loss", "influx": "Indikasi influx",
@@ -140,6 +152,26 @@ def flags(df: pd.DataFrame, p: dict) -> dict[str, tuple[pd.Series, pd.Series, pd
     m = m & ~near_stall
     lvl = pd.Series(np.where(tq_up, "WARNING", "ADVISORY"), index=df.index)
     out["packoff"] = (m, lvl, rise, pd.Series(p["spp_rise_pct"], index=df.index))
+
+    # hanging saat sliding: slide di dasar (tanpa syarat ROP > 0 — state SLIDE butuh ROP, saat hanging ROP sering 0),
+    # WOB permukaan tinggi, lubang hampir tidak maju dalam jendela. Kausal: semua jendela ke belakang.
+    nh = _n(df, p.get("hang_window_min", 30))
+    slide_b = (flow > get_settings().flow_min_gpm) & (offb <= 5) & (rpm < 15) & wob.notna()
+    sfrac = slide_b.astype(float).rolling(nh, min_periods=_mp(nh)).mean()
+    wob_s = wob.where(slide_b).rolling(nh, min_periods=_mp(nh)).median()
+    hole_c = _col(df, "hole_reached") if "hole_reached" in df else _col(df, "hole_depth")
+    win_h = p.get("hang_window_min", 30) / 60
+    adv = ((hole_c - hole_c.shift(nh)).clip(lower=0) / win_h)
+    raw = slide_b & (sfrac >= p.get("hang_slide_frac", 0.7)) & (wob_s >= p.get("hang_wob_klb", 15)) & (adv <= p.get("hang_rop_fth", 10))
+    # tahan 10 mnt melewati angkat pipa singkat (working string) supaya satu kejadian tidak pecah jadi puluhan episode
+    hang = raw.astype(int).rolling(_n(df, 10), min_periods=1).max().astype(bool) & slide_b.rolling(_n(df, 10), min_periods=1).max().astype(bool) & (flow > get_settings().flow_min_gpm)
+    rot_rop = _col(df, "rop").where(st == "DRILL_ROT").rolling(_n(df, 12 * 60), min_periods=_n(df, 10)).median()
+    nw = _n(df, 60 * p.get("hang_warn_h", 2))
+    long = raw.astype(float).rolling(nw, min_periods=1).sum() >= 0.75 * nw
+    n1 = _n(df, 60)
+    long1 = raw.astype(float).rolling(n1, min_periods=1).sum() >= 0.75 * n1
+    slow = rot_rop.notna() & (rot_rop >= 20) & (adv < p.get("hang_rot_ratio", 0.25) * rot_rop) & long1
+    out["hanging"] = (hang, pd.Series(np.where(long | slow, "WARNING", "ADVISORY"), index=df.index), adv, rot_rop)
 
     # torque spike / stall
     tmed, tmad = _past_median(tq.where(rpm > 5), nb, lag), _past_mad(tq.where(rpm > 5), nb, lag)
@@ -323,6 +355,10 @@ def criteria(p: dict | None = None) -> list[dict]:
                         f"{p['stall_base_min']:g} mnt sebelumnya; bit ≤ {p['stall_offbottom_ft']:g} ft dari dasar dengan WOB ≥ {p['stall_wob_klb']:g} klb "
                         f"sebelumnya, lalu WOB < {p['stall_wob_drop']:g} × sebelumnya atau bit terangkat.",
                         f"ADVISORY; WARNING bila ≥ {p['stall_repeat_n']:g} stall dalam 60 mnt (BHA hanging / weight transfer)."),
+        "hanging": (f"Slide di dasar (pompa hidup, RPM < 15, bit ≤ 5 ft dari dasar) ≥ {p['hang_slide_frac']:.0%} dari {p['hang_window_min']:g} mnt terakhir; "
+                    f"median WOB permukaan ≥ {p['hang_wob_klb']:g} klb; lubang maju ≤ {p['hang_rop_fth']:g} ft/jam dalam jendela itu. "
+                    "Tidak butuh lonjakan SPP (beda dengan motor stall).",
+                    f"ADVISORY; WARNING bila ≥ 75% dari {p['hang_warn_h']:g} jam terakhir hanging, atau ≥ 75% dari 60 mnt terakhir dengan kemajuan < {p['hang_rot_ratio']:g} × ROP rotate (median 12 jam)."),
         "torque": (f"RPM > 5; torque > median + {p['torque_k']:g} × MAD dan ≥ {p['torque_rise_kftlb']:g} kft·lb di atas median ({base}), "
                    "atau RPM tiba-tiba turun < 30% (stall).",
                    "ADVISORY; WARNING bila stall."),

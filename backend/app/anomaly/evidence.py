@@ -18,6 +18,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from ..config import get_settings
+
 CTX_H = 6.0
 CTX_MIN_N = 20
 REPEAT_DEPTH_FT = 100.0
@@ -114,6 +116,32 @@ def _facts(key: str, df: pd.DataFrame, fl: dict, a: pd.Timestamp, b: pd.Timestam
         r0 = med(rop.loc[a - pd.Timedelta(hours=7):a - pd.Timedelta(hours=1)][sl.loc[a - pd.Timedelta(hours=7):a - pd.Timedelta(hours=1)]].dropna())
         if pd.notna(r1):
             out.append(_fact("rop_slide", r1, "ft/h", r0 if pd.notna(r0) else None, "before_6h", 0))
+    elif key == "hanging":
+        # klien 27 Des: WOB slide vs rotate, kemajuan lubang vs ROP rotate, arah SPP terhadap WOB, angkat pipa, durasi
+        m = mask.loc[seg].fillna(False).astype(bool)
+        if not m.any():
+            return out
+        offb, rop = _c(df, "off_bottom"), _c(df, "rop")
+        sl = (q > get_settings().flow_min_gpm) & (offb <= 5) & (rpm < 15)
+        w = wob.loc[seg][sl.loc[seg]].dropna()
+        rot = st == "DRILL_ROT"
+        past = slice(a - pd.Timedelta(hours=12), a)
+        wr = wob.loc[past][rot.loc[past]].dropna()
+        wr = wr[wr > 0.5]                         # WOB 0 saat rotate = sensor/isian kosong, bukan pembanding
+        if len(w):
+            out.append(_fact("wob_slide", float(w.median()), "klb", float(wr.median()) if len(wr) >= 10 and wr.median() >= 2 else None, "rotate_12h", 1))
+        hole = _c(df, "hole_reached") if "hole_reached" in df else _c(df, "hole_depth")
+        hs = hole.loc[seg].dropna()
+        hrs = max((b - a).total_seconds() / 3600, 1e-9)
+        rr = rop.loc[past][rot.loc[past]].dropna()
+        if len(hs) >= 2 and hrs >= 0.25:
+            out.append(_fact("hole_rate", float(hs.iloc[-1] - hs.iloc[0]) / hrs, "ft/h", float(rr.median()) if len(rr) >= 10 else None, "rotate_12h", 1))
+        x = pd.DataFrame({"w": wob.loc[seg], "p": spp.loc[seg]})[sl.loc[seg]].dropna()
+        if len(x) >= 10 and x["w"].std() > 1:
+            out.append(_fact("spp_per_wob", float(np.polyfit(x["w"], x["p"], 1)[0]), "psi/klb", nd=1))
+        up = (offb.loc[seg] > 5).astype(int)
+        out.append(_fact("pickups", float(((up.diff() == 1)).sum()), "×", nd=0))
+        out.append(_fact("duration_min", hrs * 60, "mnt", nd=0))
     elif key == "torque":
         i = _peak(tq, mask, seg)
         if i is None:
@@ -207,9 +235,10 @@ def repeats(dets: list[dict], d: dict) -> dict:
 K_ID = {"spp": "SPP", "flow_in": "Flow in", "torque": "Torque", "rpm": "RPM", "wob": "WOB", "hookload_pu": "Hookload P/U",
         "off_bottom": "Jarak dari dasar", "ecd_pred": "ECD ⓥ", "ecd": "ECD terukur", "flow_out_pct": "Flow out",
         "active_pit": "Active pit", "stationary_min": "Pipa diam", "overbalance": "Overbalance statis MW − PP",
-        "mw": "MW", "rop_slide": "ROP sliding 1 jam"}
+        "mw": "MW", "rop_slide": "ROP sliding 1 jam", "wob_slide": "WOB saat slide", "hole_rate": "Kemajuan lubang",
+        "spp_per_wob": "SPP per klb WOB (≤ 0: berat tidak sampai bit)", "pickups": "Angkat pipa", "duration_min": "Durasi"}
 REF_ID = {"pick_up": "pick-up 5 tarikan sebelumnya, data 2 dtk", "same_flow": "harapan pada flow sama", "baseline": "baseline 60 mnt", "before": "sebelumnya",
-          "model": "ECD ⓥ", "limit": "batas", "mw": "MW", "before_6h": "6 jam sebelumnya"}
+          "model": "ECD ⓥ", "limit": "batas", "mw": "MW", "before_6h": "6 jam sebelumnya", "rotate_12h": "rotate 12 jam sebelumnya"}
 
 
 def _num(x, unit):
