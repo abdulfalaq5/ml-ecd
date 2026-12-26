@@ -16,7 +16,9 @@ DEFAULT_THRESHOLDS = {
     "delta_ecd_ppg": 1.0,   # ΔECD = ECD acuan − MW saat pompa hidup (klien 5 Des: alert bila > 1 ppg)
     # koridor steering di mud weight window realtime (klien 26 Des): ECD P90 ≤ FG min − steer_margin, flow minimum
     # lubang kecil 400–450 gpm, skenario sloughing MW + 0,2 ppg. Khusus koridor; alert tetap memakai warning_margin.
+    # Klien 27 Des: lubang 12-1/4" dan 17-1/2" flow minimum 600 gpm (lubang ≥ steer_big_hole_in).
     "steer_margin": 0.15, "steer_flow_min": 400.0, "steer_flow_min_hi": 450.0, "steer_mw_step": 0.2,
+    "steer_big_hole_in": 12.0, "steer_flow_min_big": 600.0,
 }
 LEVEL_ORDER = ["NORMAL", "ADVISORY", "WARNING", "CRITICAL"]
 RANK = {"UNAVAILABLE": -1, **{k: i for i, k in enumerate(LEVEL_ORDER)}}

@@ -373,3 +373,13 @@ def test_profile_ecd_merges_time_based_pwd_and_drops_spikes():
     assert m["md"].max() == 2920.0 and m["md"].is_monotonic_increasing
     mwd = ep.mw_drilled(df)
     assert mwd["mw"].iloc[0] == 8.9 and mwd["mw"].iloc[-1] == 9.0
+
+
+def test_corridor_flow_min_by_hole_size():
+    """Klien 27 Des: 17-1/2" dan 12-1/4" flow minimum 600 gpm, lubang kecil 400–450; ukuran tak diketahui → lubang kecil."""
+    from app.core.alerts import DEFAULT_THRESHOLDS as th
+    assert fc.corridor_flow_min(12.25, th) == (600.0, 600.0)
+    assert fc.corridor_flow_min(17.5, th) == (600.0, 600.0)
+    assert fc.corridor_flow_min(8.5, th) == (400.0, 450.0)
+    assert fc.corridor_flow_min(None, th) == (400.0, 450.0)
+    assert fc.corridor_flow_min(8.5, {**th, "steer_big_hole_in": 8.0, "steer_flow_min_big": 550}) == (550.0, 550.0)

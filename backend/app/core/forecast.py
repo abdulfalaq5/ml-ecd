@@ -536,8 +536,18 @@ def lookahead(tl: pd.DataFrame, ref: "Reference", margin: float = 0.25, bin_ft: 
             "below": first(t["ecd_p10"] <= low, "below")}
 
 
+def corridor_flow_min(hole_size: float | None, th: dict) -> tuple[float, float]:
+    """Flow minimum koridor (bawah, atas) menurut ukuran lubang section aktif: klien 27 Des — 17-1/2" dan 12-1/4" 600 gpm,
+    lubang kecil 400–450 gpm. Ukuran lubang tidak diketahui → aturan lubang kecil."""
+    big = float(th.get("steer_big_hole_in", 12.0))
+    if hole_size is not None and np.isfinite(float(hole_size)) and float(hole_size) >= big:
+        q = float(th.get("steer_flow_min_big", 600.0))
+        return q, q
+    return float(th.get("steer_flow_min", 400.0)), float(th.get("steer_flow_min_hi", 450.0))
+
+
 def corridor(run: Callable[[float, float], pd.DataFrame], ref: "Reference", margin: float = 0.15, flow_min: float = 400.0,
-             flow_min_hi: float = 450.0, mw_step: float = 0.2, step_gpm: float = 25.0) -> dict:
+             flow_min_hi: float = 450.0, mw_step: float = 0.2, step_gpm: float = 25.0, hole_size: float | None = None) -> dict:
     """Klien 26 Des (koridor steering): flow maksimum supaya ECD P90 sepanjang ramalan tetap ≤ FG min − `margin`, untuk MW
     sekarang dan skenario sloughing MW + `mw_step`. `run(flow, mw)` = timeline ramalan dengan flow / MW itu (ROP ditahan).
     Flow yang dicoba: kelipatan `step_gpm` dari 300 gpm sampai ±15% di atas flow sekarang (min 700) + flow sekarang.
@@ -594,7 +604,7 @@ def corridor(run: Callable[[float, float], pd.DataFrame], ref: "Reference", marg
                      "now_ok": bool(cur and cur["ok"]), "now_slack": cur["slack"] if cur else None,
                      "now_p90": cur["p90"] if cur else None, "limit_md": lim["md"] if lim else None,
                      "limit_fg": lim["fg"] if lim else None, "limit_p90": lim["p90"] if lim else None})
-    return {"empty": False, "margin": margin, "flow_min": flow_min, "flow_min_hi": flow_min_hi, "mw_step": mw_step,
+    return {"empty": False, "margin": margin, "flow_min": flow_min, "flow_min_hi": flow_min_hi, "mw_step": mw_step, "hole_size": hole_size,
             "flow_now": round(q_now), "mw_now": round(mw_now, 2), "grid": [grid[0], grid[-1], step_gpm], "scenarios": scen}
 
 

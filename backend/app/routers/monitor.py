@@ -268,7 +268,7 @@ def _lookahead(db: Session, w, c: pd.Timestamp, ppfg: pd.DataFrame) -> dict:
         df = rf._frame(db, w, c - rf.WARMUP, c)
         hist = df[df.index <= c]
         ref = fc.reference(hist, pred)
-        cfg, _sect, shoe = rf._setup(w, hist, c, {}, strict=False)
+        cfg, sect, shoe = rf._setup(w, hist, c, {}, strict=False)
         th = rf.thresholds(db)
         res = fc.forecast(hist, fc.hold_plan(ref, LOOK_H), pred, load_survey(db, w.id), ppfg if len(ppfg) else None, shoe, th, cfg,
                           connections=False, both=False, ref=ref)
@@ -282,8 +282,10 @@ def _lookahead(db: Session, w, c: pd.Timestamp, ppfg: pd.DataFrame) -> dict:
                 return fc.forecast(hist, plan, pred, sv, ppfg if len(ppfg) else None, shoe, th, cfg,
                                    connections=False, both=False, ref=ref)["timeline"]
             try:
-                out["corridor"] = fc.corridor(run, ref, float(th.get("steer_margin", 0.15)), float(th.get("steer_flow_min", 400)),
-                                              float(th.get("steer_flow_min_hi", 450)), float(th.get("steer_mw_step", 0.2)))
+                hs = (sect or {}).get("hole_size")
+                qlo, qhi = fc.corridor_flow_min(hs, th)
+                out["corridor"] = fc.corridor(run, ref, float(th.get("steer_margin", 0.15)), qlo, qhi,
+                                              float(th.get("steer_mw_step", 0.2)), hole_size=hs)
             except Exception as e:  # noqa: BLE001 — koridor tambahan, look-ahead tetap tampil
                 out["corridor"] = {"empty": True, "reason": str(e)[:200]}
         return out

@@ -114,21 +114,25 @@ function LookBanner({ la }: { la: any }) {
 }
 
 /** Klien 26 Des — koridor steering: flow maksimum supaya ECD P90 sepanjang ramalan ≤ FG min − margin, untuk MW sekarang
- *  dan skenario sloughing (MW + 0,2), dibandingkan dengan flow minimum lubang (400–450 gpm). */
+ *  dan skenario sloughing (MW + 0,2), dibandingkan dengan flow minimum lubang (klien 27 Des: ≥ 12-1/4" 600 gpm, lubang
+ *  kecil 400–450 gpm; kick-off surface ±400 gpm tidak diberi aturan khusus — FG dangkal jauh di atas ECD). */
 function Corridor({ co }: { co: any }) {
   if (co.empty) return <p className="muted small" style={{ margin: "4px 0" }}>{t("Koridor steering belum tersedia")}{co.reason ? `: ${co.reason}` : ""}.</p>;
-  const tone = (s: any) => (s.max_flow == null || s.max_flow < co.flow_min ? ["#FDECEC", C.fg] : s.max_flow < co.flow_min_hi || !s.now_ok ? ["#FFF6DB", "#9A6700"] : ["#E8F5EC", "#1E7A45"]);
+  const tone = (s: any) => (s.max_flow == null || s.max_flow < co.flow_min ? ["#FDECEC", C.fg] : s.max_flow < co.flow_min_hi + 50 || !s.now_ok ? ["#FFF6DB", "#9A6700"] : ["#E8F5EC", "#1E7A45"]);
   const verdict = (s: any) => {
     if (s.max_flow == null) return t("tidak ada flow ≥ {p0} gpm yang aman: turunkan ROP / MW", { p0: n(co.grid[0], 0) });
     if (s.max_flow < co.flow_min) return t("di bawah flow minimum {p0} gpm: hole cleaning tidak cukup, turunkan ROP / MW", { p0: n(co.flow_min, 0) });
     if (s.max_flow < co.flow_min_hi) return t("di rentang flow minimum {p0}–{p1} gpm: koridor sempit", { p0: n(co.flow_min, 0), p1: n(co.flow_min_hi, 0) });
+    if (s.max_flow < co.flow_min_hi + 50) return t("hanya {p0} gpm di atas flow minimum: koridor sempit", { p0: n(s.max_flow - co.flow_min_hi, 0) });
     if (!s.now_ok) return t("turunkan flow ke ≤ {p0} gpm", { p0: n(s.max_flow, 0) });
     return t("aman");
   };
   return (
     <div style={{ margin: "4px 0 6px" }}>
       <div className="small" style={{ fontWeight: 600, color: "#3A4552" }}>
-        {t("Koridor steering: ECD P90 ≤ FG min − {p0} ppg sepanjang ramalan · flow minimum {p1}–{p2} gpm", { p0: n(co.margin, 2), p1: n(co.flow_min, 0), p2: n(co.flow_min_hi, 0) })}
+        {t("Koridor steering: ECD P90 ≤ FG min − {p0} ppg sepanjang ramalan", { p0: n(co.margin, 2) })}
+        {" · "}{co.flow_min === co.flow_min_hi ? t("flow minimum {p0} gpm", { p0: n(co.flow_min, 0) }) : t("flow minimum {p0}–{p1} gpm", { p0: n(co.flow_min, 0), p1: n(co.flow_min_hi, 0) })}
+        {co.hole_size ? ` (${t("lubang {p0}\"", { p0: n(co.hole_size, 2) })})` : ""}
       </div>
       <table className="small" style={{ marginTop: 4 }}>
         <thead><tr><th>{t("Skenario")}</th><th>MW</th><th>{t("Flow maks aman")}</th><th>{t("Pada flow sekarang ({p0} gpm)", { p0: n(co.flow_now, 0) })}</th><th>{t("Titik terketat")}</th><th>{t("Status")}</th></tr></thead>
