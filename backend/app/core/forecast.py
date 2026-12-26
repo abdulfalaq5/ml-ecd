@@ -536,6 +536,68 @@ def lookahead(tl: pd.DataFrame, ref: "Reference", margin: float = 0.25, bin_ft: 
             "below": first(t["ecd_p10"] <= low, "below")}
 
 
+def corridor(run: Callable[[float, float], pd.DataFrame], ref: "Reference", margin: float = 0.15, flow_min: float = 400.0,
+             flow_min_hi: float = 450.0, mw_step: float = 0.2, step_gpm: float = 25.0) -> dict:
+    """Klien 26 Des (koridor steering): flow maksimum supaya ECD P90 sepanjang ramalan tetap ≤ FG min − `margin`, untuk MW
+    sekarang dan skenario sloughing MW + `mw_step`. `run(flow, mw)` = timeline ramalan dengan flow / MW itu (ROP ditahan).
+    Flow yang dicoba: kelipatan `step_gpm` dari 300 gpm sampai ±15% di atas flow sekarang (min 700) + flow sekarang.
+    Status per skenario: ok (flow maks ≥ batas atas flow minimum), sempit (flow maks di antara 300 dan batas atas flow
+    minimum), habis (pada flow terendah pun P90 melewati batas)."""
+    q_now = float(ref.flow) if np.isfinite(ref.flow) else np.nan
+    mw_now = float(ref.mw) if np.isfinite(ref.mw) else np.nan
+    if not np.isfinite(q_now) or not np.isfinite(mw_now) or q_now <= 0:
+        return {"empty": True, "reason": "flow / MW acuan tidak ada (pompa mati)"}
+    top = max(700.0, q_now * 1.15)
+    grid = sorted({*np.arange(300.0, top + 1e-6, step_gpm).round(0).tolist(), round(q_now)})
+
+    def check(tl: pd.DataFrame) -> dict | None:
+        t = tl[tl["pumps"].fillna(False).astype(bool)] if "pumps" in tl else tl
+        if "fg_bit" not in t:
+            return None
+        t = t.dropna(subset=["ecd_p90", "fg_bit"])
+        if t.empty:
+            return None
+        slack = (t["fg_bit"] - margin) - t["ecd_p90"]
+        i = slack.idxmin()
+        return {"ok": bool(slack.min() >= 0), "slack": round(float(slack.min()), 3), "md": round(float(t.at[i, "bit_depth"])),
+                "fg": round(float(t.at[i, "fg_bit"]), 2), "p90": round(float(t.at[i, "ecd_p90"]), 2)}
+
+    scen = []
+    for dmw in (0.0, mw_step):
+        mw = round(mw_now + dmw, 2)
+        res: dict = {}
+
+        def at(q: float) -> dict | None:
+            if q not in res:
+                res[q] = check(run(q, mw))
+            return res[q]
+        lo_r, hi_r = at(grid[0]), at(grid[-1])
+        at(round(q_now))
+        if lo_r is None and hi_r is None:
+            return {"empty": True, "reason": "tidak ada FG min di sepanjang ramalan (PPFG tidak menjangkau / bit di casing)"}
+        # ECD naik dengan flow → cari flow terbesar yang lolos dengan bisection di atas grid
+        good = lambda q: bool(at(q) and at(q)["ok"])  # noqa: E731
+        if good(grid[-1]):
+            qmax = grid[-1]
+        elif not good(grid[0]):
+            qmax = None
+        else:
+            a, b = 0, len(grid) - 1              # grid[a] lolos, grid[b] tidak
+            while b - a > 1:
+                c = (a + b) // 2
+                a, b = (c, b) if good(grid[c]) else (a, c)
+            qmax = grid[a]
+        cur = res.get(round(q_now))
+        lim = res[qmax] if qmax is not None else res[grid[0]]
+        status = "habis" if qmax is None else ("sempit" if qmax < flow_min_hi else "ok")
+        scen.append({"dmw": dmw, "mw": mw, "max_flow": qmax, "status": status, "capped": qmax is not None and qmax >= grid[-1],
+                     "now_ok": bool(cur and cur["ok"]), "now_slack": cur["slack"] if cur else None,
+                     "now_p90": cur["p90"] if cur else None, "limit_md": lim["md"] if lim else None,
+                     "limit_fg": lim["fg"] if lim else None, "limit_p90": lim["p90"] if lim else None})
+    return {"empty": False, "margin": margin, "flow_min": flow_min, "flow_min_hi": flow_min_hi, "mw_step": mw_step,
+            "flow_now": round(q_now), "mw_now": round(mw_now, 2), "grid": [grid[0], grid[-1], step_gpm], "scenarios": scen}
+
+
 def ecdv_by_depth(h: pd.DataFrame, offset: float, top: float | None, col: str = "ecd_pred", bin_ft: float = 10.0,
                   hole_col: str = "hole_depth") -> dict | None:
     """ECD ⓥ per kedalaman sensor (median per `bin_ft`) sepanjang section, syarat sama dengan pwd_by_depth (pompa hidup,

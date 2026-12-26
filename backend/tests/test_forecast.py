@@ -325,3 +325,51 @@ def test_lookahead_flags_near_and_touch_fg():
     assert t2["touch"]["md"] == 3060 and t2["touch"]["dist_ft"] == 60    # P90 10,30 ≥ FG 10,29 (10,25 belum)
     off = fc.lookahead(tl.assign(pumps=False), ref)
     assert off["empty"]
+
+
+def test_corridor_max_flow_and_sloughing_scenario():
+    """Klien 26 Des (koridor steering): flow maks supaya P90 ≤ FG − 0,15, MW sekarang dan MW + 0,2, dibanding flow minimum."""
+    import types
+    idx = pd.date_range("2026-12-26", periods=5, freq="1h", tz="UTC")
+    calls = []
+
+    def run(q, mw):   # ECD = MW + 0,8 × (q/850)^0,6, P90 = ECD + 0,2; FG 10,29
+        calls.append((q, mw))
+        e = mw + 0.8 * (q / 850.0) ** 0.6
+        return pd.DataFrame({"pumps": True, "bit_depth": np.arange(3088, 3138, 10.0), "ecd_p90": e + 0.2, "fg_bit": 10.29}, index=idx)
+    ref = types.SimpleNamespace(flow=850.0, mw=9.1)
+    co = fc.corridor(run, ref, margin=0.15, flow_min=400, flow_min_hi=450, mw_step=0.2)
+    a, b = co["scenarios"]
+    # MW 9,1: P90 ≤ 10,14 → 0,8 (q/850)^0,6 ≤ 0,84 → q ≤ 922 → 900 (grid 25); flow sekarang lolos
+    assert a["mw"] == 9.1 and a["max_flow"] == 900 and a["now_ok"] and a["status"] == "ok" and not a["capped"]
+    # MW 9,3: ≤ 0,64 → q ≤ 586 → 575; flow sekarang melewati batas
+    assert b["mw"] == 9.3 and b["max_flow"] == 575 and not b["now_ok"] and b["now_slack"] < 0 and b["status"] == "ok"
+    assert len(calls) < 30                                    # bisection, bukan seluruh grid (2 × 28 titik)
+    tight = fc.corridor(run, types.SimpleNamespace(flow=850.0, mw=9.45), margin=0.15)
+    assert tight["scenarios"][0]["max_flow"] == 375 and tight["scenarios"][0]["status"] == "sempit"   # q ≤ 375,5 < 450
+    assert tight["scenarios"][1]["max_flow"] is None and tight["scenarios"][1]["status"] == "habis"
+    assert fc.corridor(run, types.SimpleNamespace(flow=float("nan"), mw=9.1))["empty"]
+
+
+def test_profile_ecd_merges_time_based_pwd_and_drops_spikes():
+    """Klien 26 Des: Profil Depth berhenti di shoe karena file Rec 02 depth tidak di-upload lagi → isi dari Rec 02 waktu
+    (kedalaman sensor = bit − offset), file depth tetap diutamakan, spike 12–20 ppg dibuang."""
+    from app.core import ecd_profile as ep
+    md = np.arange(200.0, 1670.0, 10.0)
+    depth = pd.DataFrame({"md": md, "ecd": 10.0})
+    depth.loc[[30, 90], "ecd"] = [15.9, 19.9]                  # spike file depth
+    keep = ep.despike(depth["md"], depth["ecd"])
+    assert not keep.iloc[30] and not keep.iloc[90] and keep.sum() == len(md) - 2
+    idx = pd.date_range("2026-12-24", periods=400, freq="1min", tz="UTC")
+    bit = np.linspace(1700.0, 3000.0, 400)
+    df = pd.DataFrame({"ecd": 9.6, "bit_depth": bit, "hole_reached": bit, "flow_in": 850.0, "sensor_md": bit - 72.0,
+                       "mw": np.where(bit < 2400, 8.9, 9.0)}, index=idx)
+    df.loc[idx[5], "ecd"] = 12.7                               # spike waktu
+    tm = ep.from_time(df)
+    assert tm["md"].min() == 1620.0 and tm["md"].max() == 2920.0
+    m = ep.merge(depth, tm)
+    assert set(m["src"]) == {"d", "t"} and m["ecd"].max() < 11
+    assert (m[m["md"] <= 1660]["src"] == "d").all()            # bin yang ada di file depth tidak ditimpa
+    assert m["md"].max() == 2920.0 and m["md"].is_monotonic_increasing
+    mwd = ep.mw_drilled(df)
+    assert mwd["mw"].iloc[0] == 8.9 and mwd["mw"].iloc[-1] == 9.0

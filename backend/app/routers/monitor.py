@@ -13,6 +13,7 @@ from ..core import wellbore as wbg
 from ..core.analysis import compute, delta_ecd_range, f, rathole_zone, series
 from ..core.data import active_ppfg, load_depth_profile, load_mw, load_mw_changes, load_survey, time_range
 from ..core import incidents as inc
+from ..core import ecd_profile as ep
 from ..core.features import STATES
 from ..core.rathole import analyze as rathole_analyze
 from ..core.margins import lower_bound, open_hole_extremes, shoe_series
@@ -176,13 +177,38 @@ def incident_summary(wid: int, days: int = Query(3, ge=1, le=7), db: Session = D
             "n_warning": sum(x["n"] for x in g), "incidents": g, "zones": inc.zones(g)}
 
 
+_PROF_CACHE: dict = {}
+
+
+def _profile_time(db: Session, w, mw: pd.DataFrame, sv: pd.DataFrame):
+    """Seluruh data berbasis waktu sumur (bucket 60 dtk) → ECD terukur per 10 ft kedalaman sensor + MW saat dibor."""
+    from ..core.data import load_time
+    from ..core.features import add_features
+    df = load_time(db, w.id, bucket_s=60)
+    if df.empty:
+        return None, None
+    df = add_features(df, mw, sv, w.sections)
+    return ep.from_time(df), ep.mw_drilled(df)
+
+
 @router.get("/{wid}/profile")
 def profile(wid: int, ppfg_version: int | None = None, db: Session = Depends(get_db), _: User = Depends(current_user)):
     w = _well(db, wid)
     ver, pp = active_ppfg(db, wid, ppfg_version)
     mw = load_mw(db, wid)
     sv = load_survey(db, wid)
-    ecd_m = load_depth_profile(db, wid, 2, 10.0)
+    ecd_d = load_depth_profile(db, wid, 2, 10.0)
+    lo, hi = time_range(db, wid)
+    tkey = (wid, pd.Timestamp(hi).isoformat() if hi is not None else None, str(w.sections), len(mw.attrs.get("changes", [])))
+    if tkey not in _PROF_CACHE:
+        if len(_PROF_CACHE) > 50:
+            _PROF_CACHE.clear()
+        _PROF_CACHE[tkey] = _profile_time(db, w, mw, sv) if hi is not None else (None, None)
+    ecd_t, mw_t = _PROF_CACHE[tkey]
+    ecd_m = ep.merge(ecd_d, ecd_t)
+    mw_src = "rec04"
+    if not len(mw) and mw_t is not None and len(mw_t):
+        mw, mw_src = mw_t, "drilled"
 
     def thin(df, n=800):
         return df.iloc[:: max(1, len(df) // n)] if len(df) else df
@@ -216,7 +242,12 @@ def profile(wid: int, ppfg_version: int | None = None, db: Session = Depends(get
             "ppfg": {"id": ver.id, "version": ver.version, "status": ver.status, "approved_by": ver.approved_by} if ver else None,
             "pp": out_pp, "mw": {"md": [f(x, 1) for x in mwt.md], "mw": [f(x) for x in mwt.mw]} if len(mwt) else {},
             "survey": {"md": [f(x, 1) for x in sv.md], "tvd": [f(x, 1) for x in sv.tvd]} if len(sv) else {},
-            "ecd_measured": {"md": [f(x, 1) for x in ecd_m.md], "ecd": [f(x) for x in ecd_m.ecd]} if len(ecd_m) else {},
+            "ecd_measured": {"md": [f(x, 1) for x in ecd_m.md], "ecd": [f(x) for x in ecd_m.ecd], "src": list(ecd_m.src)} if len(ecd_m) else {},
+            "ecd_sources": {"depth_max_md": f(ecd_m.md[ecd_m.src == "d"].max(), 0) if (ecd_m.src == "d").any() else None,
+                            "time_max_md": f(ecd_m.md[ecd_m.src == "t"].max(), 0) if (ecd_m.src == "t").any() else None,
+                            "n_depth": int((ecd_m.src == "d").sum()) if len(ecd_m) else 0, "n_time": int((ecd_m.src == "t").sum()) if len(ecd_m) else 0,
+                            "data_end": pd.Timestamp(hi).isoformat() if hi is not None else None},
+            "mw_src": mw_src,
             "intervals": rows, "mw_below": bad, "hole_depth": last_hole}
 
 
@@ -243,6 +274,18 @@ def _lookahead(db: Session, w, c: pd.Timestamp, ppfg: pd.DataFrame) -> dict:
                           connections=False, both=False, ref=ref)
         out = fc.lookahead(res["timeline"], ref, float(th.get("warning_margin", fc.DEFAULT_TH["warning_margin"])))
         out["warnings"] = res.get("warnings", [])[:3]
+        if not out.get("empty"):
+            sv = load_survey(db, w.id)
+
+            def run(q: float, mw: float) -> pd.DataFrame:
+                plan = [{**seg, "flow": q, "mw": mw} for seg in fc.hold_plan(ref, LOOK_H)]
+                return fc.forecast(hist, plan, pred, sv, ppfg if len(ppfg) else None, shoe, th, cfg,
+                                   connections=False, both=False, ref=ref)["timeline"]
+            try:
+                out["corridor"] = fc.corridor(run, ref, float(th.get("steer_margin", 0.15)), float(th.get("steer_flow_min", 400)),
+                                              float(th.get("steer_flow_min_hi", 450)), float(th.get("steer_mw_step", 0.2)))
+            except Exception as e:  # noqa: BLE001 — koridor tambahan, look-ahead tetap tampil
+                out["corridor"] = {"empty": True, "reason": str(e)[:200]}
         return out
     except Exception as e:      # noqa: BLE001 — look-ahead tambahan, jangan menggagalkan kartu
         return {"empty": True, "reason": str(e)[:200]}

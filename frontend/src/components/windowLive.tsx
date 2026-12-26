@@ -29,9 +29,11 @@ export function WindowLive({ wellId, live }: { wellId: number; live: boolean }) 
       ...(d.sensor_md != null && d.pwd_offset_ft ? [{ yAxis: d.sensor_md, label: { formatter: t("sensor PWD {p0} ft", { p0: ft(d.sensor_md) }), position: "insideEndTop" }, lineStyle: { color: "#9AA5B1", type: "dashed" } }] : []),
     ];
     const lastPw = pw?.last;
+    const co = la?.corridor && !la.corridor.empty ? la.corridor : null;
+    const CON = co ? t("Batas koridor (FG − {p0})", { p0: n(co.margin, 2) }) : "";
     return {
       animation: false, grid: { left: 58, right: 24, top: 74, bottom: 44 },
-      legend: { top: 0, left: 0, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(pw ? [PWN] : []), ...(ev ? [EVN] : []), ...(la ? [LAN] : []), ...(fa ? [FAN] : [])] },
+      legend: { top: 0, left: 0, textStyle: { fontSize: 11 }, data: [t("Window aman"), "PP", "SFG", "FG", "MW", ...(pw ? [PWN] : []), ...(ev ? [EVN] : []), ...(la ? [LAN] : []), ...(co ? [CON] : []), ...(fa ? [FAN] : [])] },
       tooltip: { ...TIP, trigger: "axis", axisPointer: { type: "line", axis: "y" }, formatter: (ps: any[]) => {
         const y = ps[0]?.axisValue; const i = p.md.reduce((b: number, m: number, k: number) => (Math.abs(m - y) < Math.abs(p.md[b] - y) ? k : b), 0);
         const at = (x: any) => { if (!x) return null; let b = -1; x.md.forEach((m: number, k: number) => { if (Math.abs(m - y) <= x.bin_ft && (b < 0 || Math.abs(m - y) < Math.abs(x.md[b] - y))) b = k; }); return b < 0 ? null : x.med[b]; };
@@ -46,6 +48,8 @@ export function WindowLive({ wellId, live }: { wellId: number; live: boolean }) 
         area("_loss", runs(N, (i) => (p.fg_min[i] == null ? null : [[p.fg_min[i], p.md[i]], [hi, p.md[i]]])), C.fg, 0.08),
         area(t("Window aman"), runs(N, (i) => (low[i] == null || p.fg_min[i] == null || low[i] >= p.fg_min[i] ? null : [[low[i], p.md[i]], [p.fg_min[i], p.md[i]]])), SAFE, 0.18),
         ln("PP", col(p.pp), C.pp), ln("SFG", col(p.sfg), C.sfg, 2, "dashed"),
+        // klien 26 Des: koridor steering = ECD P90 harus di kiri garis ini (FG min − 0,15 ppg)
+        ...(co ? [ln(CON, col(p.fg_min.map((v: any) => (v == null ? null : v - co.margin))), C.fg, 1.4, "dotted", { z: 3 })] : []),
         ln("FG", col(p.fg_min), C.fg, 2.4, "solid", { markLine: { symbol: "none", silent: true, label: { fontSize: 10, color: C.muted }, data: marks } }),
         ...(d.mw?.md?.length ? [{ ...ln("MW", d.mw.md.map((m: number, i: number) => [d.mw.mw[i], m]), C.mw, 2.4), step: "end" }]
           : d.mw_now != null ? [ln("MW", [[d.mw_now, p.md[0]], [d.mw_now, d.bit]], C.mw, 2.4)] : []),
@@ -82,6 +86,7 @@ export function WindowLive({ wellId, live }: { wellId: number; live: boolean }) 
       {d?.empty && <p className="muted small">{t("Belum ada data time-based untuk sumur ini.")}</p>}
       {d && !d.empty && !d.profile && <p className="muted small">{t("Belum ada PPFG: window per kedalaman belum bisa digambar.")}</p>}
       {d?.lookahead && <LookBanner la={d.lookahead} />}
+      {d?.lookahead?.corridor && <Corridor co={d.lookahead.corridor} />}
       {option && <EChart option={option} height={560} />}
       {d && !d.empty && <p className="note">
         {d.fg_ahead ? t("FG min di depan bit: {p0} ppg @ {p1} ft ({p2} ft lagi; FG di bit {p3}).", { p0: n(d.fg_ahead.fg), p1: ft(d.fg_ahead.md), p2: ft(d.fg_ahead.dist), p3: n(d.fg_ahead.fg_bit) }) + " " : ""}
@@ -104,6 +109,44 @@ function LookBanner({ la }: { la: any }) {
         : t("Ramalan {p0} jam ({p1} → {p2} ft): ECD P90 tetap di bawah FG − {p3}.", { p0: n(la.hours, 0), p1: ft(la.start_md), p2: ft(la.end_md), p3: n(la.margin, 2) })}
       {la.below ? <> {t("ECD P10 di bawah batas bawah di {p0} ft.", { p0: ft(la.below.md) })}</> : null}
       <div style={{ fontWeight: 400, color: "#5B6775", marginTop: 2 }}>{par}</div>
+    </div>
+  );
+}
+
+/** Klien 26 Des — koridor steering: flow maksimum supaya ECD P90 sepanjang ramalan ≤ FG min − margin, untuk MW sekarang
+ *  dan skenario sloughing (MW + 0,2), dibandingkan dengan flow minimum lubang (400–450 gpm). */
+function Corridor({ co }: { co: any }) {
+  if (co.empty) return <p className="muted small" style={{ margin: "4px 0" }}>{t("Koridor steering belum tersedia")}{co.reason ? `: ${co.reason}` : ""}.</p>;
+  const tone = (s: any) => (s.max_flow == null || s.max_flow < co.flow_min ? ["#FDECEC", C.fg] : s.max_flow < co.flow_min_hi || !s.now_ok ? ["#FFF6DB", "#9A6700"] : ["#E8F5EC", "#1E7A45"]);
+  const verdict = (s: any) => {
+    if (s.max_flow == null) return t("tidak ada flow ≥ {p0} gpm yang aman: turunkan ROP / MW", { p0: n(co.grid[0], 0) });
+    if (s.max_flow < co.flow_min) return t("di bawah flow minimum {p0} gpm: hole cleaning tidak cukup, turunkan ROP / MW", { p0: n(co.flow_min, 0) });
+    if (s.max_flow < co.flow_min_hi) return t("di rentang flow minimum {p0}–{p1} gpm: koridor sempit", { p0: n(co.flow_min, 0), p1: n(co.flow_min_hi, 0) });
+    if (!s.now_ok) return t("turunkan flow ke ≤ {p0} gpm", { p0: n(s.max_flow, 0) });
+    return t("aman");
+  };
+  return (
+    <div style={{ margin: "4px 0 6px" }}>
+      <div className="small" style={{ fontWeight: 600, color: "#3A4552" }}>
+        {t("Koridor steering: ECD P90 ≤ FG min − {p0} ppg sepanjang ramalan · flow minimum {p1}–{p2} gpm", { p0: n(co.margin, 2), p1: n(co.flow_min, 0), p2: n(co.flow_min_hi, 0) })}
+      </div>
+      <table className="small" style={{ marginTop: 4 }}>
+        <thead><tr><th>{t("Skenario")}</th><th>MW</th><th>{t("Flow maks aman")}</th><th>{t("Pada flow sekarang ({p0} gpm)", { p0: n(co.flow_now, 0) })}</th><th>{t("Titik terketat")}</th><th>{t("Status")}</th></tr></thead>
+        <tbody>{co.scenarios.map((s: any, i: number) => {
+          const [bg, fg] = tone(s);
+          return (
+            <tr key={i}>
+              <td>{s.dmw ? t("Sloughing: MW +{p0}", { p0: n(s.dmw, 1) }) : t("MW sekarang")}</td>
+              <td className="mono">{n(s.mw, 2)}</td>
+              <td className="mono" style={{ fontWeight: 700 }}>{s.max_flow == null ? "—" : `${s.capped ? "≥ " : ""}${n(s.max_flow, 0)} gpm`}</td>
+              <td className="mono">{s.now_p90 == null ? "—" : t("P90 {p0} · sisa {p1}", { p0: n(s.now_p90, 2), p1: n(s.now_slack, 2) })}</td>
+              <td className="mono">{s.limit_md == null ? "—" : t("{p0} ft · FG {p1}", { p0: ft(s.limit_md), p1: n(s.limit_fg, 2) })}</td>
+              <td style={{ background: bg, color: fg, fontWeight: 600 }}>{verdict(s)}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table>
+      <div className="muted small" style={{ marginTop: 2 }}>{t("Flow dicari per {p0} gpm ({p1}–{p2}); ROP, RPM ditahan seperti 1 jam terakhir. Sisa = FG − margin − P90 (ppg).", { p0: n(co.grid[2], 0), p1: n(co.grid[0], 0), p2: n(co.grid[1], 0) })}</div>
     </div>
   );
 }
