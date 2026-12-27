@@ -11,7 +11,7 @@ depth_index: [DEPTH, depth]
 rig:
   bit_depth:    {mnem: [DBTM, DEPTBITM, "BIT DEPTH", BDEP, BITDEP, BIT_DEPTH, DBIT], desc: ["Bit Depth (ftMD)", "Depth Bit (meas)", "Bit Depth", "Bit Position", "Bit MD"]}
   bit_tvd:      {mnem: [DBTV], desc: ["Bit Depth (TVD)", "Depth Bit (vt)"]}
-  hole_depth:   {mnem: [DMEA, DEPTMEAS, "MEASURE DEPTH", HDEP, HOLEDEP, HOLE_DEPTH, HDTH, DHOL, BHD], desc: ["Hole Depth (ftMD)", "Depth Hole (meas)", "Hole Depth", "Total Depth", "Measured Depth Hole", "Hole MD"]}
+  hole_depth:   {mnem: [DMEA, DEPTMEAS, "MEASURE DEPTH", HDEP, HOLEDEP, HOLE_DEPTH, HDTH, DHOL, BHD, CDEPTH], desc: ["Hole Depth (ftMD)", "Depth Hole (meas)", "Hole Depth", "Total Depth", "Measured Depth Hole", "Hole MD"]}
   hole_tvd:     {mnem: [DVER, DEPTVERT, TVD], desc: ["Hole Depth (TVD)", "TVD Depth (ftMD)", "Depth Hole (vert)", "Depth Hole (vt)"]}
   block_pos:    {mnem: [BPOS, BLKPOS, "BLOCK HEIGHT", BHGT, BLKH, BLK_POS, BLOCKPOS], desc: ["Block Position (ft)", "Block Position", "Block Height", "Hook Height", "Traveling Block Position"]}
   rop:          {mnem: [ROP, ROPA, "ROP AVG", ROP5, ROPI, ROP_AVG], desc: ["ROP (ft/h)", "Rate of Penetration (avg)", "Rate of Penetration", "Rate Of Penetration Average", "On Bottom ROP"]}
@@ -27,8 +27,8 @@ rig:
   active_pit:   {mnem: [TVA, TVOLACT, "ACTIVE PIT", TVT, PITV_ACT], desc: ["Tank Volume Active", "Tank Volume Ac", "Tank Volume (active)", "Active Pit Volume", "Pit Volume Active", "Active Tank Volume", "Total Active Volume"]}
   trip_tank:    {mnem: [TRIPTANK, TTVOL1, "TRIP PIT", TTV1, TTVOL], desc: ["Trip Tank 1 Volume", "Trip Tank", "Trip Tank Volume"]}
   gain_loss:    {mnem: [GL, TVOLCACT, "GAIN/LOSS"], desc: ["Gain Loss", "Gain / Loss", "Tank Volume Change (active)"]}
-  ecd:          {mnem: [ECD, ECD_ARC, ARC_ECD, ECDA, ECD_BIT, ECDBIT, PWD_ECD, ECD_PWD], desc: ["ECD", "Annular ECD", "ECD at Bit", "Equivalent Circulating Density", "PWD ECD", "Downhole ECD", "PWD Ann Press - EMW", "Ann Press - EMW", "Annular Pressure EMW"]}
-  anp:          {mnem: [ANP, "ANNULAR PRESSURE", APRS, ANN_PRESS, APWD, ANNPRESS], desc: ["Annular Pressure", "PWD Annular Pressure", "Downhole Annular Pressure"]}
+  ecd:          {mnem: [ECD, ECD_ARC, ARC_ECD, ECDA, ECD_BIT, ECDBIT, PWD_ECD, ECD_PWD, ECD_VPWD_RT, ECD_VPWD, ECD_RT], desc: ["ECD", "Annular ECD", "ECD at Bit", "Equivalent Circulating Density", "PWD ECD", "Downhole ECD", "PWD Ann Press - EMW", "Ann Press - EMW", "Annular Pressure EMW"]}
+  anp:          {mnem: [ANP, "ANNULAR PRESSURE", APRS, ANN_PRESS, APWD, ANNPRESS, DHAP_UPR, DHAP, APRS_RT], desc: ["Annular Pressure", "PWD Annular Pressure", "Downhole Annular Pressure"]}
   mud_dens_in:  {mnem: [MDIA, MWIN, MW_IN, MDOA_IN, DENSITY_IN], desc: ["Mud Density In", "Mud Weight In", "Density In", "MW In"]}
   inclination:  {mnem: [INCLCONT], desc: ["Inclination_Cont"]}
   azimuth:      {mnem: [], desc: ["Azimuth_cont"]}

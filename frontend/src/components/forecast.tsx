@@ -130,7 +130,9 @@ export function ForecastNumbers({ w, spp, last }: { w: any; spp?: any; last?: an
       <h3>{t("Pressure window")}</h3>
       {b.fg == null && b.lower_oh == null ? <p className="note">{t("Margin tidak dihitung: PPFG tidak dipilih atau belum ada.")}</p> : (
         <div className="fc-tiles">
-          <Tile l={t("Margin FG − ECD")} a={a.m_fg} b={b.m_fg} u="ppg" color={marginColor(b.m_fg)} s={t("FG {p0} · pada P90: {p1}", { p0: n(b.fg), p1: n(b.m_fg_p90) })} />
+          <Tile l={t("Margin FG − ECD")} a={a.m_fg} b={b.m_fg} u="ppg" color={marginColor(b.m_fg)} s={(b.fg_at === "oh" && b.fg_oh_md != null
+            ? t("titik terlemah open hole: FG {p0} @ {p1} ft vs ECD di sana {p2}", { p0: n(b.fg_oh), p1: ft(b.fg_oh_md), p2: n(b.ecd_oh) }) + (b.m_fg_bit != null ? " · " + t("FG bit {p0} (margin {p1})", { p0: n(b.fg_bit), p1: n(b.m_fg_bit) }) : "")
+            : t("FG {p0}", { p0: n(b.fg) })) + " · " + t("pada P90: {p0}", { p0: n(b.m_fg_p90) })} />
           {!w.in_casing && <><Tile l={t("Margin ECD − SFG")} a={a.m_sfg} b={b.m_sfg} u="ppg" color={marginColor(b.m_sfg)} s={`SFG ${n(b.sfg)}`} />
           <Tile l={t("Margin ECD − PP")} a={a.m_pp} b={b.m_pp} u="ppg" color={marginColor(b.m_pp)} s={`PP ${n(b.pp)}`} /></>}
           <Tile l={t("Margin statis (pompa mati)")} a={a.m_static} b={b.m_static} u="ppg" color={marginColor(b.m_static)} s={b.lower_oh_md != null && Math.abs(b.lower_oh_md - b.md) > 1 ? t("MW {p0} − batas bawah di dasar lubang {p1} @ {p2} ft (bit di dalam casing)", { p0: n(b.mw), p1: n(b.lower_oh), p2: ft(b.lower_oh_md) }) : t("MW − batas bawah di kedalaman bit {p0}", { p0: n(b.lower_oh) })} />
@@ -163,7 +165,8 @@ export function forecastText(f: any): string {
   if (Math.abs(dA) >= 0.05) O.push(dA > 0 ? t("ECD − MW naik {p0} ppg: kontribusi gesekan annulus dan cutting bertambah.", { p0: n(dA) }) : t("ECD − MW turun {p0} ppg: kontribusi gesekan annulus dan cutting berkurang.", { p0: n(-dA) }));
   if (cased) O.push(t("Bit di dalam casing (shoe {p0} ft): margin dihitung untuk open hole di bawah shoe dengan MW statis.", { p0: ft(f.window.shoe_md) }));
   const mg = s.margin_min;
-  if (has && mg) O.push(t("Margin terkecil {p0} ppg ke {p1}, di {p2} ft ({p3}).", { p0: n(mg.margin), p1: t(mg.kind), p2: ft(mg.md), p3: wib(mg.time) }));
+  if (has && mg) O.push((mg.at_md != null ? t("Margin terkecil {p0} ppg ke {p1} di {p2} ft, saat bit {p3} ft ({p4}).", { p0: n(mg.margin), p1: t(mg.kind), p2: ft(mg.at_md), p3: ft(mg.md), p4: wib(mg.time) })
+    : t("Margin terkecil {p0} ppg ke {p1}, di {p2} ft ({p3}).", { p0: n(mg.margin), p1: t(mg.kind), p2: ft(mg.md), p3: wib(mg.time) })));
   if (has && b.m_fg != null && b.m_fg > 0 && b.m_fg_p90 <= 0) O.push(t("Batas atas ramalan (P90) melewati FG di akhir rencana."));
   if (has && b.m_static != null && b.m_static < 0) O.push(t("MW statis {p0} ppg di bawah batas bawah di kedalaman bit: saat pompa mati lubang tidak tertahan penuh.", { p0: n(-b.m_static) }));
   O.push(ref.n_calib > 0 ? t("Dikoreksi dengan {p0} titik ECD terukur terakhir (bias {p1} ppg).", { p0: ref.n_calib, p1: n(ref.bias) }) : t("Tidak ada ECD terukur untuk koreksi: ramalan hanya dari model."));

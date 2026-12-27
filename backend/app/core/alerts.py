@@ -9,6 +9,7 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 from ..models import Setting
+from .margins import ecd_at_depth
 
 DEFAULT_THRESHOLDS = {
     "advisory_margin": 0.5, "warning_margin": 0.25, "critical_margin": 0.0,
@@ -39,7 +40,9 @@ def classify(df: pd.DataFrame, th: dict, detections: list[dict] | None = None) -
     m_up = out[["margin_up_bit", "margin_up_oh"]].min(axis=1, skipna=True) if "margin_up_bit" in out else pd.Series(np.nan, index=out.index)
     if "margin_up_bit" in out and "ecd_pred" in out:
         # margin dihitung dari ECD acuan
-        m_up = pd.concat([out["fg_bit"] - out["ecd_ref"], out["fg_oh"] - out["ecd_ref"]], axis=1).min(axis=1, skipna=True)
+        # titik terlemah open hole terhadap ECD di kedalaman itu (klien 28 Des), bukan ECD bit
+        e_oh = ecd_at_depth(out["ecd_ref"], out["mw"], out["oh_k"].to_numpy(float)) if "oh_k" in out and "mw" in out else out["ecd_ref"]
+        m_up = pd.concat([out["fg_bit"] - out["ecd_ref"], out["fg_oh"] - e_oh], axis=1).min(axis=1, skipna=True)
         m_low = out["ecd_ref"] - out["lower_bit"]
     else:
         m_low = pd.Series(np.nan, index=out.index)

@@ -491,11 +491,13 @@ def _match(pt: ParsedTable, schema: dict) -> dict[str, str]:
     used: set[str] = set()
     for canon, spec in schema.items():
         al = {a.upper() for a in spec.get("mnem", [])}
-        for c, n in zip(pt.curves, names):
-            if n not in used and c.mnem.upper() in al:
-                mapped[canon] = n
-                used.add(n)
-                break
+        cand = [n for c, n in zip(pt.curves, names) if n not in used and c.mnem.upper() in al]
+        if len(cand) > 1:
+            # klien 28 Des, SLB: DHAP kosong total, DHAP_UPR berisi → kandidat yang berisi data didahulukan
+            cand = sorted(cand, key=lambda n: not bool(_to_num(pt.raw[n]).notna().any()))
+        if cand:
+            mapped[canon] = cand[0]
+            used.add(cand[0])
     known_mnem = {a.upper() for spec in schema.values() for a in spec.get("mnem", [])}
     for canon, spec in schema.items():
         if canon in mapped:

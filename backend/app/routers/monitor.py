@@ -16,7 +16,7 @@ from ..core import incidents as inc
 from ..core import ecd_profile as ep
 from ..core.features import STATES
 from ..core.rathole import analyze as rathole_analyze
-from ..core.margins import lower_bound, open_hole_extremes, shoe_series
+from ..core.margins import _tvd_of, ecd_at_depth, lower_bound, oh_factor, open_hole_extremes, shoe_series
 from ..db import get_db
 from ..models import Event, MudWeight, User, Well
 from ..security import current_user
@@ -82,6 +82,11 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
                                                            "bit_depth", "tvd_bit", "mw", "block_vel", "off_bottom"]))
     missing = [c for c in ["flow_in", "spp", "rpm", "wob", "rop", "hookload", "torque", "bit_depth", "tvd_bit", "mw"]
                if pd.isna(last.get(c))]
+    ecd_oh = None                               # ECD di titik terlemah open hole (klien 28 Des)
+    if oh["fg_min"] is not None and pd.notna(last.get("ecd_ref")):
+        pr = r["ppfg_rows"]
+        k = oh_factor(last.get("bit_depth"), _tvd_of(pr, last.get("bit_depth"))[0], oh["fg_min_md"], _tvd_of(pr, oh["fg_min_md"])[0])
+        ecd_oh = float(ecd_at_depth(last.get("ecd_ref"), last.get("mw") if pd.notna(last.get("mw")) else np.nan, k))
     kind = "m" if pd.notna(last.get("ecd")) else ("v" if pd.notna(last.get("ecd_pred")) else None)
     snap = {
         "ts": df.index[-1].isoformat(), "state": last.get("state"), "state_label": STATES.get(last.get("state"), ""),
@@ -96,7 +101,7 @@ def monitor(wid: int, t0: str | None = None, t1: str | None = None, minutes: int
         "delta_ecd": f(last.get("ecd_ref") - last.get("mw")) if pd.notna(last.get("ecd_ref")) and pd.notna(last.get("mw")) else None,
         "delta_range": delta_ecd_range(r["df_full"], r["t0"], r["t1"]),
         "margin_up_bit": f(last.get("fg_bit") - last.get("ecd_ref")) if pd.notna(last.get("fg_bit")) and pd.notna(last.get("ecd_ref")) else None,
-        "margin_up_oh": f(oh["fg_min"] - last.get("ecd_ref")) if oh["fg_min"] is not None and pd.notna(last.get("ecd_ref")) else None,
+        "margin_up_oh": f(oh["fg_min"] - ecd_oh) if oh["fg_min"] is not None and ecd_oh is not None else None, "ecd_oh": f(ecd_oh),
         "margin_low": f(last.get("ecd_ref") - last.get("lower_bit")) if pd.notna(last.get("lower_bit")) and pd.notna(last.get("ecd_ref")) else None,
         "margin_static": f(last.get("margin_static")), "level": last.get("level"), "reason": last.get("reason"),
         "low_conf": bool(last.get("low_conf")), "ood": bool(last.get("ood")), "risk": f(last.get("risk")),

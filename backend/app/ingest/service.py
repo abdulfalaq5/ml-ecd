@@ -18,6 +18,7 @@ from ..core.data import load_survey, refresh_mw_hole
 from ..db import engine
 from ..models import CHANNELS, AuditLog, IngestFile, MudWeight, PPFGRow, PPFGVersion, Survey, Well
 from .parser import EXCEL_EXT, EmptyFile, ParsedTable, canonicalize, iter_files, mnemonics, parse_bytes
+from . import ecd_fill
 from .ppfg_excel import read_ppfg_excel
 
 log = logging.getLogger("ingest")
@@ -285,7 +286,13 @@ def ingest_bytes(db: Session, well: Well, filename: str, content: bytes, user: s
                 check_well(db, well, pt)
             _depth_label_check(db, well, pt)
             _depth_ref_check(db, well, pt)
-            rec = store(db, well, pt, sha, user, mode, ppfg_approved)
+            if ecd_fill.is_ecd_fill(pt):
+                pt = ecd_fill.prepare(db, well, pt)      # ASCII SLB / MWD tanpa bit depth → hanya ECD ke Rec 02
+            elif pt.basis == "time" and pt.record == 1 and ("bit_depth" not in pt.data or pt.data["bit_depth"].isna().all()):
+                # klien 28 Des: file SLB tanpa bit depth dulu tetap masuk Rec 01 dan bercampur dengan baris Navita
+                raise ValueError("DITOLAK: bit depth tidak ditemukan, jadi data waktu ini tidak bisa dipakai (kanal tidak dikenal: "
+                                 + (", ".join(pt.unmapped[:12]) or "—") + "). Tidak ada data yang disimpan; kirim contoh file ke admin.")
+            rec = store(db, well, pt, sha, user, "append" if getattr(pt, "fill_ecd", False) else mode, ppfg_approved)
             if rec.record == 1 and rec.basis == "time" and rec.status != "skipped" and rec.t_start is not None:
                 span += [rec.t_start, rec.t_end or rec.t_start]
             if allow_other_well:

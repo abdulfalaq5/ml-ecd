@@ -428,8 +428,8 @@ function fcReport(res: any, well: any) {
   const mt: Tone = mm == null ? "neutral" : mm <= 0.25 ? "bad" : mm <= 0.5 ? "warn" : "good";
   const kpis = [
     { label: t("ECD sirkulasi tertinggi"), value: s.ecd_circ_max ? `${n(s.ecd_circ_max.ecd, 2)} ppg` : "—", sub: s.ecd_circ_max ? t("{p0} · {p1} ft", { p0: wib(s.ecd_circ_max.time, true), p1: ft(s.ecd_circ_max.md) }) : "", tone: mt },
-    { label: t("Margin terkecil"), value: mm != null ? `${n(mm, 2)} ppg` : "—", sub: s.margin_min ? t("{p0} · {p1} ft", { p0: t(s.margin_min.kind), p1: ft(s.margin_min.md) }) : t("belum ada PPFG approved"), tone: mt },
-    { label: t("Di akhir rencana"), value: we.ecd != null ? `${n(we.ecd, 2)} ppg` : "—", sub: [we.mw != null ? `MW ${n(we.mw, 1)}` : "", we.fg != null ? `FG ${n(we.fg, 2)}` : "", we.m_fg != null ? t("ke FG {p0}", { p0: n(we.m_fg, 2) }) : ""].filter(Boolean).join(" · "), tone: "neutral" as Tone },
+    { label: t("Margin terkecil"), value: mm != null ? `${n(mm, 2)} ppg` : "—", sub: s.margin_min ? (s.margin_min.at_md != null ? t("{p0} @ {p1} ft · bit {p2} ft", { p0: t(s.margin_min.kind), p1: ft(s.margin_min.at_md), p2: ft(s.margin_min.md) }) : t("{p0} · {p1} ft", { p0: t(s.margin_min.kind), p1: ft(s.margin_min.md) })) : t("belum ada PPFG approved"), tone: mt },
+    { label: t("Di akhir rencana"), value: we.ecd != null ? `${n(we.ecd, 2)} ppg` : "—", sub: [we.mw != null ? `MW ${n(we.mw, 1)}` : "", we.fg_bit != null ? t("FG bit {p0}", { p0: n(we.fg_bit, 2) }) : "", we.fg_oh != null && we.fg_oh_md != null && (we.fg_bit == null || we.fg_oh < we.fg_bit - 0.005) ? t("OH {p0} @ {p1} ft", { p0: n(we.fg_oh, 2), p1: ft(we.fg_oh_md) }) : "", we.m_fg != null ? t("ke FG {p0}", { p0: n(we.m_fg, 2) }) : ""].filter(Boolean).join(" · "), tone: "neutral" as Tone },
     { label: t("Akhir rencana"), value: `${ft(s.md_end)} ft`, sub: t("{p0} · {p1} sambung pipa", { p0: wib(s.end, true), p1: s.connections }), tone: "neutral" as Tone },
   ];
   const wn = well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : "";

@@ -383,3 +383,46 @@ def test_corridor_flow_min_by_hole_size():
     assert fc.corridor_flow_min(8.5, th) == (400.0, 450.0)
     assert fc.corridor_flow_min(None, th) == (400.0, 450.0)
     assert fc.corridor_flow_min(8.5, {**th, "steer_big_hole_in": 8.0, "steer_flow_min_big": 550}) == (550.0, 550.0)
+
+
+def test_weak_open_hole_point_uses_ecd_at_its_depth():
+    """Klien 28 Des (BEKA 0259): FG min 10,88 di bit 3.808 ft, sand R 10,29 di 3.100–3.234 ft (open hole). Ramalan dulu
+    membandingkan ECD bit 10,33 dengan 10,29 (margin −0,04 "di 3.808 ft"). Titik terlemah dibandingkan dengan ECD di
+    kedalamannya sendiri; FG bit dan titik terlemah dilaporkan terpisah."""
+    from app.core.margins import add_margins, ecd_at_depth, oh_factor
+    md = np.array([1700.0, 3099.0, 3100.0, 3234.0, 3235.0, 5000.0])
+    ppfg = pd.DataFrame({"md": md, "tvd": md * 0.8, "pp": 8.0, "sfg": 7.0, "fg_min": [10.9, 10.88, 10.29, 10.29, 10.88, 10.88]})
+    df = pd.DataFrame({"bit_depth": [3808.0], "hole_depth": [3808.0], "ecd": [10.33], "mw": [9.2]},
+                      index=pd.DatetimeIndex(["2026-12-27 12:00"], tz="UTC"))
+    m = add_margins(df, ppfg, 1666.0, ecd_col="ecd").iloc[0]
+    assert m["fg_bit"] == pytest.approx(10.88) and m["fg_oh"] == pytest.approx(10.29) and 3100 <= m["fg_oh_md"] <= 3234
+    k = (3808 * 0.8) / (m["fg_oh_md"] * 0.8) * (m["fg_oh_md"] / 3808)          # TVD sama rasio → k = 1 di sini
+    assert m["oh_k"] == pytest.approx(k)
+    # TVD tidak sebanding: titik di atas, friksi hanya sampai titik itu
+    k2 = float(oh_factor(3808.0, 2745.0, 3150.0, 2700.0))
+    assert k2 == pytest.approx(2745 / 2700 * 3150 / 3808)
+    e = float(ecd_at_depth(10.33, 9.2, k2))
+    assert 9.2 < e < 10.33 and e == pytest.approx(9.2 + 1.13 * k2)
+    # di bawah bit: hanya hidrostatik → faktor = TVD_bit / TVD_x
+    assert float(oh_factor(3000.0, 2600.0, 3200.0, 2700.0)) == pytest.approx(2600 / 2700)
+    ppfg2 = ppfg.assign(tvd=[1500.0, 2682.0, 2682.5, 2717.0, 2717.5, 2760.0])
+    m2 = add_margins(df, ppfg2, 1666.0, ecd_col="ecd").iloc[0]
+    assert m2["ecd_oh"] < 10.33 and m2["margin_up_oh"] > -0.04
+    assert m2["margin_up_bit"] == pytest.approx(10.88 - 10.33)
+
+
+def test_forecast_reports_weak_point_depth_and_bit_fg_separately():
+    h = rig_frame()
+    md = float(h["bit_depth"].iloc[-1])
+    ppfg = pd.DataFrame({"md": [0.0, md - 1500, md - 1499, md - 1400, md - 1399, md + 3000],
+                         "pp": 8.0, "sfg": 8.0, "fg_min": [12.0, 12.0, 10.75, 10.75, 12.0, 12.0]})
+    x = md - 1500                     # sumur mendatar di bawah titik lemah (seperti BEKA 0259): TVD hampir tetap
+    ppfg["tvd"] = [0.0, x, x + 0.5, x + 50, x + 50.5, x + 100]
+    r = fc.forecast(h, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg, md - 3000, None, {})
+    tl, s = r["timeline"], r["summary"]
+    w = fc.window_table(tl, ppfg, md - 3000)["end"]
+    assert w["fg_bit"] == pytest.approx(12.0) and w["fg_oh"] == pytest.approx(10.75)
+    assert md - 1500 <= w["fg_oh_md"] <= md - 1399 and w["ecd_oh"] < w["ecd"]
+    assert w["m_fg_oh"] == pytest.approx(10.75 - w["ecd_oh"], abs=0.011) and w["m_fg"] == min(w["m_fg_oh"], w["m_fg_bit"])
+    if s["margin_min"]["kind"] == "FG open hole (loss)":
+        assert md - 1500 <= s["margin_min"]["at_md"] <= md - 1399
