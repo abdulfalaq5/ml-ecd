@@ -251,7 +251,7 @@ def build_summary(db: Session, kind: str, well: Well | None, t0: datetime | None
             df = r["df_full"]  # resolusi hitung penuh: menit per level/state dihitung akurat
             frame = df
             ref = df["ecd_ref"].dropna()
-            mu = pd.concat([df.get("margin_up_bit"), df.get("margin_up_oh")], axis=1).min(axis=1).dropna() if "margin_up_bit" in df else pd.Series(dtype=float)
+            mu = df["margin_up"].dropna() if "margin_up" in df else pd.Series(dtype=float)     # klien 28 Des: FG di bit saja
             step = r["calc_bucket_s"]
             s.update({
                 "ecd_mean": f(ref.mean()), "ecd_max": f(ref.max()),

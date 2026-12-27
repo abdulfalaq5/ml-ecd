@@ -119,7 +119,7 @@ export function liveOption(r: any, sc: Record<string, [number, number]>, off: Re
     } });
 
   // track 1: ECD, window, flow, SPP
-  const f2 = (i: number) => { const u = nums([tl.fg_bit?.[i], tl.fg_oh?.[i]]); return u.length ? Math.min(...u) : null; };
+  const f2 = (i: number) => tl.fg_md?.[i] ?? tl.fg_bit?.[i] ?? null;
   const g2 = (i: number) => tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null;
   if ("ppg" in yi) {
     const ax = { xAxisIndex: 1, yAxisIndex: yi.ppg };
@@ -209,7 +209,7 @@ export function ForecastLive({ r, title, children }: { r: any; title: string; ch
     return [s.id, v && v[1] > v[0] ? v : auto[s.id]];
   })), [auto, edit]);
   const closed = useMemo(() => r.timeline.t.some((_: string, i: number) => {
-    const tl = r.timeline, u = nums([tl.fg_bit?.[i], tl.fg_oh?.[i]]), b = tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i];
+    const tl = r.timeline, u = nums([tl.fg_md?.[i] ?? tl.fg_bit?.[i]]), b = tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i];
     return u.length > 0 && b != null && b >= Math.min(...u);
   }), [r]);
   const option = useMemo(() => liveOption(r, sc, off, dark), [r, sc, off, dark]);

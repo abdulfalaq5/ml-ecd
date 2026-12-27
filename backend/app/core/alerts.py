@@ -37,12 +37,14 @@ def classify(df: pd.DataFrame, th: dict, detections: list[dict] | None = None) -
     if "ecd_stale" in out:                     # nilai beku saat/selepas pompa mati bukan ECD aktual
         ecd = ecd.where(~out["ecd_stale"].fillna(False).astype(bool))
     out["ecd_ref"] = ecd.fillna(out.get("ecd_pred"))
-    m_up = out[["margin_up_bit", "margin_up_oh"]].min(axis=1, skipna=True) if "margin_up_bit" in out else pd.Series(np.nan, index=out.index)
-    if "margin_up_bit" in out and "ecd_pred" in out:
-        # margin dihitung dari ECD acuan
-        # titik terlemah open hole terhadap ECD di kedalaman itu (klien 28 Des), bukan ECD bit
-        e_oh = ecd_at_depth(out["ecd_ref"], out["mw"], out["oh_k"].to_numpy(float)) if "oh_k" in out and "mw" in out else out["ecd_ref"]
-        m_up = pd.concat([out["fg_bit"] - out["ecd_ref"], out["fg_oh"] - e_oh], axis=1).min(axis=1, skipna=True)
+    if "fg_md" not in out and "fg_bit" in out:          # frame tanpa kolom FG di MD sekarang: FG di bit
+        out["fg_md"] = out["fg_bit"]
+    m_up = out["margin_up"] if "margin_up" in out else out.get("margin_up_bit", pd.Series(np.nan, index=out.index))
+    if "fg_md" in out and "ecd_pred" in out:
+        # margin dihitung dari ECD acuan. Klien 28 Des: FG di MD sekarang saja (bit; bit di casing → dasar lubang dengan
+        # ECD di sana); titik terlemah open hole yang sudah terlewati tidak dipakai
+        e_md = ecd_at_depth(out["ecd_ref"], out["mw"], out["md_k"].to_numpy(float)) if "md_k" in out and "mw" in out else out["ecd_ref"]
+        m_up = out["fg_md"] - e_md
         m_low = out["ecd_ref"] - out["lower_bit"]
     else:
         m_low = pd.Series(np.nan, index=out.index)

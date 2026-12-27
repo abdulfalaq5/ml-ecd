@@ -638,7 +638,7 @@ def overview(inactive_days: float = 3.0, db: Session = Depends(get_db), _: User 
                 card.update({
                     "level": last["level"], "ecd": f(last.get("ecd_ref")), "ecd_kind": kind,
                     "mw": f(last.get("mw")), "delta_ecd": f(last.get("ecd_ref") - last.get("mw")) if pd.notna(last.get("ecd_ref")) and pd.notna(last.get("mw")) else None,
-                    "margin_up": f(min(x for x in [last.get("margin_up_bit"), last.get("margin_up_oh")] if pd.notna(x)) if any(pd.notna(x) for x in [last.get("margin_up_bit"), last.get("margin_up_oh")]) else None),
+                    "margin_up": f(last.get("margin_up")) if pd.notna(last.get("margin_up")) else None,      # klien 28 Des: FG di bit saja
                     "margin_low": f(last.get("margin_low")), "state": last.get("state"),
                     "bit_depth": f(last.get("bit_depth"), 0), "stale": stale,
                     "note": last.get("reason") or "tidak ada anomali terdeteksi pada data tersedia",

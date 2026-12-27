@@ -411,18 +411,32 @@ def test_weak_open_hole_point_uses_ecd_at_its_depth():
     assert m2["margin_up_bit"] == pytest.approx(10.88 - 10.33)
 
 
-def test_forecast_reports_weak_point_depth_and_bit_fg_separately():
+def test_fg_margin_uses_bit_only_and_weak_point_is_info():
+    """Klien 28 Des: "Kita ikut yg di bit sudah membaca FG min berapa, karena yg 10.29 sudah terlewati." Titik FG terendah
+    open hole di atas bit hanya info; margin, alert, dan koridor memakai FG di bit."""
     h = rig_frame()
     md = float(h["bit_depth"].iloc[-1])
     ppfg = pd.DataFrame({"md": [0.0, md - 1500, md - 1499, md - 1400, md - 1399, md + 3000],
                          "pp": 8.0, "sfg": 8.0, "fg_min": [12.0, 12.0, 10.75, 10.75, 12.0, 12.0]})
-    x = md - 1500                     # sumur mendatar di bawah titik lemah (seperti BEKA 0259): TVD hampir tetap
+    x = md - 1500
     ppfg["tvd"] = [0.0, x, x + 0.5, x + 50, x + 50.5, x + 100]
     r = fc.forecast(h, [{"op": "circ", "hours": 1}], fake_predict, SURVEY, ppfg, md - 3000, None, {})
     tl, s = r["timeline"], r["summary"]
     w = fc.window_table(tl, ppfg, md - 3000)["end"]
-    assert w["fg_bit"] == pytest.approx(12.0) and w["fg_oh"] == pytest.approx(10.75)
-    assert md - 1500 <= w["fg_oh_md"] <= md - 1399 and w["ecd_oh"] < w["ecd"]
-    assert w["m_fg_oh"] == pytest.approx(10.75 - w["ecd_oh"], abs=0.011) and w["m_fg"] == min(w["m_fg_oh"], w["m_fg_bit"])
-    if s["margin_min"]["kind"] == "FG open hole (loss)":
-        assert md - 1500 <= s["margin_min"]["at_md"] <= md - 1399
+    assert w["fg"] == pytest.approx(12.0) and w["fg_at"] == "bit"
+    assert w["m_fg"] == pytest.approx(12.0 - w["ecd"], abs=0.011)
+    assert w["fg_oh"] == pytest.approx(10.75) and md - 1500 <= w["fg_oh_md"] <= md - 1399      # info saja
+    assert (tl["margin_fg"] - (tl["fg_bit"] - tl["ecd"])).abs().max() < 1e-9
+    assert s["margin_min"]["kind"] != "FG open hole (loss)" and "at_md" not in s["margin_min"]
+
+
+def test_fg_margin_in_casing_reads_hole_bottom_with_ecd_there():
+    """Bit di dalam casing (tripping): FG di bit tertutup casing → FG di dasar lubang terhadap ECD di sana."""
+    from app.core.margins import add_margins
+    ppfg = pd.DataFrame({"md": [0.0, 3000.0, 6000.0], "tvd": [0.0, 3000.0, 4000.0], "pp": 8.0, "sfg": 8.0, "fg_min": [13.0, 11.0, 11.0]})
+    df = pd.DataFrame({"bit_depth": [1500.0], "hole_depth": [5000.0], "ecd": [10.0], "mw": [9.5]},
+                      index=pd.DatetimeIndex(["2026-12-28 00:00"], tz="UTC"))
+    m = add_margins(df, ppfg, 2000.0, ecd_col="ecd").iloc[0]
+    k = 1500.0 / (3000.0 + 2000.0 / 3000.0 * 1000.0)              # hanya hidrostatik di bawah bit
+    assert m["fg_md"] == pytest.approx(11.0) and m["md_k"] == pytest.approx(k)
+    assert m["margin_up"] == pytest.approx(11.0 - (9.5 + 0.5 * k))

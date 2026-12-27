@@ -86,7 +86,7 @@ export default function LiveMonitor() {
             <Kpi l={t("FG_min bit / open hole")} v={`${n(sn.fg_bit, 1)} / ${n(sn.fg_oh, 1)}`} color={C.fg} s={sn.fg_oh_md ? t("titik terlemah OH @{p0} ft", { p0: ft(sn.fg_oh_md) }) : t("shoe belum diisi / PPFG kosong")} />
             <Kpi l={t("ΔECD (ECD − MW)")} v={<DeltaEcd v={sn.delta_ecd} size={22} />} s={<>{t("pada {p0} · MW {p1} ppg · alert bila > 1 ppg", { p0: wib(sn.ts, true), p1: n(sn.mw, 1) })}
               <br />{sn.delta_range ? <>{t("Rentang ini (PWD): median {p0} · maks {p1} pada {p2}", { p0: n(sn.delta_range.med), p1: n(sn.delta_range.max), p2: wib(sn.delta_range.max_ts, true) })}{sn.delta_range.n_spike > 0 && t(" · {p0} lonjakan > 3 ppg tidak dihitung", { p0: sn.delta_range.n_spike })}</> : t("Rentang ini: tidak ada ECD terukur (PWD)")}</>} />
-            <Kpi l={t("Margin ke FG (bit · OH)")} v={`${n(sn.margin_up_bit, 1)} · ${n(sn.margin_up_oh, 1)}`} s={[sn.ecd_oh != null && sn.fg_oh_md ? t("OH vs ECD di titik itu {p0}", { p0: n(sn.ecd_oh) }) : "", sn.interval_half ? t("±{p0} dari interval", { p0: n(sn.interval_half) }) : ""].filter(Boolean).join(" · ")} />
+            <Kpi l={t("Margin ke FG (bit)")} v={n(sn.margin_up_bit, 1)} s={[sn.fg_oh != null && sn.fg_bit != null && sn.fg_oh < sn.fg_bit - 0.005 && sn.fg_oh_md ? t("info OH terendah {p0} @ {p1} ft: {p2}", { p0: n(sn.fg_oh), p1: ft(sn.fg_oh_md), p2: n(sn.margin_up_oh) }) : "", sn.interval_half ? t("±{p0} dari interval", { p0: n(sn.interval_half) }) : ""].filter(Boolean).join(" · ")} />
             <Kpi l={t("Margin ke PP (ECD − max(PP,SFG))")} v={n(sn.margin_low, 1)} s={t("batas bawah {p0}", { p0: n(sn.lower_bit, 1) })} color={sn.margin_low != null && sn.margin_low < 0.25 ? "#E07A10" : undefined} />
             <Kpi l={t("Margin statis (pumps off)")} v={n(sn.margin_static, 1)} s={t("MW {p0} vs batas bawah di bit {p1}", { p0: n(sn.mw, 1), p1: n(sn.lower_md ?? sn.lower_bit, 1) })} color={sn.margin_static != null && sn.margin_static < 0 ? "#D63A40" : undefined} />
             <Kpi l={t("Tingkat alert")} v={<Level v={sn.level} big />} s={reasonText(sn.reason) || t("tidak ada anomali terdeteksi")} />
@@ -169,7 +169,7 @@ function PressureWindow({ sn, meta }: { sn: any; meta: any }) {
       <div className="muted small">{meta?.ppfg ? t("PPFG v{p0} {p1}", { p0: meta.ppfg.version, p1: meta.ppfg.status }) : t("PPFG belum approved")}{" "}{t("· bit")}{" "}{ft(sn.bit_depth)}{" "}{t("ft")}{(meta?.shoes || []).map((x: any) => ` · ${x.label} ${ft(x.md)} ft`).join("")}</div>
       <EChart option={option} height={170} />
       <div className="small mono" style={{ display: "grid", gap: 2 }}>
-        <span>{t("Margin ke FG bit:")}{" "}{n(sn.margin_up_bit)}</span><span>{t("Margin ke FG OH:")}{" "}{n(sn.margin_up_oh)}</span>
+        <span>{t("Margin ke FG bit:")}{" "}{n(sn.margin_up_bit)}</span><span>{t("Info FG OH terendah (tidak masuk margin):")}{" "}{n(sn.margin_up_oh)}</span>
         <span>{t("Margin ke PP:")}{" "}{n(sn.margin_low)}</span><span>{t("Margin statis:")}{" "}{n(sn.margin_static)}</span>
       </div>
       <p className="note">{t("Uncertainty FG tidak tersedia di Rec 03. Saat pumps off, ECD dinamis disuppress; yang dibandingkan MW vs batas bawah.")}</p>

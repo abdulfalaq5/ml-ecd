@@ -34,7 +34,7 @@ from ..config import get_settings
 from . import hydraulics as hy
 from .features import FEATURES, stale_ecd_mask
 from .data import interp
-from .margins import add_margins, ecd_at_depth
+from .margins import add_margins
 
 CUTTINGS_PPG = 21.7            # 2,6 SG
 DEFAULT_CFG = {
@@ -368,7 +368,7 @@ def _margins(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None,
     for c in ("fg_bit", "lower_bit", "margin_up_bit"):
         m[c] = m[c].where(~cased)
     m["in_casing"] = cased
-    up = m[["margin_up_bit", "margin_up_oh"]].min(axis=1, skipna=True)
+    up = m["margin_up"]                               # klien 28 Des: FG di bit saja (di casing: dasar lubang)
     low = m["margin_low"].where(~cased, static)
     circ = pd.concat([up, low], axis=1).min(axis=1, skipna=True)
     out = m
@@ -377,11 +377,9 @@ def _margins(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None,
     # batas bawah = max(PP, SFG): sebut yang menentukan (klien 9 Des: SFG 10,7 di SIKL 038 tertulis "PP (kick)")
     sfg_low = m["lower_bit"] > interp(m["bit_depth"], ppfg["md"], ppfg["pp"]) + 1e-6 if "pp" in ppfg else pd.Series(False, index=m.index)
     low_kind = np.where(cased, "statis vs PP/SFG", np.where(sfg_low, "SFG (collapse)", "PP (kick)"))
-    # FG yang menentukan: di bit, atau titik terlemah open hole (klien 28 Des) → jenis + kedalaman titiknya sendiri
-    oh_wins = (m["margin_up_oh"] < m["margin_up_bit"]) | (m["margin_up_bit"].isna() & m["margin_up_oh"].notna())
-    fg_kind = np.where(oh_wins, "FG open hole (loss)", "FG (loss)")
-    out["margin_kind"] = np.where(out["pumps"], np.where(up <= low, fg_kind, low_kind), "statis vs PP/SFG")
-    out["margin_md"] = np.where(out["pumps"] & (up <= low) & oh_wins, m["fg_oh_md"], np.nan)
+    out["margin_kind"] = np.where(out["pumps"], np.where(up <= low, "FG (loss)", low_kind), "statis vs PP/SFG")
+    # bit di dalam casing: FG dibaca di dasar lubang → kedalaman titik itu dilaporkan terpisah dari bit
+    out["margin_md"] = np.where(out["pumps"] & (up <= low) & cased, out["hole_depth"], np.nan)
     lvl = pd.Series("NORMAL", index=out.index, dtype=object)
     lvl[out["margin"] <= th["advisory_margin"]] = "ADVISORY"
     lvl[out["margin"] <= th["warning_margin"]] = "WARNING"
@@ -412,7 +410,7 @@ def _summary(tl: pd.DataFrame, ref: Reference) -> dict:
         i = tl["margin"].idxmin()
         s["margin_min"] = {"margin": round(float(tl.at[i, "margin"]), 2), "kind": tl.at[i, "margin_kind"], **at(i)}
         mmd = tl.at[i, "margin_md"] if "margin_md" in tl else np.nan
-        if pd.notna(mmd):                       # titik terlemah open hole: kedalaman titik itu, bit di "md"
+        if pd.notna(mmd):                       # FG di dasar lubang (bit di casing): kedalaman titik itu, bit di "md"
             s["margin_min"]["at_md"] = round(float(mmd), 0)
         for lv in ("ADVISORY", "WARNING", "CRITICAL"):
             hit = tl.index[tl["level"].isin({"ADVISORY": ["ADVISORY", "WARNING", "CRITICAL"], "WARNING": ["WARNING", "CRITICAL"],
@@ -461,25 +459,22 @@ def window_table(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | N
         cased = bool(x["in_casing"]) if "in_casing" in tl else False
         at = lambda c: None if cased or ppfg is None or ppfg.empty or c not in ppfg or ppfg[c].notna().sum() == 0 else float(interp(np.array([md]), ppfg["md"], ppfg[c])[0])  # noqa: E731
         pp, sfg = at("pp"), at("sfg")
-        # klien 28 Des: FG di bit vs titik terlemah open hole, masing-masing terhadap ECD di kedalamannya sendiri
-        fg_bit, fg_oh, k = g("fg_bit"), g("fg_oh"), g("oh_k")
-        e_oh = lambda e: None if e is None or mw is None or k is None else mw + max(e - mw, 0.0) * k  # noqa: E731
-        ecd_oh, p90_oh = e_oh(ecd), e_oh(g("ecd_p90"))
-        d0 = lambda a, b: None if a is None or b is None else a - b  # noqa: E731
-        m_bit, m_oh = d0(fg_bit, ecd), d0(fg_oh, ecd_oh)
-        mins = lambda *v: min([a for a in v if a is not None], default=None)  # noqa: E731
-        oh_gov = m_oh is not None and (m_bit is None or m_oh < m_bit)
-        fg = fg_oh if oh_gov else (fg_bit if fg_bit is not None else fg_oh)
+        # klien 28 Des: margin ke FG di MD sekarang saja (bit; bit di casing → dasar lubang, ECD di sana). Titik terlemah
+        # open hole hanya info (fg_oh, fg_oh_md, ecd_oh): "yg 10.29 sudah terlewati"
+        fg_bit, fg_oh, fg = g("fg_bit"), g("fg_oh"), g("fg_md")
+        at_k = lambda e, k: None if e is None or k is None or mw is None else mw + max(e - mw, 0.0) * k  # noqa: E731
+        ecd_md, p90_md = at_k(ecd, g("md_k")), at_k(g("ecd_p90"), g("md_k"))
+        ecd_oh = at_k(ecd, g("oh_k"))
         low = g("lower_md") if g("lower_md") is not None else g("lower_bit")
         low_md = g("hole_depth") if cased and g("hole_depth") is not None else md
         d = lambda a, b: None if a is None or b is None else a - b  # noqa: E731
         o = {"md": md, "tvd": tvd, "mw": mw, "ecd": ecd, "ecd_p10": g("ecd_p10"), "ecd_p90": g("ecd_p90"), "apl": ecd - mw,
              "hydrostatic_psi": PSI * mw * tvd, "apl_psi": PSI * (ecd - mw) * tvd, "bhcp_psi": PSI * ecd * tvd,
              "gradient_psi_ft": PSI * ecd, "pp": pp, "sfg": sfg, "fg": fg, "lower_oh": low, "m_pp": d(ecd, pp), "m_sfg": d(ecd, sfg),
-             "m_fg": mins(m_bit, m_oh), "m_fg_p90": mins(d(fg_bit, g("ecd_p90")), d(fg_oh, p90_oh)), "m_static": d(mw, low),
-             "lower_oh_md": low_md, "fg_bit": fg_bit, "fg_oh": fg_oh, "fg_oh_md": g("fg_oh_md"), "ecd_oh": ecd_oh,
-             "m_fg_bit": m_bit, "m_fg_oh": m_oh, "fg_at": "oh" if oh_gov else "bit"}
-        nd = {"md": 0, "tvd": 0, "lower_oh_md": 0, "fg_oh_md": 0, "hydrostatic_psi": 0, "apl_psi": 0, "bhcp_psi": 0, "gradient_psi_ft": 3}
+             "m_fg": d(fg, ecd_md), "m_fg_p90": d(fg, p90_md), "m_static": d(mw, low),
+             "lower_oh_md": low_md, "fg_bit": fg_bit, "fg_md_at": g("hole_depth") if cased else md,
+             "fg_oh": fg_oh, "fg_oh_md": g("fg_oh_md"), "ecd_oh": ecd_oh, "fg_at": "hole" if cased else "bit"}
+        nd = {"md": 0, "tvd": 0, "lower_oh_md": 0, "fg_oh_md": 0, "fg_md_at": 0, "hydrostatic_psi": 0, "apl_psi": 0, "bhcp_psi": 0, "gradient_psi_ft": 3}
         return {k: v if isinstance(v, str) else None if v is None or pd.isna(v) else round(v, nd.get(k, 2)) for k, v in o.items()}
     last = bool(tl["in_casing"].iloc[-1]) if "in_casing" in tl else False
     return {"start": row(0), "end": row(-1), "band": BAND_INFO, "in_casing": last, "shoe_md": shoe_md}
@@ -585,17 +580,9 @@ def corridor(run: Callable[[float, float], pd.DataFrame], ref: "Reference", marg
         if t.empty:
             return None
         slack = (t["fg_bit"] - margin) - t["ecd_p90"]
-        fg, p90, at_md = t["fg_bit"], t["ecd_p90"], t["bit_depth"]
-        if "fg_oh" in t and "oh_k" in t and t["fg_oh"].notna().any():
-            # titik terlemah open hole terhadap P90 di kedalaman itu (klien 28 Des)
-            p90_oh = pd.Series(ecd_at_depth(t["ecd_p90"], t["mw"], t["oh_k"].to_numpy(float)), index=t.index)
-            s_oh = (t["fg_oh"] - margin) - p90_oh
-            oh = s_oh < slack
-            slack = slack.where(~oh, s_oh)
-            fg, p90, at_md = fg.where(~oh, t["fg_oh"]), p90.where(~oh, p90_oh), at_md.where(~oh, t["fg_oh_md"])
         i = slack.idxmin()
-        return {"ok": bool(slack.min() >= 0), "slack": round(float(slack.min()), 3), "md": round(float(at_md[i])),
-                "fg": round(float(fg[i]), 2), "p90": round(float(p90[i]), 2)}
+        return {"ok": bool(slack.min() >= 0), "slack": round(float(slack.min()), 3), "md": round(float(t.at[i, "bit_depth"])),
+                "fg": round(float(t.at[i, "fg_bit"]), 2), "p90": round(float(t.at[i, "ecd_p90"]), 2)}
 
     scen = []
     for dmw in (0.0, mw_step):

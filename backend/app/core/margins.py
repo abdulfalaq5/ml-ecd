@@ -1,8 +1,9 @@
 """Margin terhadap PPFG approved (docs Bab 8.1).
 
-margin ke FG  = FG_min − ECD (di bit dan titik FG_min terendah open hole shoe→hole depth). Klien 28 Des: titik terlemah open
-                hole (BEKA 0259: sand R 10,29 @ 3.100–3.234 ft, bit 3.808 ft di FG 10,88) dibandingkan dengan ECD DI KEDALAMAN
-                ITU (ecd_at_depth), bukan ECD di bit.
+margin ke FG  = FG_min − ECD di kedalaman MD sekarang (bit; bit di dalam casing → dasar lubang, dengan ECD di sana).
+                Klien 28 Des: "Kita ikut yg di bit sudah membaca FG min berapa, karena yg 10.29 sudah terlewati" (BEKA 0259:
+                sand R 10,29 @ 3.088–3.234 ft, bit 3.808 ft di FG 10,88). Titik FG terendah open hole (fg_oh, fg_oh_md, ecd_oh
+                = ECD di kedalaman itu) tetap dihitung sebagai INFO saja, tidak masuk margin / alert / koridor.
 margin ke PP = ECD − max(PP, SFG) di bit (usulan, menunggu Geomechanics)
 margin statis = MW − max(PP, SFG) di kedalaman MD sekarang (bit; bit di dalam casing → dasar lubang). Klien 25 Des:
                 "margin SFG mengikuti depth MD saja sesuai PPFG … yang maksimum kan sudah lewat" (dulu terburuk di open hole)
@@ -101,7 +102,7 @@ def add_margins_by_shoe(df: pd.DataFrame, ppfg: pd.DataFrame, shoe: pd.Series, e
 def add_margins(df: pd.DataFrame, ppfg: pd.DataFrame, shoe_md: float | None, ecd_col: str = "ecd_pred") -> pd.DataFrame:
     out = df.copy()
     if ppfg.empty:
-        for c in ("fg_bit", "lower_bit", "fg_oh", "fg_oh_md", "oh_k", "ecd_oh", "lower_oh", "lower_oh_md", "lower_md", "margin_up_bit", "margin_up_oh", "margin_low", "margin_static"):
+        for c in ("fg_bit", "fg_md", "md_k", "margin_up", "lower_bit", "fg_oh", "fg_oh_md", "oh_k", "ecd_oh", "lower_oh", "lower_oh_md", "lower_md", "margin_up_bit", "margin_up_oh", "margin_low", "margin_static"):
             out[c] = np.nan
         return out
     out["fg_bit"] = interp(out["bit_depth"], ppfg["md"], ppfg["fg_min"])
@@ -126,10 +127,16 @@ def add_margins(df: pd.DataFrame, ppfg: pd.DataFrame, shoe_md: float | None, ecd
     out["oh_k"] = oh_factor(bit, tvd_bit, wp, _tvd_of(ppfg, wp))
     mw = out["mw"] if "mw" in out else pd.Series(np.nan, index=out.index)
     out["ecd_oh"] = ecd_at_depth(ecd, mw, out["oh_k"].to_numpy(float))
-    out["margin_up_oh"] = out["fg_oh"] - out["ecd_oh"]
+    out["margin_up_oh"] = out["fg_oh"] - out["ecd_oh"]          # info (titik terlemah open hole), bukan margin
     out["margin_low"] = ecd - out["lower_bit"]
     # batas bawah di MD sekarang: di bit; bit di dalam casing (tripping) → formasi terbuka terdekat = dasar lubang
     cased = (out["bit_depth"] < shoe_md - 1) & (hole > shoe_md) if shoe_md is not None else pd.Series(False, index=out.index)
+    # FG di MD sekarang (klien 28 Des): di bit; bit di dalam casing → FG di dasar lubang terhadap ECD di sana
+    hole_a = hole.to_numpy(float)
+    k_hole = oh_factor(bit, tvd_bit, hole_a, _tvd_of(ppfg, hole_a))
+    out["fg_md"] = out["fg_bit"].where(~cased, interp(hole, ppfg["md"], ppfg["fg_min"]))
+    out["md_k"] = np.where(cased.to_numpy(bool), k_hole, 1.0)
+    out["margin_up"] = out["fg_md"] - ecd_at_depth(ecd, mw, out["md_k"].to_numpy(float))
     out["lower_md"] = out["lower_bit"].where(~cased, interp(hole, ppfg["md"], lower_bound(ppfg)))
     out["margin_static"] = out["mw"] - out["lower_md"].fillna(out["lower_bit"])
     return out

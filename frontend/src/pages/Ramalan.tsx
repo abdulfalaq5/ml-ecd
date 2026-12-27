@@ -361,7 +361,7 @@ export function forecastChart(r: any) {
     dataZoom: [{ type: "inside", xAxisIndex: [0, 1, 2] }],
     series: [
       ...(tl.lower_md || tl.lower_oh ? [area(t("Window aman"), runs(tl.t.length, (i) => {
-        const u = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null), b = tl.lower_md?.[i] ?? tl.lower_bit?.[i];
+        const u = [tl.fg_md?.[i] ?? tl.fg_bit?.[i]].filter((v: any) => v != null), b = tl.lower_md?.[i] ?? tl.lower_bit?.[i];
         const f = u.length ? Math.min(...u) : null, x = new Date(tl.t[i]).getTime();
         return f == null || b == null || b >= f ? null : [[x, b], [x, f]]; }), "#1E9E5A", 0.12)] : []),
       ...(tl.ecd_p10 ? [area("ECD P10–P90", runs(tl.t.length, (i) => { const x = new Date(tl.t[i]).getTime(); return tl.ecd_p10[i] == null ? null : [[x, tl.ecd_p10[i]], [x, tl.ecd_p90[i]]]; }), C.ecd, 0.18, { z: 1 })] : []),
@@ -391,7 +391,7 @@ export function forecastChart(r: any) {
 function fcReport(res: any, well: any) {
   const s = res.summary, tl = res.timeline, h = res.history || { t: [] }, we = res.window?.end || {};
   const z = (ts: string[], v: any[] | undefined) => (v ? ts.map((x, i) => [x, v[i]]) : []);
-  const fg = tl.t.map((_: string, i: number) => { const a = [tl.fg_bit?.[i], tl.fg_oh?.[i]].filter((v: any) => v != null); return a.length ? Math.min(...a) : null; });
+  const fg = tl.t.map((_: string, i: number) => { return tl.fg_md?.[i] ?? tl.fg_bit?.[i] ?? null; });
   // klien 25 Des: batas bawah di MD sekarang (bit), sama dengan kartu margin; snapshot lama tanpa lower_md → lower_oh
   const low = tl.t.map((_: string, i: number) => tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null);
   const t0 = new Date(res.t_cut).getTime(), tEnd = new Date(tl.t[tl.t.length - 1]).getTime(), tStart = h.t.length ? new Date(h.t[0]).getTime() : t0 - 3600e3;
@@ -429,7 +429,7 @@ function fcReport(res: any, well: any) {
   const kpis = [
     { label: t("ECD sirkulasi tertinggi"), value: s.ecd_circ_max ? `${n(s.ecd_circ_max.ecd, 2)} ppg` : "—", sub: s.ecd_circ_max ? t("{p0} · {p1} ft", { p0: wib(s.ecd_circ_max.time, true), p1: ft(s.ecd_circ_max.md) }) : "", tone: mt },
     { label: t("Margin terkecil"), value: mm != null ? `${n(mm, 2)} ppg` : "—", sub: s.margin_min ? (s.margin_min.at_md != null ? t("{p0} @ {p1} ft · bit {p2} ft", { p0: t(s.margin_min.kind), p1: ft(s.margin_min.at_md), p2: ft(s.margin_min.md) }) : t("{p0} · {p1} ft", { p0: t(s.margin_min.kind), p1: ft(s.margin_min.md) })) : t("belum ada PPFG approved"), tone: mt },
-    { label: t("Di akhir rencana"), value: we.ecd != null ? `${n(we.ecd, 2)} ppg` : "—", sub: [we.mw != null ? `MW ${n(we.mw, 1)}` : "", we.fg_bit != null ? t("FG bit {p0}", { p0: n(we.fg_bit, 2) }) : "", we.fg_oh != null && we.fg_oh_md != null && (we.fg_bit == null || we.fg_oh < we.fg_bit - 0.005) ? t("OH {p0} @ {p1} ft", { p0: n(we.fg_oh, 2), p1: ft(we.fg_oh_md) }) : "", we.m_fg != null ? t("ke FG {p0}", { p0: n(we.m_fg, 2) }) : ""].filter(Boolean).join(" · "), tone: "neutral" as Tone },
+    { label: t("Di akhir rencana"), value: we.ecd != null ? `${n(we.ecd, 2)} ppg` : "—", sub: [we.mw != null ? `MW ${n(we.mw, 1)}` : "", we.fg != null ? (we.fg_at === "hole" ? t("FG dasar lubang {p0}", { p0: n(we.fg, 2) }) : t("FG bit {p0}", { p0: n(we.fg, 2) })) : "", we.m_fg != null ? t("ke FG {p0}", { p0: n(we.m_fg, 2) }) : ""].filter(Boolean).join(" · "), tone: "neutral" as Tone },
     { label: t("Akhir rencana"), value: `${ft(s.md_end)} ft`, sub: t("{p0} · {p1} sambung pipa", { p0: wib(s.end, true), p1: s.connections }), tone: "neutral" as Tone },
   ];
   const wn = well ? (well.rig ? `${well.rig} / ${well.name}` : well.name) : "";

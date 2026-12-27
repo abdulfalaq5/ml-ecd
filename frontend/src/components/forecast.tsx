@@ -130,9 +130,9 @@ export function ForecastNumbers({ w, spp, last }: { w: any; spp?: any; last?: an
       <h3>{t("Pressure window")}</h3>
       {b.fg == null && b.lower_oh == null ? <p className="note">{t("Margin tidak dihitung: PPFG tidak dipilih atau belum ada.")}</p> : (
         <div className="fc-tiles">
-          <Tile l={t("Margin FG − ECD")} a={a.m_fg} b={b.m_fg} u="ppg" color={marginColor(b.m_fg)} s={(b.fg_at === "oh" && b.fg_oh_md != null
-            ? t("titik terlemah open hole: FG {p0} @ {p1} ft vs ECD di sana {p2}", { p0: n(b.fg_oh), p1: ft(b.fg_oh_md), p2: n(b.ecd_oh) }) + (b.m_fg_bit != null ? " · " + t("FG bit {p0} (margin {p1})", { p0: n(b.fg_bit), p1: n(b.m_fg_bit) }) : "")
-            : t("FG {p0}", { p0: n(b.fg) })) + " · " + t("pada P90: {p0}", { p0: n(b.m_fg_p90) })} />
+          <Tile l={t("Margin FG − ECD")} a={a.m_fg} b={b.m_fg} u="ppg" color={marginColor(b.m_fg)} s={(b.fg_at === "hole" ? t("FG dasar lubang {p0} @ {p1} ft (bit di casing)", { p0: n(b.fg), p1: ft(b.fg_md_at) }) : t("FG bit {p0}", { p0: n(b.fg) }))
+            + " · " + t("pada P90: {p0}", { p0: n(b.m_fg_p90) })
+            + (b.fg_oh != null && b.fg_oh_md != null && b.fg != null && b.fg_oh < b.fg - 0.005 ? " · " + t("info: FG terendah open hole {p0} @ {p1} ft (sudah terlewati, tidak masuk margin)", { p0: n(b.fg_oh), p1: ft(b.fg_oh_md) }) : "")} />
           {!w.in_casing && <><Tile l={t("Margin ECD − SFG")} a={a.m_sfg} b={b.m_sfg} u="ppg" color={marginColor(b.m_sfg)} s={`SFG ${n(b.sfg)}`} />
           <Tile l={t("Margin ECD − PP")} a={a.m_pp} b={b.m_pp} u="ppg" color={marginColor(b.m_pp)} s={`PP ${n(b.pp)}`} /></>}
           <Tile l={t("Margin statis (pompa mati)")} a={a.m_static} b={b.m_static} u="ppg" color={marginColor(b.m_static)} s={b.lower_oh_md != null && Math.abs(b.lower_oh_md - b.md) > 1 ? t("MW {p0} − batas bawah di dasar lubang {p1} @ {p2} ft (bit di dalam casing)", { p0: n(b.mw), p1: n(b.lower_oh), p2: ft(b.lower_oh_md) }) : t("MW − batas bawah di kedalaman bit {p0}", { p0: n(b.lower_oh) })} />
