@@ -204,8 +204,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
   const st = stands.filter((x: any) => x.hk_mv != null && x.trip != null && x.trip >= 0 && pick(x));
   const hm = (iso: string) => wib(iso);
   const mds = st.map((x: any) => x.md);
-  const lo = mds.length ? Math.max(0, Math.floor((Math.min(...mds) - 100) / 100) * 100) : 0;
-  const hi = mds.length ? Math.ceil((Math.max(...mds) + 100) / 100) * 100 : 1000;
+  const lo0 = mds.length ? Math.max(0, Math.floor((Math.min(...mds) - 100) / 100) * 100) : 0;
+  const hi0 = mds.length ? Math.ceil((Math.max(...mds) + 100) / 100) * 100 : 1000;
   const shoeMark = shoe ? { symbol: "none", silent: true, data: [{ yAxis: shoe, lineStyle: { color: P.shoe, type: "dashed" }, label: { formatter: `${shoeLabel} ${ft(shoe)}`, position: "insideStartTop", color: P.muted, fontSize: 10 } }] } : undefined;
   // klien 24 Des: acuan T&D dari Excel; "auto" = acuan terbaru yang rentang kedalamannya mencakup trip ini
   const tq = useFetch<any>(() => api.get(`/wells/${wellId}/tnd`), [wellId]);
@@ -215,7 +215,13 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
   const tripRefs = all.filter((r: any) => r.fmt === "paningal").sort((a: any, b: any) => String(b.meta?.start).localeCompare(String(a.meta?.start)));
   const [refSel, setRefSel] = useState("auto");
   const [trSel, setTrSel] = useState("auto");
-  const ref = refSel === "auto" ? refs.find((r: any) => (r.meta?.md_max ?? 0) >= lo && (r.meta?.md_min ?? 0) <= hi) : refs.find((r: any) => String(r.id) === refSel);
+  const ref = refSel === "auto" ? refs.find((r: any) => (r.meta?.md_max ?? 0) >= lo0 && (r.meta?.md_min ?? 0) <= hi0) : refs.find((r: any) => String(r.id) === refSel);
+  // klien 28 Des ("kok ga sama plotnya dg excel"): rentang kedalaman "Seluruh section" = rentang data drilling Excel + trip
+  const [rng, setRng] = useState<"trip" | "section">("trip");
+  const secMd: number[] = ref ? (ref.curves || []).filter((c: any) => c.kind === "drill").flatMap((c: any) => c.pts.map((p: number[]) => p[0])) : [];
+  const sec = rng === "section" && secMd.length > 0;
+  const lo = sec ? Math.max(0, Math.floor((Math.min(...secMd, ...mds) - 300) / 100) * 100) : lo0;
+  const hi = sec ? Math.ceil((Math.max(...secMd, ...mds) + 100) / 100) * 100 : hi0;
   const [off, setOff] = useState<Record<string, string>>({});
   const [tmsg, setTmsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -279,12 +285,14 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     const BEND_KLB = lim[d];
     // klien 20 Des: skala hookload minimal 20 klb (skala otomatis 37–43 klb membuat noise 2 klb tampak seperti set-down)
     // acuan T&D: model trip out (TOH) / trip in (TIH) + rotate off bottom, PU / SO / ROT saat drilling, catatan trip di Excel
-    const nmMdl = d === "TOH" ? t("T&D model trip out") : t("T&D model trip in"), nmRob = t("T&D rotate off bottom");
+    const nmMdlOp: Record<string, string> = { TOH: t("T&D model trip out"), TIH: t("T&D model trip in") }, nmRob = t("T&D rotate off bottom");
     // klien 28 Des: PU, SO dan ROT saat drilling dari Excel tampil ketiganya di TOH maupun TIH (dulu TOH: PU + ROT, TIH: SO + ROT)
     const nmDrlOp: Record<string, string> = { PU: t("PU saat drilling"), SO: t("SO saat drilling"), ROT: t("ROT saat drilling") }, nmTrip = t("catatan trip (Excel)");
     const DRL_SYM: Record<string, string> = { PU: "triangle", SO: "path://M0,0 L10,0 L5,10 Z", ROT: "diamond" };
+    const DRL_COL: Record<string, string> = { PU: P.dark ? "#5AA2FF" : "#1F5FD1", SO: P.dark ? "#FF6B6B" : "#D63A40", ROT: P.text };
     const cv: any[] = ref ? ref.curves || [] : [];
-    const mdl = cv.filter((c: any) => c.kind === "model" && (c.op === d || c.op === "ROB"));
+    // klien 28 Des: kesembilan model seperti grafik Excel (trip in titik-titik, trip out putus-putus, ROB titik-titik); arah lain pudar
+    const mdl = cv.filter((c: any) => c.kind === "model" && ["TOH", "TIH", "ROB"].includes(c.op));
     const drl = cv.filter((c: any) => c.kind === "drill" && ["PU", "SO", "ROT"].includes(c.op));
     const trp = cv.filter((c: any) => c.kind === "trip" && c.op === d);
     const tndVals = [...mdl.flatMap((c: any) => [tndAt(c.pts, lo), tndAt(c.pts, hi), ...c.pts.filter((p: number[]) => p[0] >= lo && p[0] <= hi).map((p: number[]) => p[1])]
@@ -331,20 +339,23 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
       markLine: { symbol: "none", silent: true, data: [{ xAxis: block, lineStyle: { color: P.muted, type: "dotted", width: 1.5 }, label: { formatter: t("block {p0}", { p0: n(block, 1) }), position: "insideEndTop", color: P.muted, fontSize: 10 } }] } });
     if (dots) series.push({ name: t("median per stand"), type: "scatter", symbolSize: 4, itemStyle: { color: c, opacity: 0.5 }, data: s.map((x: any) => [x.hk_mv, x.md, x]) });
     const ffTxt = (x: any) => (x.ff == null ? "" : x.ff_csg != null && x.ff_csg !== x.ff ? `FF ${x.ff_csg}/${x.ff}` : `FF ${x.ff}`);
-    const mdlD = mdl.filter((x: any) => x.op === d);
     mdl.forEach((m: any) => {
-      const o = offv(m.op), rob = m.op === "ROB", k = mdlD.indexOf(m), col = rob ? P.muted : c;
+      const o = offv(m.op), rob = m.op === "ROB", own = m.op === d, grp = mdl.filter((x: any) => x.op === m.op), k = grp.indexOf(m);
+      const col = rob ? P.text : (P as any)[m.op] || c;
       // potong di batas bawah grafik (titik interpolasi di `hi`) supaya label FF di ujung garis selalu tampak
       const vh = tndAt(m.pts, hi);
       const pts = [...m.pts.filter((p: number[]) => p[0] < hi), ...(vh != null ? [[hi, vh]] : [])];
       const info = { tnd: true, label: m.label, off: o };
-      series.push({ name: rob ? nmRob : nmMdl, type: "line", silent: false, showSymbol: false, z: 1,
-        lineStyle: { color: col, width: 1.3, type: rob ? "dotted" : "dashed", opacity: rob ? 0.8 : 0.35 + 0.65 * (mdlD.length > 1 ? k / (mdlD.length - 1) : 1) }, itemStyle: { color: col },
-        endLabel: { show: !rob && !!ffTxt(m), formatter: ffTxt(m), color: col, fontSize: 9, distance: 2, rotate: 90, align: "right" },
+      const op = rob ? 0.8 : (own ? 1 : 0.45) * (0.35 + 0.65 * (grp.length > 1 ? k / (grp.length - 1) : 1));
+      series.push({ name: rob ? nmRob : nmMdlOp[m.op], type: "line", silent: false, showSymbol: false, z: own || rob ? 2 : 1,
+        lineStyle: { color: col, width: own ? 1.4 : 1.1, type: m.op === "TOH" ? "dashed" : "dotted", opacity: op }, itemStyle: { color: col },
+        endLabel: { show: !rob && !!ffTxt(m), formatter: ffTxt(m), color: col, fontSize: 9, distance: 2, rotate: 90, align: "right", opacity: own ? 1 : 0.6 },
         data: pts.map((p: number[]) => [p[1] + o, p[0], info]) });
     });
-    drl.forEach((m: any) => series.push({ name: nmDrlOp[m.op], type: "scatter", symbol: DRL_SYM[m.op], symbolSize: 7, z: 4,
-      itemStyle: { color: m.op === "ROT" ? P.muted : P.text, opacity: 0.85 }, data: m.pts.map((p: number[]) => [p[1], p[0], { tnd: true, label: m.label, off: 0 }]) }));
+    // klien 28 Des: data drilling Excel berupa garis seperti Excel (SO merah, ROT hitam, PU biru)
+    drl.forEach((m: any) => series.push({ name: nmDrlOp[m.op], type: "line", symbol: DRL_SYM[m.op], symbolSize: 5, showSymbol: true, z: 4,
+      lineStyle: { color: DRL_COL[m.op], width: 2 }, itemStyle: { color: DRL_COL[m.op] },
+      data: [...m.pts].sort((a: number[], b: number[]) => a[0] - b[0]).map((p: number[]) => [p[1], p[0], { tnd: true, label: m.label, off: 0 }]) }));
     if (rotA.length) series.push({ name: nmRotA, type: "scatter", symbol: "diamond", symbolSize: 11, z: 6, itemStyle: { color: P.dark ? "#4FC3F7" : "#0B7285", borderColor: "#fff", borderWidth: 1 },
       data: rotA.map((x: any) => [x.hk, x.md, { tnd: true, label: t("ROT aktual {p0} · {p1} rpm · {p2} mnt{p3}", { p0: wib(x.t, true), p1: x.rpm, p2: n(x.min, 1), p3: x.pumping ? " · " + t("sambil memompa") : "" }), off: 0 }]) });
     trp.forEach((m: any) => series.push({ name: nmTrip, type: "scatter", symbol: "emptyCircle", symbolSize: 7, z: 4, itemStyle: { color: P.text },
@@ -355,7 +366,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     return {
       animation: false, grid: { left: 58, right: 50, top: 56, bottom: 16 },
       legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, ...(bent.length ? [nmExt] : []), ...(dots ? [t("median per stand")] : []),
-        ...(mdlD.length ? [nmMdl] : []), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(["PU", "SO", "ROT"] as const).filter((o) => drl.some((x: any) => x.op === o)).map((o) => nmDrlOp[o]), ...(rotA.length ? [nmRotA] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
+        ...(["TOH", "TIH"] as const).filter((o) => mdl.some((x: any) => x.op === o)).map((o) => nmMdlOp[o]), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(["PU", "SO", "ROT"] as const).filter((o) => drl.some((x: any) => x.op === o)).map((o) => nmDrlOp[o]), ...(rotA.length ? [nmRotA] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
       tooltip: { ...TIP, trigger: "item", formatter: (p: any) => { const x = p.value?.[2]; if (!x) return "";
         if (x.tnd) return `${x.label}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} klb` + (x.off ? ` (${t("offset")} ${x.off > 0 ? "+" : ""}${n(x.off, 1)})` : ""); return t("{p0} ft · trip {p1} · {p2}<br/>median sekitar {p3} klb · {p4} {p5} klb · stand ini median {p6} klb<br/>{p7} {p8} klb", {
         p0: ft(x.md), p1: x.trip, p2: wib(x.t, true), p3: n(x.hk_base, 1), p4: d === "TOH" ? "max" : "min", p5: n(x.hk_ext, 1), p6: n(x.hk_mv, 1),
@@ -413,6 +424,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         <h3 style={{ margin: 0 }}>{t("Hookload vs depth")}</h3>
         <span className="muted small">{t("dari data time-based per stand, hanya saat pipa bergerak searah trip (saat di slips tidak dihitung)")}</span>
         <span className="sp" />
+        {secMd.length > 0 && <select value={rng} onChange={(e) => setRng(e.target.value as "trip" | "section")} aria-label={t("Rentang kedalaman")}>
+          <option value="trip">{t("Kedalaman: trip")}</option><option value="section">{t("Kedalaman: seluruh section (Excel T&D)")}</option></select>}
         <select value={sel} onChange={(e) => setSel(e.target.value)}>
           <option value="all">{t("Semua trip")}</option>
           {tr.map((x: any) => <option key={x.trip} value={String(x.trip)}>{x.dir} · {wib(x.start, true)} · {ft(x.md_from)} → {ft(x.md_to)} ft</option>)}

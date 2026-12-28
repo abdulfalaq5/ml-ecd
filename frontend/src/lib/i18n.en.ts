@@ -1961,4 +1961,7 @@ export const EN: Record<string, string> = {
   "ROT aktual (sensor)": "Actual ROT (sensor)",
   "ROT aktual {p0} · {p1} rpm · {p2} mnt{p3}": "Actual ROT {p0} · {p1} rpm · {p2} min{p3}",
   "ROT aktual (belah ketupat biru) = median hookload sensor saat string berputar off-bottom (≥ 10 rpm, ≥ 10 ft di atas dasar) dan pipa diam ≥ 1 menit; trip terpilih: ±3 jam dari trip.": "Actual ROT (blue diamond) = median sensor hookload while the string rotates off bottom (≥ 10 rpm, ≥ 10 ft above bottom) with the pipe still for ≥ 1 minute; selected trip: ±3 hours around the trip.",
+  "Rentang kedalaman": "Depth range",
+  "Kedalaman: trip": "Depth: trip",
+  "Kedalaman: seluruh section (Excel T&D)": "Depth: whole section (T&D Excel)",
 };
