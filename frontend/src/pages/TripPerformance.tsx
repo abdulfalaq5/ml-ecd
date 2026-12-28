@@ -280,10 +280,12 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     // klien 20 Des: skala hookload minimal 20 klb (skala otomatis 37–43 klb membuat noise 2 klb tampak seperti set-down)
     // acuan T&D: model trip out (TOH) / trip in (TIH) + rotate off bottom, PU / SO / ROT saat drilling, catatan trip di Excel
     const nmMdl = d === "TOH" ? t("T&D model trip out") : t("T&D model trip in"), nmRob = t("T&D rotate off bottom");
-    const nmDrl = d === "TOH" ? t("PU saat drilling") : t("SO saat drilling"), nmRot = t("ROT saat drilling"), nmTrip = t("catatan trip (Excel)");
+    // klien 28 Des: PU, SO dan ROT saat drilling dari Excel tampil ketiganya di TOH maupun TIH (dulu TOH: PU + ROT, TIH: SO + ROT)
+    const nmDrlOp: Record<string, string> = { PU: t("PU saat drilling"), SO: t("SO saat drilling"), ROT: t("ROT saat drilling") }, nmTrip = t("catatan trip (Excel)");
+    const DRL_SYM: Record<string, string> = { PU: "triangle", SO: "path://M0,0 L10,0 L5,10 Z", ROT: "diamond" };
     const cv: any[] = ref ? ref.curves || [] : [];
     const mdl = cv.filter((c: any) => c.kind === "model" && (c.op === d || c.op === "ROB"));
-    const drl = cv.filter((c: any) => c.kind === "drill" && (c.op === (d === "TOH" ? "PU" : "SO") || c.op === "ROT"));
+    const drl = cv.filter((c: any) => c.kind === "drill" && ["PU", "SO", "ROT"].includes(c.op));
     const trp = cv.filter((c: any) => c.kind === "trip" && c.op === d);
     const tndVals = [...mdl.flatMap((c: any) => [tndAt(c.pts, lo), tndAt(c.pts, hi), ...c.pts.filter((p: number[]) => p[0] >= lo && p[0] <= hi).map((p: number[]) => p[1])]
       .filter((v: any) => v != null).map((v: number) => v + offv(c.op))),
@@ -341,7 +343,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         endLabel: { show: !rob && !!ffTxt(m), formatter: ffTxt(m), color: col, fontSize: 9, distance: 2, rotate: 90, align: "right" },
         data: pts.map((p: number[]) => [p[1] + o, p[0], info]) });
     });
-    drl.forEach((m: any) => series.push({ name: m.op === "ROT" ? nmRot : nmDrl, type: "scatter", symbol: m.op === "ROT" ? "diamond" : "triangle", symbolSize: 7, z: 4,
+    drl.forEach((m: any) => series.push({ name: nmDrlOp[m.op], type: "scatter", symbol: DRL_SYM[m.op], symbolSize: 7, z: 4,
       itemStyle: { color: m.op === "ROT" ? P.muted : P.text, opacity: 0.85 }, data: m.pts.map((p: number[]) => [p[1], p[0], { tnd: true, label: m.label, off: 0 }]) }));
     if (rotA.length) series.push({ name: nmRotA, type: "scatter", symbol: "diamond", symbolSize: 11, z: 6, itemStyle: { color: P.dark ? "#4FC3F7" : "#0B7285", borderColor: "#fff", borderWidth: 1 },
       data: rotA.map((x: any) => [x.hk, x.md, { tnd: true, label: t("ROT aktual {p0} · {p1} rpm · {p2} mnt{p3}", { p0: wib(x.t, true), p1: x.rpm, p2: n(x.min, 1), p3: x.pumping ? " · " + t("sambil memompa") : "" }), off: 0 }]) });
@@ -353,7 +355,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     return {
       animation: false, grid: { left: 58, right: 50, top: 56, bottom: 16 },
       legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, ...(bent.length ? [nmExt] : []), ...(dots ? [t("median per stand")] : []),
-        ...(mdlD.length ? [nmMdl] : []), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(drl.some((x: any) => x.op !== "ROT") ? [nmDrl] : []), ...(drl.some((x: any) => x.op === "ROT") ? [nmRot] : []), ...(rotA.length ? [nmRotA] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
+        ...(mdlD.length ? [nmMdl] : []), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(["PU", "SO", "ROT"] as const).filter((o) => drl.some((x: any) => x.op === o)).map((o) => nmDrlOp[o]), ...(rotA.length ? [nmRotA] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
       tooltip: { ...TIP, trigger: "item", formatter: (p: any) => { const x = p.value?.[2]; if (!x) return "";
         if (x.tnd) return `${x.label}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} klb` + (x.off ? ` (${t("offset")} ${x.off > 0 ? "+" : ""}${n(x.off, 1)})` : ""); return t("{p0} ft · trip {p1} · {p2}<br/>median sekitar {p3} klb · {p4} {p5} klb · stand ini median {p6} klb<br/>{p7} {p8} klb", {
         p0: ft(x.md), p1: x.trip, p2: wib(x.t, true), p3: n(x.hk_base, 1), p4: d === "TOH" ? "max" : "min", p5: n(x.hk_ext, 1), p6: n(x.hk_mv, 1),
