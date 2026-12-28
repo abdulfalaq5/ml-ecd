@@ -1,6 +1,8 @@
 """Formasi & FG: versi PPFG (draft -> approved Geomechanics -> superseded / withdrawn) + aturan MW."""
 from datetime import datetime, timezone
 
+import pandas as pd
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -9,7 +11,8 @@ from sqlalchemy.orm import Session
 from ..core.analysis import f
 from ..db import get_db
 from ..core.data import load_survey
-from ..core.ppfg_input import approve_version, delete_draft, store_manual, withdraw_version
+from ..core import ppfg_shift
+from ..core.ppfg_input import approve_version, delete_draft, new_version, store_manual, withdraw_version
 from ..models import PPFGRow, PPFGVersion, Setting, User, Well
 from ..security import PERM, audit, current_user, require
 
@@ -154,6 +157,41 @@ def edit_rows(vid: int, body: RowEdit, db: Session = Depends(get_db), u: User = 
     audit(db, u.username, "ppfg_edit", f"v{v.version} {body.field}={body.value} {body.md_from}-{body.md_to} ({n} baris)")
     db.commit()
     return {"updated": n}
+
+
+class Shift(BaseModel):
+    markers: list[dict]
+    notes: str = ""
+    dry_run: bool = True
+
+
+@router.post("/ppfg/{vid}/shift")
+def shift_depth(vid: int, body: Shift, db: Session = Depends(get_db), u: User = Depends(require("ppfg_edit"))):
+    """Klien 28 Des: geser MD/TVD PPFG ke top formasi aktual (LWD); nilai ppg tetap. dry_run = pratinjau saja,
+    selain itu hasilnya versi draft baru (perlu approve)."""
+    v = db.get(PPFGVersion, vid)
+    if not v:
+        raise HTTPException(404, "Versi tidak ada")
+    cols = ["md", "tvd", "pp", "sfg", "fg_min", "fg_max", "shmax", "obg", "formation"]
+    rows = db.execute(select(*[getattr(PPFGRow, c) for c in cols]).where(PPFGRow.version_id == vid).order_by(PPFGRow.md)).all()
+    df = pd.DataFrame(rows, columns=cols)
+    try:
+        out, info = ppfg_shift.shift(df, body.markers, load_survey(db, v.well_id))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    info["source_version"] = v.version
+    if body.dry_run:
+        return info
+    names = ", ".join(f"{m['name']} {m['shift_md']:+g}" for m in info["markers"])
+    nv = new_version(db, v.well_id, u.username, (f"geser kedalaman per marker dari v{v.version} ({names} ft MD)"
+                                                 + (f" · {body.notes.strip()[:300]}" if body.notes.strip() else ""))[:1000],
+                     v.source_file_id)
+    nv.tvd_datum = v.tvd_datum
+    recs = out.astype(object).where(out.notna(), None).to_dict("records")
+    db.bulk_insert_mappings(PPFGRow, [{**r, "version_id": nv.id} for r in recs])
+    audit(db, u.username, "ppfg_shift", f"well {v.well_id} v{nv.version} dari v{v.version}: {names}")
+    db.commit()
+    return {**info, "version": vout(nv)}
 
 
 class MWRule(BaseModel):

@@ -64,6 +64,87 @@ function ManualPPFG({ wellId, onSaved }: { wellId: number; onSaved: () => void }
   );
 }
 
+type Mk = { name: string; md_plan: string; md_actual: string; use: boolean };
+const blankMk = (): Mk => ({ name: "", md_plan: "", md_actual: "", use: true });
+/** "1.949,84" / "1949,84" / "1949.84" → "1949.84" */
+const numID = (x: string) => {
+  let v = (x || "").trim().replace(/\s/g, "");
+  if (v.includes(",") && v.includes(".")) v = v.replace(/\./g, "").replace(",", ".");
+  else v = v.replace(",", ".");
+  return isNaN(Number(v)) ? "" : v;
+};
+
+/** Klien 28 Des: top formasi aktual (LWD) → PPFG draft baru, nilai ppg tetap, MD/TVD digeser per marker. */
+function ShiftPPFG({ v, onSaved }: { v: any; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<Mk[]>([blankMk()]);
+  const [notes, setNotes] = useState("");
+  const [prev, setPrev] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const set = (i: number, k: keyof Mk, val: any) => { setPrev(null); setRows(rows.map((r, j) => (j === i ? { ...r, [k]: val } : r))); };
+  // tempel dari Excel: ≥ 7 kolom = tabel marker klien (Marker, MD, TVD, SSTVD, Inc, Thickness | MD aktual, …); 3 kolom = nama, MD rencana, MD aktual; 2 kolom = nama, MD aktual
+  const paste = (i: number, e: ClipboardEvent<HTMLInputElement>) => {
+    const tx = e.clipboardData.getData("text");
+    if (!/[\t\n]/.test(tx)) return;
+    e.preventDefault();
+    const parsed = tx.replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => l.split("\t")).map((c) => {
+      const name = (c[0] || "").trim();
+      const [p, a] = c.length >= 7 ? [c[1], c[6]] : c.length >= 3 ? [c[1], c[2]] : ["", c[1]];
+      return { name, md_plan: numID(p || ""), md_actual: numID(a || ""), use: true };
+    }).filter((r) => r.name && r.md_actual);
+    if (parsed.length) { setPrev(null); setRows([...rows.slice(0, i), ...parsed, ...rows.slice(i + 1)].filter((r) => r.name || r.md_actual)); }
+  };
+  const body = (dry: boolean) => ({ markers: rows.filter((r) => r.name || r.md_actual).map((r) => ({ name: r.name, md_plan: r.md_plan || null, md_actual: r.md_actual || null, use: r.use })), notes, dry_run: dry });
+  const preview = async () => { setErr(null); setOk(null); try { setPrev(await api.post(`/ppfg/${v.id}/shift`, body(true))); } catch (e: any) { setPrev(null); setErr(e.message); } };
+  const save = async () => {
+    setErr(null);
+    try { const r = await api.post(`/ppfg/${v.id}/shift`, body(false)); setOk(t("Tersimpan sebagai draft v{p0}. Periksa lalu Approve agar dipakai margin & alert.", { p0: r.version.version })); setPrev(null); onSaved(); }
+    catch (e: any) { setErr(e.message); }
+  };
+  if (!open) return <button onClick={() => setOpen(true)}>{t("Geser kedalaman per marker (v{p0})", { p0: v.version })}</button>;
+  const sg = (x: number | null) => (x == null ? "—" : (x > 0 ? "+" : "") + n(x, 2));
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div className="row"><h3 style={{ margin: 0 }}>{t("Geser kedalaman PPFG v{p0} per marker formasi", { p0: v.version })}</h3><span className="sp" /><button onClick={() => setOpen(false)}>{t("Tutup")}</button></div>
+      <p className="note">{t("Untuk top formasi aktual (mis. dari LWD resistivity / GR). Nilai PP, SFG, FG tidak berubah; tiap interval digeser supaya top-nya jatuh di MD aktual, di antara marker direntangkan / dipadatkan. Di atas marker pertama tetap (formasi yang sudah di-casing tidak berubah) sampai top formasi PPFG sebelumnya; di bawah marker terakhir digeser sebesar selisih marker terakhir. TVD dihitung ulang dari survey. Tempel tabel marker dari Excel (Marker, MD, TVD, SSTVD, Inc, Thickness rencana, lalu MD aktual) atau 3 kolom: nama, MD rencana, MD aktual. MD rencana hanya dipakai untuk marker yang bukan top formasi di PPFG (mis. LP). Hasilnya PPFG draft baru; versi lama tetap.")}</p>
+      <Err e={err} />
+      <table>
+        <thead><tr><th>{t("Pakai")}</th><th>{t("Marker")}</th><th>{t("MD rencana (ft)")}</th><th>{t("MD aktual (ft)")}</th><th></th></tr></thead>
+        <tbody>{rows.map((r, i) => (
+          <tr key={i}><td><input type="checkbox" checked={r.use} onChange={(e) => set(i, "use", e.target.checked)} /></td>
+            <td><input value={r.name} onPaste={(e) => paste(i, e)} onChange={(e) => set(i, "name", e.target.value)} style={{ width: 130 }} /></td>
+            <td><input value={r.md_plan} onPaste={(e) => paste(i, e)} onChange={(e) => set(i, "md_plan", e.target.value)} style={{ width: 90 }} /></td>
+            <td><input value={r.md_actual} onPaste={(e) => paste(i, e)} onChange={(e) => set(i, "md_actual", e.target.value)} style={{ width: 90 }} /></td>
+            <td><button onClick={() => { setPrev(null); setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : [blankMk()]); }}>✕</button></td></tr>
+        ))}</tbody>
+      </table>
+      <div className="row" style={{ marginTop: 8 }}>
+        <button onClick={() => setRows([...rows, blankMk()])}>{t("+ Marker")}</button>
+        <input placeholder={t("catatan (mis. top LWD SLB, 28 Des)")} value={notes} onChange={(e) => setNotes(e.target.value)} style={{ width: 280 }} />
+        <span className="sp" />
+        <button onClick={preview}>{t("Pratinjau")}</button>
+        <button className="pri" disabled={!prev} onClick={save}>{t("Simpan sebagai draft baru")}</button>
+      </div>
+      {prev && (
+        <div style={{ marginTop: 10 }}>
+          <table className="small">
+            <thead><tr><th>{t("Marker")}</th><th>{t("Top di PPFG")}</th><th>{t("MD rencana")}</th><th>{t("MD aktual")}</th><th>{t("Geser MD")}</th><th>{t("TVD rencana")}</th><th>{t("TVD baru")}</th><th>{t("Geser TVD")}</th></tr></thead>
+            <tbody>{prev.markers.map((m: any, i: number) => (
+              <tr key={i}><td>{m.name}</td><td className="muted">{m.ppfg_name || t("— (MD rencana dari tabel)")}</td><td className="mono">{n(m.plan_md, 2)}</td><td className="mono">{n(m.actual_md, 2)}</td>
+                <td className="mono">{sg(m.shift_md)}</td><td className="mono">{n(m.plan_tvd, 1)}</td><td className="mono">{n(m.actual_tvd, 1)}</td><td className="mono">{sg(m.shift_tvd)}</td></tr>))}</tbody>
+          </table>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            {prev.fixed ? t("Tetap sampai {p0} {p1} ft; ", { p0: prev.fixed.name || t("awal PPFG"), p1: n(prev.fixed.md, 1) }) : ""}
+            {t("di bawah marker terakhir digeser {p0} ft. {p1} dari {p2} baris TVD dari survey (survey sampai {p3} ft); di bawahnya TVD rencana + selisih di ujung survey.", { p0: sg(prev.tail_shift_md), p1: prev.tvd_from_survey, p2: prev.rows, p3: n(prev.survey_end_md, 0) })}
+          </div>
+        </div>
+      )}
+      {ok && <div className="small" style={{ color: "#1E9E5A", marginTop: 6 }}>{ok}</div>}
+    </div>
+  );
+}
+
 export default function FormasiFG() {
   const { wellId, can } = useApp();
   const vers = useFetch<any[]>(() => (wellId ? api.get(`/wells/${wellId}/ppfg`) : null), [wellId]);
@@ -95,6 +176,7 @@ export default function FormasiFG() {
       </div>
       <Err e={msg || vers.err} />
       {wellId && <div style={{ marginBottom: 12 }}><ManualPPFG wellId={wellId} onSaved={() => vers.reload()} /></div>}
+      {cur && can("ppfg_edit") && <div style={{ marginBottom: 12 }}><ShiftPPFG key={cur.id} v={cur} onSaved={() => vers.reload()} /></div>}
       <div className="card" style={{ marginBottom: 12 }}>
         <h3>{t("Versi PPFG (Rec 03)")}</h3>
         <table>
