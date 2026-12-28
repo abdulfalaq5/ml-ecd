@@ -303,3 +303,37 @@ def test_rot_points_from_sensor_off_bottom_and_still():
     assert [p["md"] for p in pts] == [3080.0, pytest.approx(3005.5, abs=0.1)]
     assert pts[0]["hk"] == 104.0 and pts[0]["pumping"] and 4.5 <= pts[0]["min"] <= 5.1
     assert tp_.rot_points(df.assign(rpm=0.0), tp_.DEFAULTS) == [] and tp_.rot_points(df.drop(columns="rpm"), tp_.DEFAULTS) == []
+
+
+def test_pump_out_split_stands_counted():
+    """Klien 29 Des (BEKA 0259 TOH 28 Des 08:53–13:36): stand dicabut sambil memompa 15–50 mnt, sebagian dalam dua
+    potongan ±30 ft dengan slips dipasang di tengah stand → dulu hilang dan trip terputus 08:45 → 13:36."""
+    t, hk, bit, fl = [], [], [], []
+    now, md, step = 0.0, 3400.0, 2
+
+    def put(n, h, b, f):
+        nonlocal now
+        for j in range(n):
+            t.append(now); hk.append(h); bit.append(b(j)); fl.append(f); now += step
+
+    def pull(ft, secs, f):
+        nonlocal md
+        m, m0 = int(secs / step), md
+        put(m, STRING, lambda j: m0 - ft * (j + 1) / m, f)
+        md -= ft
+
+    for k in range(12):
+        put(90, BLOCK, lambda j: md, 0.0)                 # sambungan 3 mnt
+        if k < 4:
+            pull(62.0, 90, 0.0)                           # stand biasa
+        elif k % 2:
+            pull(30.0, 300, 0.0); put(60, BLOCK, lambda j: md, 0.0); pull(32.0, 1500, 850.0)   # dua potongan, 2 mnt di slips
+        else:
+            pull(62.0, 1800, 850.0)                       # pump out 30 mnt satu potongan
+    idx = pd.Timestamp("2026-12-28", tz="UTC") + pd.to_timedelta(t, unit="s")
+    df = pd.DataFrame({"hookload": hk, "bit_depth": bit, "hole_depth": 3751.0, "flow_in": fl}, index=idx)
+    r = tp.analyze(df)
+    assert len(r["trips"]) == 1 and r["trips"][0]["stands"] == 12
+    st = pd.DataFrame(r["stands"])
+    assert (st["ft"].between(60, 64)).all() and st["pieces"].max() == 2
+    assert st["jph"].iloc[:-1].notna().all()

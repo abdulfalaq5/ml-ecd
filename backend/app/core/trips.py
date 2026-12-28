@@ -62,6 +62,11 @@ DEFAULTS = {
     "in_min_s": 6.0,
     "in_max_s": 900.0,          # in-slip > 15 mnt = berhenti (flow check, perbaikan, menunggu)
     "out_max_s": 900.0,
+    # klien 29 Des (BEKA 0259 TOH 12,25" 28 Des 08:53–13:36): stand dicabut sambil memompa ±850 gpm, 14–48 mnt per stand,
+    # sering dalam 2–3 potongan (slips dipasang di tengah stand) → dulu tidak terbaca, grafik "putus" 08:45 → 13:36.
+    # Out-of-slip yang sempat memompa boleh sampai x detik; potongan berurutan searah digabung bila jumlahnya satu stand.
+    "out_max_pump_s": 3600.0,
+    "piece_max_n": 4,           # maksimal potongan per stand
     "trip_gap_min": 45.0,
     "trip_min_stands": 3,          # klien 19 Des: sumur PHR dangkal, 3 stand untuk semua (KOTABATAK / BEKA 00257 / 0259: jumlah trip sama)
     "trip_min_stands_shallow": 3,  # section dangkal (22" BEKA 0259: POOH 502 → 75 ft hanya ±7 stand)
@@ -158,7 +163,7 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
         "a": grp["t"].first(), "b": grp["t"].last(), "ins": grp["ins"].first(),
         "bit0": grp["bit_depth"].first(), "bit1": grp["bit_depth"].last(),
         "bit_rng": grp["bit_depth"].max() - grp["bit_depth"].min(),
-        "off": grp["off"].mean() > 0.9, "hk": grp["hk"].median(), "flow": grp["flow_in"].median(),
+        "off": grp["off"].mean() > 0.9, "hk": grp["hk"].median(), "flow": grp["flow_in"].median(), "flow_hi": grp["flow_in"].max(),
         "up_med": grp["hk_up"].median(), "up_max": grp["hk_up"].max(), "up_n": grp["hk_up"].count(),
         "dn_med": grp["hk_dn"].median(), "dn_min": grp["hk_dn"].min(), "dn_n": grp["hk_dn"].count(),
         "wup_med": grp["w_up"].median(), "wup_n": grp["w_up"].count(), "wdn_med": grp["w_dn"].median(), "wdn_n": grp["w_dn"].count(),
@@ -175,7 +180,8 @@ def segments(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
 
 
 def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
-    """Satu baris per stand: out-of-slip yang memindahkan bit satu stand, dengan in-slip tepat sebelumnya."""
+    """Satu baris per stand: out-of-slip yang memindahkan bit satu stand, dengan in-slip tepat sebelumnya.
+    Stand yang dicabut dalam beberapa potongan (slips dipasang di tengah stand, mis. saat pump out) digabung."""
     if seg.empty:
         return pd.DataFrame()
     prev_bit = seg["bit1"].shift(1)
@@ -185,35 +191,81 @@ def stands(seg: pd.DataFrame, p: dict) -> pd.DataFrame:
     # sempat dikoreksi Navita saat di slips, mis. GW339 1 Des 23:46 2.650 → 2.617 ft)
     rng = (p["stand_min_ft"], p["stand_max_ft"])
     ok_move, ok_seg = move.between(*rng), seg["dbit"].abs().between(*rng)
+    fmin = get_settings().flow_min_gpm
+    pumped = seg["flow_hi"].fillna(0) > fmin if "flow_hi" in seg else pd.Series(False, index=seg.index)
+    lim = pd.Series(np.where(pumped, max(p.get("out_max_pump_s", 0), p["out_max_s"]), p["out_max_s"]), index=seg.index)
     # syarat off-bottom menyaring sambungan saat bor (bit turun satu stand). Gerak NAIK satu stand tidak terjadi saat
     # sambungan bor, jadi stand POOH pertama dari dasar tetap dihitung (BEKA 0259 18 Des: 474 → 418 → 362 ft hilang)
     up = seg["dbit"] < 0
-    out = seg[~seg["ins"] & (seg["off"] | up) & (ok_move | ok_seg) & (seg["dur"] <= p["out_max_s"])]
-    rows = []
-    for i, r in out.iterrows():
+    cand = ~seg["ins"] & (seg["off"] | up)
+
+    def start_md(i: int) -> float:
+        """Posisi bit saat masih di slips sebelum segmen i (sampel pertama out-of-slip sudah bergerak)."""
         prev = seg.loc[i - 1] if i - 1 in seg.index else None
+        if prev is not None and (seg.at[i, "a"] - prev["b"]).total_seconds() <= p["gap_s"]:
+            return float(prev["bit1"])
+        return float(seg.at[i, "bit0"])
+
+    def row(idx: list[int], md0: float) -> dict:
+        r0, r1 = seg.loc[idx[0]], seg.loc[idx[-1]]
+        tih = float(r1["bit1"]) - md0 > 0
+        prev = seg.loc[idx[0] - 1] if idx[0] - 1 in seg.index else None
         in_s, stop = None, False
-        if prev is not None and prev["ins"] and (prev["off"] or r["dbit"] < 0) and prev["bit_rng"] <= p["still_ft"] \
-                and (r["a"] - prev["b"]).total_seconds() <= p["gap_s"]:
+        if prev is not None and prev["ins"] and (prev["off"] or not tih) and prev["bit_rng"] <= p["still_ft"] \
+                and (r0["a"] - prev["b"]).total_seconds() <= p["gap_s"]:
             if p["in_min_s"] <= prev["dur"] <= p["in_max_s"]:
                 in_s = float(prev["dur"])
             elif prev["dur"] > p["in_max_s"]:
                 stop = True
-        # awal gerak = posisi bit saat masih di slips (sampel pertama out-of-slip sudah bergerak)
-        md0 = float(prev["bit1"]) if prev is not None and (r["a"] - prev["b"]).total_seconds() <= p["gap_s"] else float(r["bit0"])
-        if not ok_move[i]:
-            md0 = float(r["bit0"])
-        tih = r["dbit"] > 0
-        mv_n = int(r["dn_n"] if tih else r["up_n"])
-        mv_ok = mv_n >= p["move_min_n"]
-        w_ok = (r["wdn_n"] if tih else r["wup_n"]) >= p["move_min_n"]
-        med = (r["wdn_med"] if tih else r["wup_med"]) if w_ok else (r["dn_med"] if tih else r["up_med"])
-        rows.append({"hk_mv": round(float(med), 1) if mv_ok else None,
-                     "hk_ext": round(float(r["dn_min"] if tih else r["up_max"]), 1) if mv_ok else None, "hk_n": mv_n,
-                     "t": r["a"], "t_in": prev["a"] if in_s is not None else None, "dir": "TIH" if tih else "TOH",
-                     "md": float(r["bit1"]), "ft": round(abs(float(r["bit1"]) - md0), 1), "in_s": in_s, "out_s": float(r["dur"]),
-                     "stop_before": stop, "hk": round(float(r["hk"]), 1),
-                     "pumping": bool(pd.notna(r["flow"]) and r["flow"] > get_settings().flow_min_gpm)})
+        pc = seg.loc[idx]
+        n_mv = pc["dn_n"] if tih else pc["up_n"]
+        mv_n = int(n_mv.sum())
+        # pick-up / slack-off dibaca di potongan pertama yang cukup sampel bergerak (sesudah sambungan, cara baca lapangan)
+        med = None
+        for _, r in pc.iterrows():
+            if (r["dn_n"] if tih else r["up_n"]) >= p["move_min_n"]:
+                w_ok = (r["wdn_n"] if tih else r["wup_n"]) >= p["move_min_n"]
+                med = (r["wdn_med"] if tih else r["wup_med"]) if w_ok else (r["dn_med"] if tih else r["up_med"])
+                break
+        mv_ok = med is not None and mv_n >= p["move_min_n"]
+        ext = pc["dn_min"].min() if tih else pc["up_max"].max()
+        return {"hk_mv": round(float(med), 1) if mv_ok else None,
+                "hk_ext": round(float(ext), 1) if mv_ok else None, "hk_n": mv_n,
+                "t": r0["a"], "t_in": prev["a"] if in_s is not None else None, "dir": "TIH" if tih else "TOH",
+                "md": float(r1["bit1"]), "ft": round(abs(float(r1["bit1"]) - md0), 1), "in_s": in_s,
+                "out_s": float(seg.loc[idx[0]:idx[-1], "dur"].sum()), "stop_before": stop,
+                "hk": round(float(pc["hk"].median()), 1), "pieces": len(idx),
+                "pumping": bool(pc["flow"].notna().any() and pc["flow"].max() > fmin),
+                "pumped": bool(pumped.loc[idx].any())}
+
+    rows, pend, md0p = [], None, 0.0
+    for i in seg.index[cand]:
+        r = seg.loc[i]
+        if (ok_move[i] or ok_seg[i]) and r["dur"] <= lim[i]:
+            md0 = start_md(i) if ok_move[i] else float(r["bit0"])
+            rows.append(row([i], md0))
+            pend = None
+            continue
+        # potongan stand: hanya bersambung bila di antaranya cuma in-slip pendek tanpa jeda data
+        if pend is not None:
+            mid = seg.loc[pend[-1] + 1:i - 1]
+            gaps = (seg.loc[pend[-1] + 1:i, "a"].values - seg.loc[pend[-1]:i - 1, "b"].values) / np.timedelta64(1, "s")
+            if not (mid["ins"].all() and (mid["dur"] <= p["in_max_s"]).all() and (gaps <= p["gap_s"]).all()):
+                pend = None
+        if pend is None:
+            pend, md0p = [i], start_md(i)
+        else:
+            pend.append(i)
+        cum = float(r["bit1"]) - md0p
+        span = float(seg.loc[pend[0]:i, "dur"].sum())
+        same = all(np.sign(seg.at[k, "dbit"]) in (np.sign(cum), 0) or abs(seg.at[k, "dbit"]) <= p["still_ft"] for k in pend)
+        # hanya saat memompa (pump out / back ream): dua single DP ±31–40 ft kering tidak boleh terbaca satu stand
+        if rng[0] <= abs(cum) <= rng[1] and same and span <= lim.loc[pend].max() and pumped.loc[pend].any() \
+                and (seg.loc[pend, "off"].all() or cum < 0):
+            rows.append(row(pend, md0p))
+            pend = None
+        elif abs(cum) >= rng[0] or len(pend) >= p.get("piece_max_n", 4) or span > lim.loc[pend].max() or not same:
+            pend, md0p = [i], start_md(i)
     return pd.DataFrame(rows)
 
 
@@ -246,7 +298,9 @@ def hook_top(st: pd.DataFrame, k: int = 5) -> list[dict]:
 
 def trip_groups(st: pd.DataFrame, p: dict) -> pd.Series:
     """Nomor trip per stand (st terurut waktu); -1 = stand lepas (bukan bagian trip)."""
-    gap = st["t"].diff().dt.total_seconds() / 60
+    # jeda = akhir stand sebelumnya → awal stand ini (dulu awal → awal: stand pump out 48 mnt memutus trip)
+    end = st["t"] + pd.to_timedelta(st["out_s"], unit="s")
+    gap = (st["t"] - end.shift()).dt.total_seconds() / 60
     g = ((st["dir"] != st["dir"].shift()) | (gap > p["trip_gap_min"])).cumsum()
     n = g.map(g.value_counts())
     deep = g.map(st.groupby(g)["md"].max())
@@ -315,7 +369,9 @@ def add_cycles(st: pd.DataFrame, p: dict, shoe_md: float | None) -> pd.DataFrame
     last = st["out_s"] + st["in_s"].fillna(0)
     # waktu berlalu per stand (gross, termasuk berhenti); stand terakhir trip = out-of-slip + in-slip sebelumnya
     st["elapsed_s"] = span.fillna(last)
-    ok = span.notna() & ~nxt_stop & (span <= p["in_max_s"] + p["out_max_s"])
+    out_lim = np.where(st["pumped"].fillna(False).astype(bool), max(p.get("out_max_pump_s", 0), p["out_max_s"]), p["out_max_s"]) \
+        if "pumped" in st else p["out_max_s"]
+    ok = span.notna() & ~nxt_stop & (span <= p["in_max_s"] + out_lim)
     st["cycle_s"] = span.where(ok)
     st["jph"] = 3600 / st["cycle_s"]
     # klien 18 Des (BDSI 61 POOH 474 → 146 ft): garis mulai dari stand pertama (rata-rata stand yang ada, maks 5),
@@ -554,6 +610,6 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
                       "out_min": round(r.out_s / 60, 2), "cycle_min": nn(r.cycle_s / 60), "jph": nn(r.jph, 1),
                       "jph_roll": nn(r.jph_roll, 1), "crew": r.crew, "loc": r.loc, "hk": r.hk,
                       "hk_mv": nn(r.hk_mv, 1), "hk_ext": nn(r.hk_ext, 1), "hk_base": nn(r.hk_base, 1), "hk_xs": nn(r.hk_xs, 1),
-                      "pumping": r.pumping} for r in show.itertuples()]
+                      "pumping": r.pumping, "pieces": int(getattr(r, "pieces", 1) or 1)} for r in show.itertuples()]
     res["n_stands_total"] = int(len(sti))
     return res
