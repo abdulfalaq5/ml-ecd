@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api", tags=["trips"])
 TARGET_KEY = "trip_targets"
 DEFAULT_SPAN = timedelta(days=7)
 MAX_SPAN = timedelta(days=14)
-CHANNELS = ["hookload", "bit_depth", "hole_depth", "flow_in"]
+CHANNELS = ["hookload", "bit_depth", "hole_depth", "flow_in", "rpm"]
 
 
 def trip_frame(db: Session, wid: int, t0, t1) -> pd.DataFrame:

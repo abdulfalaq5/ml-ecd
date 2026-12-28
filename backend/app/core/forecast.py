@@ -441,21 +441,27 @@ def band_offsets(h) -> tuple[np.ndarray, np.ndarray]:
 
 
 def add_band(tl: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFrame:
-    """Rentang empiris P10–P90 ECD sirkulasi. Batas bawah tidak di bawah MW (rugi gesek ≥ 0)."""
+    """Rentang empiris P10–P90 ECD sirkulasi. Batas bawah tidak di bawah MW (rugi gesek ≥ 0).
+    `ecd_line` = garis ramalan laporan: ECD sirkulasi, sambung pipa dijembatani (tidak turun ke MW tiap sambungan), tetapi
+    segmen pompa mati (op static) = ESD ≈ MW tanpa pita (klien 28 Des: PNG rencana pumps off tampil 10,23 = ECD seandainya
+    sirkulasi, padahal layar live MW 9,2)."""
     lo, hi = band_offsets((tl.index - t0).total_seconds().to_numpy(float) / 3600)
+    static = (tl["op"] == "static").to_numpy(bool) if "op" in tl else np.zeros(len(tl), bool)
     e = tl["ecd_circ_all"]
-    tl["ecd_p10"] = np.maximum(e + lo, np.minimum(tl["mw"], e))
-    tl["ecd_p90"] = e + hi
+    tl["ecd_line"] = e.where(~static, tl["esd"] if "esd" in tl else tl["mw"])
+    tl["ecd_p10"] = np.maximum(e + lo, np.minimum(tl["mw"], e)).where(~static, tl["ecd_line"])
+    tl["ecd_p90"] = (e + hi).where(~static, tl["ecd_line"])
     return tl
 
 
 def window_table(tl: pd.DataFrame, ppfg: pd.DataFrame | None, shoe_md: float | None = None) -> dict:
     """Angka awal → akhir rencana (format klien 10 Des). Tekanan memakai TVD survey: psi = 0,052 × ppg × TVD(ft).
-    ECD = sirkulasi. Margin atas = terkecil dari FG di bit dan FG minimum open hole; statis = MW − batas bawah tertinggi open hole."""
+    ECD = sirkulasi (segmen pompa mati: ESD ≈ MW). Margin atas = terkecil dari FG di bit dan FG minimum open hole; statis = MW − batas bawah tertinggi open hole."""
     def row(i):
         x = tl.iloc[i]
         g = lambda k: None if k not in tl or pd.isna(x[k]) else float(x[k])  # noqa: E731
-        md, tvd, mw, ecd = g("bit_depth"), g("tvd_bit"), g("mw"), g("ecd_circ_all")
+        md, tvd, mw = g("bit_depth"), g("tvd_bit"), g("mw")
+        ecd = g("ecd_line") if "ecd_line" in tl else g("ecd_circ_all")         # pompa mati (static) = ESD
         cased = bool(x["in_casing"]) if "in_casing" in tl else False
         at = lambda c: None if cased or ppfg is None or ppfg.empty or c not in ppfg or ppfg[c].notna().sum() == 0 else float(interp(np.array([md]), ppfg["md"], ppfg[c])[0])  # noqa: E731
         pp, sfg = at("pp"), at("sfg")

@@ -395,7 +395,7 @@ function fcReport(res: any, well: any) {
   // klien 25 Des: batas bawah di MD sekarang (bit), sama dengan kartu margin; snapshot lama tanpa lower_md → lower_oh
   const low = tl.t.map((_: string, i: number) => tl.lower_md?.[i] ?? tl.lower_oh?.[i] ?? tl.lower_bit?.[i] ?? null);
   const t0 = new Date(res.t_cut).getTime(), tEnd = new Date(tl.t[tl.t.length - 1]).getTime(), tStart = h.t.length ? new Date(h.t[0]).getTime() : t0 - 3600e3;
-  const vals = [...(tl.ecd_circ_all || []), ...(tl.ecd_p90 || []), ...(tl.mw || []), ...(h.ecd_ok || []), ...fg, ...low].filter((v: any) => v != null) as number[];
+  const vals = [...(tl.ecd_line || tl.ecd_circ_all || []), ...(tl.ecd_p90 || []), ...(tl.mw || []), ...(h.ecd_ok || []), ...fg, ...low].filter((v: any) => v != null) as number[];
   const lo = Math.floor(Math.min(...vals) * 2 - 0.4) / 2, hi = Math.ceil(Math.max(...vals) * 2 + 0.4) / 2;
   const xa = (gi: number, show: boolean) => ({ type: "time", gridIndex: gi, min: tStart, max: tEnd, ...RAX,
     axisLabel: { ...RAX.axisLabel, show, formatter: (v: number) => wib(new Date(v).toISOString()) }, splitLine: { show: true, lineStyle: { color: "#EEF1F5" } } });
@@ -415,7 +415,7 @@ function fcReport(res: any, well: any) {
       ...(low.some((v: any) => v != null) ? [{ name: t("Batas bawah (PP/SFG)"), type: "line", data: z(tl.t, low), showSymbol: false, lineStyle: { width: 3, type: [10, 6], color: "#7C4DD8" }, itemStyle: { color: "#7C4DD8" } }] : []),
       { name: "MW", type: "line", data: [...z(h.t, h.mw), ...z(tl.t, tl.mw)], showSymbol: false, lineStyle: { width: 3, color: "#14304F" }, itemStyle: { color: "#14304F" } },
       { name: t("PWD aktual"), type: "line", data: z(h.t, h.ecd_ok), showSymbol: false, connectNulls: false, lineStyle: { width: 3, color: "#3E4A57" }, itemStyle: { color: "#3E4A57" } },
-      { name: FC, type: "line", data: z(tl.t, tl.ecd_circ_all), showSymbol: false, connectNulls: false, lineStyle: { width: 5, color: "#E8710A" }, itemStyle: { color: "#E8710A" }, z: 5,
+      { name: FC, type: "line", data: z(tl.t, tl.ecd_line || tl.ecd_circ_all), showSymbol: false, connectNulls: false, lineStyle: { width: 5, color: "#E8710A" }, itemStyle: { color: "#E8710A" }, z: 5,
         markLine: { symbol: "none", silent: true, data: [{ xAxis: res.t_cut, lineStyle: { color: "#14304F", width: 2 },
           label: { formatter: t("mulai prediksi {p0}", { p0: wib(res.t_cut) }), position: "insideEndTop", fontSize: RF.label, fontWeight: 600, color: "#14304F" } }] },
         markPoint: s.ecd_circ_max ? { symbol: "pin", symbolSize: 64, itemStyle: { color: "#C62828" }, label: { fontSize: 16, fontWeight: 700, color: "#fff", formatter: n(s.ecd_circ_max.ecd, 2) },

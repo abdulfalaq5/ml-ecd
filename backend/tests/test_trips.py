@@ -286,3 +286,20 @@ def test_pickup_read_in_block_window():
     assert s["hk_ext"].median() == pytest.approx(STRING + 4, abs=0.5)
     st2, _ = _stands_df(df, {"pu_win_ft": 1e9})                   # tanpa jendela: median seluruh gerak
     assert st2[st2["trip"] >= 0]["hk_mv"].median() == pytest.approx(STRING + 4, abs=0.5)
+
+
+def test_rot_points_from_sensor_off_bottom_and_still():
+    """Klien 28 Des (BEKA 0259 TOH): rotating weight aktual dari sensor; bukan saat bor (on bottom) atau pipa bergerak."""
+    from app.core import trips as tp_
+    idx = pd.date_range("2026-12-28", periods=600, freq="2s", tz="UTC")        # 20 menit
+    n_ = len(idx)
+    bit = np.full(n_, 3080.0)
+    bit[:150] = 3751.0                                                          # 0–5 mnt: di dasar (bor) berputar
+    bit[300:450] = 3080.0 - np.arange(150) * 0.5                                # 10–15 mnt: pipa ditarik sambil berputar
+    bit[450:] = bit[449]
+    df = pd.DataFrame({"hookload": np.where(np.arange(n_) < 300, 104.0, 98.0), "bit_depth": bit, "hole_depth": 3751.0,
+                       "flow_in": 600.0, "rpm": 15.0}, index=idx)
+    pts = tp_.rot_points(df, tp_.DEFAULTS)
+    assert [p["md"] for p in pts] == [3080.0, pytest.approx(3005.5, abs=0.1)]
+    assert pts[0]["hk"] == 104.0 and pts[0]["pumping"] and 4.5 <= pts[0]["min"] <= 5.1
+    assert tp_.rot_points(df.assign(rpm=0.0), tp_.DEFAULTS) == [] and tp_.rot_points(df.drop(columns="rpm"), tp_.DEFAULTS) == []

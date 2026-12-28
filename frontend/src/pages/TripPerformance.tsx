@@ -195,7 +195,7 @@ const tndAt = (pts: number[][], md: number) => {
   return pts[pts.length - 1][1];
 };
 
-function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, lim, canEdit }: { wellId: number; stands: any[]; trips: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean; block?: number | null; lim: { TIH: number; TOH: number }; canEdit: boolean }) {
+function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, lim, canEdit, rot = [] }: { wellId: number; stands: any[]; trips: any[]; rot?: any[]; top: any[]; shoe: number | null; shoeLabel: string; dots: boolean; block?: number | null; lim: { TIH: number; TOH: number }; canEdit: boolean }) {
   const P = useContext(PalCtx), AX = axOf(P), TIP = tipOf(P), depthY = depthYof(P);
   const tr = trips.filter((x: any) => x.trip != null);
   const [sel, setSel] = useState<string>(() => (tr.length === 1 ? String(tr[0].trip) : "all"));
@@ -292,7 +292,12 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     const rOff = tref ? trOffv(tref) : 0;
     const refPts: number[][] = tref ? (tref.curves?.[0]?.pts || []).map((p: number[]) => [p[0], p[1] + rOff]) : [];
     const refVals = [tndAt(refPts, lo), tndAt(refPts, hi), ...refPts.filter((p) => p[0] >= lo && p[0] <= hi).map((p) => p[1])];
-    const vals = [...s.flatMap((x: any) => [x.hk_base, x.hk_xs != null && x.hk_xs >= BEND_KLB ? x.hk_ext : null, ...(dots ? [x.hk_mv] : [])]), ...tndVals, ...refVals].filter((v: any) => v != null) as number[];
+    // klien 28 Des: rotating weight aktual dari sensor (rotasi off-bottom, pipa diam); trip terpilih: ±3 jam dari trip
+    const Tsel = sel === "all" ? null : tr.find((x: any) => String(x.trip) === sel);
+    const tA = Tsel ? new Date(Tsel.start).getTime() - 3 * 3600e3 : -Infinity, tB = Tsel ? new Date(Tsel.end).getTime() + 3 * 3600e3 : Infinity;
+    const rotA = rot.filter((x: any) => x.md >= lo && x.md <= hi && new Date(x.t).getTime() >= tA && new Date(x.t).getTime() <= tB);
+    const nmRotA = t("ROT aktual (sensor)");
+    const vals = [...s.flatMap((x: any) => [x.hk_base, x.hk_xs != null && x.hk_xs >= BEND_KLB ? x.hk_ext : null, ...(dots ? [x.hk_mv] : [])]), ...tndVals, ...refVals, ...rotA.map((x: any) => x.hk)].filter((v: any) => v != null) as number[];
     // block masuk skala hanya bila skala tidak perlu melebar > 1,5× (string dangkal: block dekat slack-off)
     const vmin = vals.length ? Math.min(...vals) : 0, vmax = vals.length ? Math.max(...vals) : 20;
     const span = Math.max(20, (vmax - vmin) * 1.15), mid = (vmin + vmax) / 2;
@@ -338,6 +343,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     });
     drl.forEach((m: any) => series.push({ name: m.op === "ROT" ? nmRot : nmDrl, type: "scatter", symbol: m.op === "ROT" ? "diamond" : "triangle", symbolSize: 7, z: 4,
       itemStyle: { color: m.op === "ROT" ? P.muted : P.text, opacity: 0.85 }, data: m.pts.map((p: number[]) => [p[1], p[0], { tnd: true, label: m.label, off: 0 }]) }));
+    if (rotA.length) series.push({ name: nmRotA, type: "scatter", symbol: "diamond", symbolSize: 11, z: 6, itemStyle: { color: P.dark ? "#4FC3F7" : "#0B7285", borderColor: "#fff", borderWidth: 1 },
+      data: rotA.map((x: any) => [x.hk, x.md, { tnd: true, label: t("ROT aktual {p0} · {p1} rpm · {p2} mnt{p3}", { p0: wib(x.t, true), p1: x.rpm, p2: n(x.min, 1), p3: x.pumping ? " · " + t("sambil memompa") : "" }), off: 0 }]) });
     trp.forEach((m: any) => series.push({ name: nmTrip, type: "scatter", symbol: "emptyCircle", symbolSize: 7, z: 4, itemStyle: { color: P.text },
       data: m.pts.map((p: number[]) => [p[1], p[0], { tnd: true, label: m.label, off: 0 }]) }));
     if (!ids.length) series.push({ type: "line", data: [], markLine: shoeMark });
@@ -346,7 +353,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     return {
       animation: false, grid: { left: 58, right: 50, top: 56, bottom: 16 },
       legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, ...(bent.length ? [nmExt] : []), ...(dots ? [t("median per stand")] : []),
-        ...(mdlD.length ? [nmMdl] : []), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(drl.some((x: any) => x.op !== "ROT") ? [nmDrl] : []), ...(drl.some((x: any) => x.op === "ROT") ? [nmRot] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
+        ...(mdlD.length ? [nmMdl] : []), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(drl.some((x: any) => x.op !== "ROT") ? [nmDrl] : []), ...(drl.some((x: any) => x.op === "ROT") ? [nmRot] : []), ...(rotA.length ? [nmRotA] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
       tooltip: { ...TIP, trigger: "item", formatter: (p: any) => { const x = p.value?.[2]; if (!x) return "";
         if (x.tnd) return `${x.label}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} klb` + (x.off ? ` (${t("offset")} ${x.off > 0 ? "+" : ""}${n(x.off, 1)})` : ""); return t("{p0} ft · trip {p1} · {p2}<br/>median sekitar {p3} klb · {p4} {p5} klb · stand ini median {p6} klb<br/>{p7} {p8} klb", {
         p0: ft(x.md), p1: x.trip, p2: wib(x.t, true), p3: n(x.hk_base, 1), p4: d === "TOH" ? "max" : "min", p5: n(x.hk_ext, 1), p6: n(x.hk_mv, 1),
@@ -458,7 +465,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         <Err e={ts.err} />
         {ts.data?.t?.length ? <Chart option={timeOpt()} height={280} bg={P.bg} /> : <div className="muted small" style={{ padding: 20, textAlign: "center" }}>{ts.loading ? "…" : t("Tidak ada data hookload di jam trip ini.")}</div>}
       </div> : <div className="muted small" style={{ marginTop: 6 }}>{t("Pilih satu trip di menu kanan atas untuk melihat grafik hookload vs waktu.")}</div>}
-      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Pick-up (TOH) / slack-off (TIH) per stand = median hookload saat block berjalan 6–20 ft (sesudah break-over); garis = median bergulir 5 stand di trip yang sama. Overpull = max − pick-up, drag / set-down = slack-off − min, dari seluruh gerak stand; titik berangka bila ≥ {p0} klb. Nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). ⓟ = sambil memompa.", { p0: `${t("drag")} ${lim.TIH} / overpull ${lim.TOH}` })}{" "}{t("Acuan trip sebelumnya: garis abu tebal = pick-up / slack-off trip tersimpan (road map untuk trip berikutnya). Trip yang selesai (≥ 5 stand, bukan casing) tersimpan otomatis dan diberi nomor per arah dan ukuran lubang (TOH#1, TIH#1, TIH#2 …); tombol Simpan trip ini sebagai acuan menyimpan ulang trip yang dipilih. Beberapa trip sekaligus: trip terbaru tebal, trip lebih lama pudar.")}{" "}{t("Acuan T&D: kurva model dari Excel (putus-putus, makin tebal = friction factor makin besar; titik-titik abu = rotate off bottom), PU / SO / ROT saat drilling dan catatan trip dari Excel. Offset kalibrasi menggeser kurva model ke sensor rig (bawaan dari baris Calibrate WellPlan bila ada).")}</div>
+      <div className="muted small" style={{ marginTop: 6 }}>{t("Jam di kanan grafik = jam WIB stand mulai bergerak (dijarangkan bila rapat).")}{" "}{t("Pick-up (TOH) / slack-off (TIH) per stand = median hookload saat block berjalan 6–20 ft (sesudah break-over); garis = median bergulir 5 stand di trip yang sama. Overpull = max − pick-up, drag / set-down = slack-off − min, dari seluruh gerak stand; titik berangka bila ≥ {p0} klb. Nilai per stand di tabel (juga di PNG, ≥ {p0} klb merah). ⓟ = sambil memompa.", { p0: `${t("drag")} ${lim.TIH} / overpull ${lim.TOH}` })}{" "}{t("Acuan trip sebelumnya: garis abu tebal = pick-up / slack-off trip tersimpan (road map untuk trip berikutnya). Trip yang selesai (≥ 5 stand, bukan casing) tersimpan otomatis dan diberi nomor per arah dan ukuran lubang (TOH#1, TIH#1, TIH#2 …); tombol Simpan trip ini sebagai acuan menyimpan ulang trip yang dipilih. Beberapa trip sekaligus: trip terbaru tebal, trip lebih lama pudar.")}{" "}{t("Acuan T&D: kurva model dari Excel (putus-putus, makin tebal = friction factor makin besar; titik-titik abu = rotate off bottom), PU / SO / ROT saat drilling dan catatan trip dari Excel. Offset kalibrasi menggeser kurva model ke sensor rig (bawaan dari baris Calibrate WellPlan bila ada).")}{" "}{t("ROT aktual (belah ketupat biru) = median hookload sensor saat string berputar off-bottom (≥ 10 rpm, ≥ 10 ft di atas dasar) dan pipa diam ≥ 1 menit; trip terpilih: ±3 jam dari trip.")}</div>
     </div>
   );
 }
@@ -775,7 +782,7 @@ export default function TripPerformance() {
           </div>
         </>)}
       </>)}
-      {wellId && data && !data.empty && (data.stands || []).some((x: any) => x.hk_mv != null) && <HookDepth key={`${wellId}-${data.t0}-${data.t1}`} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} trips={data.trips || []} top={data.hook_top || []} block={data.block_klb} lim={{ TIH: data.targets?.drag_klb ?? 5, TOH: data.targets?.overpull_klb ?? 5 }} canEdit={can("well_edit")} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} dots={dots} />}
+      {wellId && data && !data.empty && (data.stands || []).some((x: any) => x.hk_mv != null) && <HookDepth key={`${wellId}-${data.t0}-${data.t1}`} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} trips={data.trips || []} top={data.hook_top || []} block={data.block_klb} rot={data.rot || []} lim={{ TIH: data.targets?.drag_klb ?? 5, TOH: data.targets?.overpull_klb ?? 5 }} canEdit={can("well_edit")} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} dots={dots} />}
       {wellId && data && !data.empty && <div className="row" style={{ marginTop: 14 }}><button onClick={() => setShowLog((x) => !x)}>{showLog ? t("Sembunyikan Log vs depth") : t("Tampilkan Log vs depth")}</button></div>}
       {wellId && data && !data.empty && showLog && <DepthLog key={wellId} wellId={wellId} stands={(data.stands || []).filter((x: any) => loc === "all" || x.loc === loc)} shoe={data.shoe_md} shoeLabel={data.shoe_label || "shoe"} word={word} t0={data.t0} t1={data.t1} dots={dots} />}
       </div></PalCtx.Provider>}

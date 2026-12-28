@@ -38,7 +38,7 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
     const lo = Math.floor(Math.min(...[...low, ...own].filter((v) => v != null)) - 0.4), hi = Math.ceil(Math.max(...[...p.fg_min, ...low, ...own].filter((v) => v != null)) + 0.2);
     const y0 = p.md[0], y1 = p.md[N - 1];
     const col = (arr: any[]) => p.md.map((m: number, i: number) => [arr[i], m]);
-    const T = tl.t.map((_: string, i: number) => i).filter((i: number) => !cased && tl.bit_depth[i] >= y0 && tl.ecd_circ_all[i] != null);
+    const T = tl.t.map((_: string, i: number) => i).filter((i: number) => !cased && tl.bit_depth[i] >= y0 && (tl.ecd_line ?? tl.ecd_circ_all)[i] != null);
     const moving = b.md - a.md > 5;
     // ECD aktual (PWD) sebelum jam mulai, hanya saat bit di dasar: titik saat tripping bukan ECD kedalaman itu
     // digambar di kedalaman sensor PWD (bit − offset), bukan di bit: ECD terukur adalah bacaan di sensor (klien 17 Des)
@@ -74,7 +74,7 @@ export function WindowChart({ profile: p, timeline: tl, window: w, history: h, a
         ...(cased ? [] : [area("ECD P10–P90", moving ? runs(T.length, (k) => { const i = T[k]; return [[tl.ecd_p10[i], tl.bit_depth[i]], [tl.ecd_p90[i], tl.bit_depth[i]]]; })
           : [[[[b.ecd_p10, b.md - (y1 - y0) * 0.008], [b.ecd_p90, b.md - (y1 - y0) * 0.008]], [[b.ecd_p10, b.md + (y1 - y0) * 0.008], [b.ecd_p90, b.md + (y1 - y0) * 0.008]]]], C.ecd, 0.3, { z: 3 })]),
         ln("MW", cased ? [[b.mw, y0], [b.mw, y1]] : [[a.mw, y0], ...(a.md >= y0 ? [[a.mw, a.md]] : []), ...T.map((i: number) => [tl.mw[i], tl.bit_depth[i]])], C.mw, 2.6, "solid", { z: 4 }),
-        ...(cased ? [] : [ln(t("ECD ⓥ ramalan"), T.map((i: number) => [tl.ecd_circ_all[i], tl.bit_depth[i]]), C.ecd, 3.2, "solid", { z: 5 })]),
+        ...(cased ? [] : [ln(t("ECD ⓥ ramalan"), T.map((i: number) => [(tl.ecd_line ?? tl.ecd_circ_all)[i], tl.bit_depth[i]]), C.ecd, 3.2, "solid", { z: 5 })]),
         ...(pw ? [
           area(PWN, runs(PN, (i) => (i > 0 && pw.md[i] - pw.md[i - 1] > pw.bin_ft * 3 ? null : [[pw.p10[i], pw.md[i]], [pw.p90[i], pw.md[i]]])), "#1B2430", 0.14, { z: 4 }),
           ...(act.length ? [{ name: "_raw", type: "scatter", data: act, symbolSize: 3, itemStyle: { color: "#1B2430", opacity: 0.22 }, z: 4, silent: true }] : []),

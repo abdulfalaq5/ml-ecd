@@ -433,7 +433,7 @@ def run_forecast(db: Session, w: Well, body: ForecastIn) -> dict:
             off_src, off = f"tally {tb_.get('name', '')}".strip(), float(tly.pwd_offset(tb_))
     real_shoe = shoe if shoe is not None and shoe < tl["hole_depth"].max() else None      # shoe section berikutnya belum ada
     cols = ["op", "pumps", "bit_depth", "hole_depth", "flow", "rpm", "wob", "rop", "mw", "ecd", "ecd_circ", "ecd_circ_all",
-            "esd", "fg_bit", "fg_md", "lower_bit", "fg_oh", "lower_oh", "lower_md", "ecd_p10", "ecd_p90", "tvd_bit", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
+            "esd", "ecd_line", "fg_bit", "fg_md", "lower_bit", "fg_oh", "lower_oh", "lower_md", "ecd_p10", "ecd_p90", "tvd_bit", "margin", "margin_fg", "margin_pp", "margin_kind", "level", "d_flow", "d_rpm", "d_cut"]
     # ECD virtual sebelum jam mulai = yang tampil di Live Monitor (terkalibrasi ke PWD terakhir, kausal)
     h = hist.assign(ecd_v=predict_frame(rec, hist)["ecd_pred"], ecd_ok=hist["ecd"].where(hist["ecd"].between(7, 20) & ~hist["ecd_stale"]))
     h = h[h.index >= c - HIST_SHOW]

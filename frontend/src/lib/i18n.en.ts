@@ -1958,4 +1958,7 @@ export const EN: Record<string, string> = {
   "Tetap sampai {p0} {p1} ft; ": "Unchanged down to {p0} {p1} ft; ",
   "awal PPFG": "start of PPFG",
   "di bawah marker terakhir digeser {p0} ft. {p1} dari {p2} baris TVD dari survey (survey sampai {p3} ft); di bawahnya TVD rencana + selisih di ujung survey.": "below the last marker shifted {p0} ft. {p1} of {p2} rows take TVD from the survey (survey to {p3} ft); below it, planned TVD + the offset at the survey end.",
+  "ROT aktual (sensor)": "Actual ROT (sensor)",
+  "ROT aktual {p0} · {p1} rpm · {p2} mnt{p3}": "Actual ROT {p0} · {p1} rpm · {p2} min{p3}",
+  "ROT aktual (belah ketupat biru) = median hookload sensor saat string berputar off-bottom (≥ 10 rpm, ≥ 10 ft di atas dasar) dan pipa diam ≥ 1 menit; trip terpilih: ±3 jam dari trip.": "Actual ROT (blue diamond) = median sensor hookload while the string rotates off bottom (≥ 10 rpm, ≥ 10 ft above bottom) with the pipe still for ≥ 1 minute; selected trip: ±3 hours around the trip.",
 };

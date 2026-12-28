@@ -440,3 +440,19 @@ def test_fg_margin_in_casing_reads_hole_bottom_with_ecd_there():
     k = 1500.0 / (3000.0 + 2000.0 / 3000.0 * 1000.0)              # hanya hidrostatik di bawah bit
     assert m["fg_md"] == pytest.approx(11.0) and m["md_k"] == pytest.approx(k)
     assert m["margin_up"] == pytest.approx(11.0 - (9.5 + 0.5 * k))
+
+
+def test_pumps_off_plan_reports_esd_not_hypothetical_circulation():
+    """Klien 28 Des (BEKA 0259 POOH): rencana pumps off — PNG & "Di akhir rencana" tampil 10,23 (ECD seandainya sirkulasi),
+    layar live MW 9,2. Garis laporan (ecd_line) dan tabel akhir rencana = ESD ≈ MW tanpa pita; sambung pipa tetap dijembatani."""
+    hist = rig_frame()
+    ppfg = pd.DataFrame({"md": [0.0, 20000.0], "pp": [8.5, 8.5], "sfg": [9.0, 9.0], "fg_min": [14.0, 14.0]})
+    tl = fc.forecast(hist, [{"op": "static", "hours": 2}], fake_predict, SURVEY, ppfg, None, None, {})["timeline"]
+    assert (tl["ecd_line"] == tl["mw"]).all() and (tl["ecd_p90"] == tl["mw"]).all() and (tl["ecd_p10"] == tl["mw"]).all()
+    assert (tl["ecd_circ_all"] > tl["mw"] + 0.3).all()                          # nilai seandainya sirkulasi tetap ada
+    e = fc.window_table(tl, ppfg)["end"]
+    assert e["ecd"] == pytest.approx(MW) and e["apl"] == pytest.approx(0) and e["m_fg"] == pytest.approx(14.0 - MW)
+    start = hist["hole_depth"].iloc[-1]
+    d = fc.forecast(hist, [{"op": "drill", "to_md": start + 200, "hours": 4, "rop": 60}], fake_predict, SURVEY, ppfg, None, None, {})["timeline"]
+    conn = d["op"] == "sambung"
+    assert conn.any() and (d.loc[conn, "ecd_line"] > d.loc[conn, "mw"] + 0.3).all()   # sambung pipa: tidak turun ke MW

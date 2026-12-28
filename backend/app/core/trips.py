@@ -39,6 +39,9 @@ DEFAULTS = {
     # cabut pelan median 0,19 ft/dtk → dengan 0,3 hanya 9/18 stand punya pick-up (garis lurus pendek); 0,1 → 18/18,
     # cocok dengan Excel klien (1.355 ft 95,0 vs 95; 828 ft 83,3 vs 83). Bit diam tercatat konstan, jadi 0,1 aman.
     "move_ft_s": 0.1,
+    # klien 28 Des (BEKA 0259 TOH 12,25"): rotating weight aktual dari sensor = median hookload saat string berputar
+    # off-bottom dan pipa diam (dulu hanya ROT dari Excel T&D)
+    "rot_rpm_min": 10.0, "rot_off_ft": 10.0, "rot_still_ft": 2.0, "rot_min_s": 60.0,
     "move_min_n": 3,            # minimal sampel bergerak per stand
     # klien 22 Des (BEKA 0259 TOH 1.059 ft): puncak saat string baru diangkat dari slips (break-over, block 5,5 → 9,5 ft:
     # 66 → 110,9 klb) bukan overpull; pick-up stabil 88–89 klb mulai block ±11 ft. Gerak x ft pertama tiap segmen
@@ -415,6 +418,35 @@ def by_depth(st: pd.DataFrame, p: dict, shoe_md: float | None = None) -> list[di
     return rows
 
 
+def rot_points(df: pd.DataFrame, p: dict) -> list[dict]:
+    """Rotating off-bottom aktual: RPM ≥ rot_rpm_min, bit ≥ rot_off_ft di atas dasar lubang, bit bergerak ≤ rot_still_ft
+    dalam 30 dtk; episode beruntun ≥ rot_min_s → satu titik (median hookload, bit, RPM; pumping bila flow > flow_min)."""
+    need = {"rpm", "hookload", "bit_depth"}
+    if df.empty or not need <= set(df.columns) or df["rpm"].notna().sum() == 0:
+        return []
+    d = df.dropna(subset=["rpm", "hookload", "bit_depth"])
+    if d.empty:
+        return []
+    hole = d["hole_depth"] if "hole_depth" in d else d["bit_depth"]
+    roll = d["bit_depth"].rolling("30s")
+    still = (roll.max() - roll.min()) <= p["rot_still_ft"]
+    ok = (d["rpm"] >= p["rot_rpm_min"]) & ((hole - d["bit_depth"]) >= p["rot_off_ft"]) & still
+    if not ok.any():
+        return []
+    dt = d.index.to_series().diff().dt.total_seconds().fillna(0)
+    grp = ((~ok) | (dt > 30)).cumsum()
+    out = []
+    fmin = get_settings().flow_min_gpm
+    for _, g in d[ok].groupby(grp[ok]):
+        if (g.index[-1] - g.index[0]).total_seconds() < p["rot_min_s"]:
+            continue
+        fl = float(g["flow_in"].median()) if "flow_in" in g and g["flow_in"].notna().any() else None
+        out.append({"t": g.index[0].isoformat(), "t1": g.index[-1].isoformat(), "md": round(float(g["bit_depth"].median()), 1),
+                    "hk": round(float(g["hookload"].median()), 1), "rpm": round(float(g["rpm"].median())),
+                    "min": round((g.index[-1] - g.index[0]).total_seconds() / 60, 1), "pumping": bool(fl is not None and fl > fmin)})
+    return out
+
+
 def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None = None, max_stands: int = 3000,
             unit: str = "stand", targets: dict | None = None, target_mode: str = "manual", bench=None) -> dict:
     """target_mode: 'manual' (target isian, kosong → P75/P25 data periode), 'rig' (acuan historis rig `bench(unit)`,
@@ -455,6 +487,7 @@ def analyze(df: pd.DataFrame, params: dict | None = None, shoe_md: float | None 
     if "hookload" not in df or df["hookload"].notna().sum() < 20:
         res["warnings"].append("Hookload kosong: trip performance tidak bisa dihitung.")
         return res
+    res["rot"] = rot_points(df, p)
     seg, meta = segments(df, p)
     res.update(meta)
     step = meta.get("step_s")
