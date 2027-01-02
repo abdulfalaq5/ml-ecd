@@ -4,13 +4,14 @@ import { api } from "../lib/api";
 import { ft, LEVEL_COLOR, wib } from "../lib/fmt";
 import { lang, t } from "../lib/i18n";
 import { factText } from "./ui";
-import { phrOption, ROMAN, TINT, TRACKS, W } from "./PhrLog";
+import { loadScale, phrOption, TRACKS, withScale } from "./PhrLog";
+import { drawTrackHeader, TRK_H } from "./phrExport";
 
 /** Klien 25 Des: PNG per kejadian dalam format log PHR. Snip layar log PHR (1 inci = 10 mnt) terlalu besar, jadi gambar
  *  dibuat ukuran tetap 1080 × 1350 (pas untuk WhatsApp / laporan): header kejadian + bukti, header track, log ±30 mnt
  *  (dipilih ±30 mnt / ±1 jam / ±2 jam) dengan pita penanda jam kejadian. Skala kurva tetap mengikuti template PHR. */
 const WIN: [string, number][] = [["±30 mnt", 30], ["±1 jam", 60], ["±2 jam", 120]];
-const WW = 1080, HH = 1350, PAD = 24, TRK_H = 196, FOOT = 40, PR = 2;
+const WW = 1080, HH = 1350, PAD = 24, FOOT = 40, PR = 2;
 
 const wrap = (g: CanvasRenderingContext2D, txt: string, max: number) => {
   const out: string[] = []; let cur = "";
@@ -54,38 +55,9 @@ export async function eventPng(wellId: number, well: string | undefined, d: any,
   if (d.rec) for (const ln of wrap(g, `${t("Verifikasi:")} ${t(d.rec)}`, WW - PAD * 2).slice(0, 2)) { g.fillText(ln, PAD, y); y += 21; }
   y += 8;
 
-  // ---- header track (sama dengan PhrLog) ----
-  const cw = WW - PAD * 2, x0 = PAD;
-  let xl = x0;
-  TRACKS.forEach((tr, i) => {
-    const w = cw * W[i] / 100;
-    const gr = g.createLinearGradient(xl, 0, xl + w, 0); gr.addColorStop(0, TINT[i] + "26"); gr.addColorStop(1, TINT[i] + "08");
-    g.fillStyle = gr; g.fillRect(xl, y, w, TRK_H);
-    const hg = g.createLinearGradient(xl, 0, xl + w, 0); hg.addColorStop(0, "#14304F"); hg.addColorStop(1, "#2F6FD1");
-    g.fillStyle = hg; g.fillRect(xl, y, w, 22);
-    g.fillStyle = "#FFFFFF"; g.font = "bold 13px system-ui, sans-serif"; g.textAlign = "center"; g.fillText(`TRACK ${ROMAN[i]}`, xl + w / 2, y + 4); g.textAlign = "left";
-    let yy = y + 27;
-    if (i === 0) {
-      g.font = "bold 12px system-ui, sans-serif"; g.fillStyle = "#E03C31"; g.fillText("Time and Date", xl + 5, yy); yy += 16;
-      g.font = "12px system-ui, sans-serif"; g.fillStyle = "#1B2430"; g.fillText(t("skala dirapatkan"), xl + 5, yy); yy += 22;
-      g.font = "bold 12px system-ui, sans-serif"; g.fillText("Bit Depth (ft)", xl + 5, yy);
-    }
-    for (const c of tr) {
-      const off = !c.k || !has[c.k];
-      g.fillStyle = off ? "#9AA5B1" : c.color; g.font = "bold 12px system-ui, sans-serif";
-      let nm = `${c.name} ${off ? "" : c.unit}`; while (g.measureText(nm).width > w - 8 && nm.length > 4) nm = nm.slice(0, -2) + "…";
-      g.fillText(nm, xl + 4, yy);
-      g.font = "11px ui-monospace, monospace"; g.fillText(String(c.min), xl + 4, yy + 14);
-      const mx = String(c.max), mw = g.measureText(mx).width; g.fillText(mx, xl + w - 4 - mw, yy + 14);
-      g.strokeStyle = off ? "#D5DCE4" : c.color; g.lineWidth = c.k === "ecd" ? 2 : 1.5; g.setLineDash(c.dash ? [4, 3] : []);
-      const lx0 = xl + 8 + g.measureText(String(c.min)).width, lx1 = xl + w - 8 - mw;
-      g.beginPath(); g.moveTo(lx0, yy + 20); g.lineTo(lx1, yy + 20); g.stroke(); g.setLineDash([]);
-      yy += 29;
-    }
-    if (i === 4) { g.fillStyle = "#2FA4DC"; g.font = "bold 12px system-ui, sans-serif"; g.fillText("Remark Operation", xl + 5, yy); }
-    g.strokeStyle = "#9AA5B1"; g.lineWidth = 1; g.strokeRect(xl + 0.5, y + 0.5, w - 1, TRK_H - 1);
-    xl += w;
-  });
+  // ---- header track (sama dengan PhrLog; ikut skala manual bila diatur) ----
+  const cw = WW - PAD * 2, x0 = PAD, tracks = withScale(loadScale());
+  drawTrackHeader(g, x0, y, cw, tracks, has, t("skala dirapatkan"));
   y += TRK_H;
 
   // ---- log (ECharts di luar layar) ----
@@ -94,7 +66,7 @@ export async function eventPng(wellId: number, well: string | undefined, d: any,
   document.body.appendChild(div);
   try {
     const c = echarts.init(div, undefined, { renderer: "canvas", width: cw, height: ch });
-    c.setOption(phrOption({ s, ms, has, hidden: {}, events: remarks, y0, y1, step, height: ch, mark: [a, Math.max(a, b)], font: 13, pad: 26 }));
+    c.setOption(phrOption({ s, ms, has, hidden: {}, events: remarks, y0, y1, step, height: ch, mark: [a, Math.max(a, b)], font: 13, pad: 26, tracks }));
     const url = c.getDataURL({ type: "png", pixelRatio: PR, backgroundColor: "#FFFFFF" });
     c.dispose();
     const img = await new Promise<HTMLImageElement>((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });

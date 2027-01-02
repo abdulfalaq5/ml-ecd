@@ -218,6 +218,8 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
   const ref = refSel === "auto" ? refs.find((r: any) => (r.meta?.md_max ?? 0) >= lo0 && (r.meta?.md_min ?? 0) <= hi0) : refs.find((r: any) => String(r.id) === refSel);
   // klien 28 Des ("kok ga sama plotnya dg excel"): rentang kedalaman "Seluruh section" = rentang data drilling Excel + trip
   const [rng, setRng] = useState<"trip" | "section">("trip");
+  // klien 2 Jan (Excel "12.25inHS_Motor8_TnD"): garis melengkung seperti "smoothed line" Excel (lengkung antar titik stand)
+  const [lineMode, setLineMode] = useState<"smooth" | "stand">("smooth");
   const secMd: number[] = ref ? (ref.curves || []).filter((c: any) => c.kind === "drill").flatMap((c: any) => c.pts.map((p: number[]) => p[0])) : [];
   const sec = rng === "section" && secMd.length > 0;
   const lo = sec ? Math.max(0, Math.floor((Math.min(...secMd, ...mds) - 300) / 100) * 100) : lo0;
@@ -325,10 +327,20 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
     // klien 25 Des: beberapa trip sekaligus → trip terbaru tebal, trip lebih lama pudar
     const startOf = (id: any) => new Date(tr.find((x: any) => x.trip === id)?.start || 0).getTime();
     const newest = ids.length ? ids.reduce((a: any, b: any) => (startOf(b) > startOf(a) ? b : a)) : null;
-    const series: any[] = ids.map((id, i) => ({ name: nmBase, type: "line", showSymbol: false, connectNulls: false, z: id === newest ? 3 : 2,
-      lineStyle: { color: c, width: id === newest ? 2.5 : 1.5, opacity: id === newest ? 1 : 0.35 }, itemStyle: { color: c },
-      data: s.filter((x: any) => x.trip === id).sort((a: any, b: any) => a.md - b.md).map((x: any) => [lineVal(x), x.md, x]), ...(i === 0 ? { markLine: shoeMark } : {}) }));
-    if (refPts.length) series.push({ name: nmRef, type: "line", showSymbol: false, z: 1, silent: false,
+    // klien 2 Jan (Excel "12.25inHS_Motor8_TnD": TOH#1 biru, TOH#2 pink): tiap trip warna sendiri + nama di legend
+    // (dulu trip lama pudar berwarna sama); garis melengkung = "smoothed line" Excel, hanya lengkung antar titik, tanpa dirata-rata
+    const sm = lineMode === "smooth";
+    const TRIP_COL = P.dark ? ["#5AA2FF", "#FF6FB5", "#D08A4A", "#4FD1A5", "#B48CFF"] : ["#1F5FD1", "#E0338F", "#8B4513", "#1E8A5A", "#7B4FD6"];
+    const order = [...ids].sort((a: any, b: any) => startOf(a) - startOf(b));
+    const colOf = (id: any) => (ids.length > 1 ? TRIP_COL[order.indexOf(id) % TRIP_COL.length] : c);
+    const nameOf = (id: any) => (ids.length > 1 ? `${nmBase} ${d} · ${wib(tr.find((x: any) => x.trip === id)?.start, true)}` : nmBase);
+    const series: any[] = ids.map((id, i) => {
+      const rows = s.filter((x: any) => x.trip === id).sort((a: any, b: any) => a.md - b.md);
+      return { name: nameOf(id), type: "line", showSymbol: false, connectNulls: false, z: id === newest ? 3 : 2, smooth: sm ? 0.35 : false,
+        lineStyle: { color: colOf(id), width: id === newest ? 2.5 : 2 }, itemStyle: { color: colOf(id) },
+        data: rows.map((x: any) => [lineVal(x), x.md, x]), ...(i === 0 ? { markLine: shoeMark } : {}) };
+    });
+    if (refPts.length) series.push({ name: nmRef, type: "line", showSymbol: false, z: 1, silent: false, smooth: sm ? 0.35 : false,
       lineStyle: { color: P.muted, width: 4, opacity: 0.55 }, itemStyle: { color: P.muted },
       data: refPts.map((p) => [p[1], p[0], { tnd: true, label: tref.name, off: rOff }]) });
     const bent = s.filter((x: any) => x.hk_xs != null && x.hk_xs >= BEND_KLB && x.hk_ext != null);
@@ -365,7 +377,7 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
       label: { show: true, position: "right", distance: 4, color: P.muted, fontSize: 10, formatter: (p: any) => hm(lab[p.dataIndex].t) } });
     return {
       animation: false, grid: { left: 58, right: 50, top: 56, bottom: 16 },
-      legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [nmBase, ...(bent.length ? [nmExt] : []), ...(dots ? [t("median per stand")] : []),
+      legend: { top: 0, left: 0, icon: "roundRect", itemHeight: 4, itemWidth: 12, textStyle: { color: P.text, fontSize: 10 }, data: [...[...ids].sort((a: any, b: any) => startOf(a) - startOf(b)).map(nameOf), ...(bent.length ? [nmExt] : []), ...(dots ? [t("median per stand")] : []),
         ...(["TOH", "TIH"] as const).filter((o) => mdl.some((x: any) => x.op === o)).map((o) => nmMdlOp[o]), ...(mdl.some((x: any) => x.op === "ROB") ? [nmRob] : []), ...(["PU", "SO", "ROT"] as const).filter((o) => drl.some((x: any) => x.op === o)).map((o) => nmDrlOp[o]), ...(rotA.length ? [nmRotA] : []), ...(trp.length ? [nmTrip] : []), ...(refPts.length ? [nmRef] : [])] },
       tooltip: { ...TIP, trigger: "item", formatter: (p: any) => { const x = p.value?.[2]; if (!x) return "";
         if (x.tnd) return `${x.label}<br/>${ft(p.value[1])} ft · ${n(p.value[0], 1)} klb` + (x.off ? ` (${t("offset")} ${x.off > 0 ? "+" : ""}${n(x.off, 1)})` : ""); return t("{p0} ft · trip {p1} · {p2}<br/>median sekitar {p3} klb · {p4} {p5} klb · stand ini median {p6} klb<br/>{p7} {p8} klb", {
@@ -424,6 +436,9 @@ function HookDepth({ wellId, stands, trips, top, shoe, shoeLabel, dots, block, l
         <h3 style={{ margin: 0 }}>{t("Hookload vs depth")}</h3>
         <span className="muted small">{t("dari data time-based per stand, hanya saat pipa bergerak searah trip (saat di slips tidak dihitung)")}</span>
         <span className="sp" />
+        <select value={lineMode} onChange={(e) => setLineMode(e.target.value as "smooth" | "stand")} aria-label={t("Garis pick-up / slack-off")}
+          title={t("Melengkung = garis lengkung antar titik stand seperti smoothed line Excel (nilai tidak diubah); lurus = garis patah antar stand.")}>
+          <option value="smooth">{t("Garis: melengkung")}</option><option value="stand">{t("Garis: lurus")}</option></select>
         {secMd.length > 0 && <select value={rng} onChange={(e) => setRng(e.target.value as "trip" | "section")} aria-label={t("Rentang kedalaman")}>
           <option value="trip">{t("Kedalaman: trip")}</option><option value="section">{t("Kedalaman: seluruh section (Excel T&D)")}</option></select>}
         <select value={sel} onChange={(e) => setSel(e.target.value)}>
